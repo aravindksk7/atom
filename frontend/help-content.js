@@ -1388,6 +1388,32 @@
           },
         },
         {
+          title: 'Configure GitLab to run a job on a GitLab runner',
+          text: 'Step by step: (1) In Atom, put the job (any job type) in a Job Selection, or chain several in an Execution Sequence; the selection is what GitLab runs. (2) Config & Security -> API Tokens: create a CI Trigger token. (3) In the GitLab project, Settings -> CI/CD -> Variables: add ATOM_API_URL (an Atom URL the runner can reach, not localhost) and ATOM_API_TOKEN (Masked, Protected only if every branch that runs the job is protected); optionally ATOM_GITLAB_TOKEN for commit statuses, the MR comment and the README block. (4) Launch (or Sequences) -> CI/CD on the selection: pick the source environment, and a target environment only if a job compares two environments (reconciliation, compare, API reconciliation, health check), then copy the snippet into .gitlab-ci.yml under a test stage. (5) For the README block add <!-- ATOM:JOB-STATUS:START --> and <!-- ATOM:JOB-STATUS:END --> to README.md. (6) Commit: the job runs on merge-request and default-branch pipelines, fails the pipeline when Atom fails, and its Tests tab shows the JUnit report.',
+          where: 'Atom Launch / Sequences -> CI/CD button; GitLab -> Settings -> CI/CD -> Variables and Runners; .gitlab-ci.yml',
+          when: 'You want a GitLab pipeline to run an Atom job or selection on your own GitLab runner and gate the merge request on its result.',
+          uiMockup: { title: 'GitLab runner setup', badge: 'GitLab', elements: [
+            { type: 'status', value: '1. Job Selection or Execution Sequence saved in Atom', status: 'passed' },
+            { type: 'status', value: '2. CI Trigger token created', status: 'passed' },
+            { type: 'input', label: 'ATOM_API_URL', value: 'Reachable from the runner' },
+            { type: 'input', label: 'ATOM_API_TOKEN', value: 'Masked' },
+            { type: 'input', label: 'ATOM_GITLAB_TOKEN', value: 'Optional, Masked' },
+            { type: 'button', label: 'CI/CD -> Copy snippet', highlight: true },
+            { type: 'status', value: 'Runner: Docker executor or Linux shell with python3', status: 'info' },
+          ] },
+          cli: {
+            command: "atom-selection-12:\n  stage: test\n  image: python:3.12-slim\n  before_script:\n    - |\n      python3 - <<'PY'\n      import io, os, tarfile, urllib.request\n      req = urllib.request.Request(os.environ[\"ATOM_API_URL\"].rstrip(\"/\") + \"/api/ci/kit.tar.gz\",\n                                   headers={\"Authorization\": \"Bearer \" + os.environ[\"ATOM_API_TOKEN\"]})\n      kit = tarfile.open(fileobj=io.BytesIO(urllib.request.urlopen(req).read()))\n      try:\n          kit.extractall(filter=\"data\")\n      except TypeError:\n          kit.extractall()\n      PY\n    - sh .atom-ci/install.sh\n  script:\n    - bash .atom-ci/scripts/ci/run-atom-target.sh selection 12 dev qa\n  artifacts:\n    when: always\n    reports:\n      junit: atom-junit.xml\n  rules:\n    - if: $CI_PIPELINE_SOURCE == \"merge_request_event\"\n    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH",
+            description: 'The snippet the CI/CD button copies, for selection 12 run from dev against qa (drop qa when every job in it is single-environment). Runner: a Docker executor runs the python:3.12-slim image; a shell runner needs Linux with python3 and bash. The runner needs network access to ATOM_API_URL, and internet for pip/apt unless the image already has the CLI dependencies, git and curl. Several jobs can run in parallel: each keeps its own README block and retries the push. Mark a job allow_failure: true and set ATOM_COMMIT_STATUS: "false" on it, otherwise its failed commit status still turns the pipeline red.',
+            params: [
+              { flag: 'atom-selection-12', desc: 'Job name: atom-<selection|sequence>-<id>; any name works.' },
+              { flag: 'dev / qa', desc: 'Source environment and optional target environment (Atom Config names).' },
+              { flag: 'ATOM_GITLAB_TOKEN', desc: 'Project access token, api + write_repository, Developer (Maintainer to push the README to a protected branch).' },
+              { flag: 'ATOM_COMMIT_STATUS: "false"', desc: 'Set in the job variables of allow_failure jobs.' },
+              { flag: 'tags:', desc: 'Add the runner tag if your runner only picks tagged jobs.' },
+            ],
+          },
+        },
+        {
           title: 'GitLab CI complete workflow',
           text: 'Add this complete .gitlab-ci.yml job and configure ATOM_API_URL plus a masked, protected ATOM_API_TOKEN in GitLab CI/CD variables. The direct atom command preserves exit codes 0-6 and produces JUnit, JSON, and HTML even for a failed Atom verdict; GitLab uploads them with artifacts.when: always.',
           where: 'GitLab -> Settings -> CI/CD -> Variables, then .gitlab-ci.yml',

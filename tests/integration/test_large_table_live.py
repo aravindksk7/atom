@@ -22,7 +22,7 @@ import pytest
 
 oracledb = pytest.importorskip("oracledb")
 psycopg = pytest.importorskip("psycopg")
-pyodbc = pytest.importorskip("pyodbc")
+pyodbc = pytest.importorskip("pyodbc", exc_type=ImportError)
 
 from etl_framework.config.models import EnvironmentConfig
 from etl_framework.db.engine import DBEngine

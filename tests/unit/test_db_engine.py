@@ -169,7 +169,7 @@ def test_netezza_pyodbc_dialect_is_registered():
     _ensure_netezza_dialect() installs the compatibility alias first.
     """
     pytest.importorskip("nzalchemy", reason=_NZ_DIALECT_HINT)
-    pytest.importorskip("pyodbc")
+    pytest.importorskip("pyodbc", exc_type=ImportError)
     from etl_framework.db import engine as engine_module
 
     engine_module._ensure_netezza_dialect()
