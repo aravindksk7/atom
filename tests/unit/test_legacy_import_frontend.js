@@ -91,6 +91,13 @@ const row = (n, status = 'valid', extra = {}) => ({
   c.applyLegacySuggestions();
   assert.strictEqual(s.expectedPrefix, '/legacy/E/R', 'explicit button press replaces the field');
 
+  // changed settings make the preview stale: Import waits for a new Preview
+  assert.strictEqual(c.legacyPreviewStale(), true);
+  s.confirmOverwrite = true;
+  assert.strictEqual(c.legacyCanImport(), false, 'a stale preview must not be imported');
+  await c.runLegacyPreview();
+  assert.strictEqual(c.legacyPreviewStale(), false);
+
   // import gating
   assert.strictEqual(c.legacyOverwriteCount(), 1);
   assert.strictEqual(c.legacyCanImport(), false, 'an overwrite must be confirmed');

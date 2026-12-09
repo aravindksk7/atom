@@ -94,7 +94,10 @@ class ComparisonProfile:
 
         matchers: dict[str, Matcher] = {}
         seen: set[str] = set()
-        for name, matcher_raw in (raw.get("matchers") or {}).items():
+        raw_matchers = raw.get("matchers") or {}
+        if not isinstance(raw_matchers, dict):
+            raise ValueError("comparison_profile.matchers must be an object of column name -> matcher")
+        for name, matcher_raw in raw_matchers.items():
             if not isinstance(name, str) or not name.strip():
                 raise ValueError("comparison_profile.matchers keys must be column names")
             key = column_key(name)
@@ -105,7 +108,10 @@ class ComparisonProfile:
 
         info: list[str] = []
         info_keys: set[str] = set()
-        for item in raw.get("info_columns") or []:
+        raw_info = raw.get("info_columns") or []
+        if not isinstance(raw_info, list):
+            raise ValueError("comparison_profile.info_columns must be a list of column names")
+        for item in raw_info:
             name = str(item).strip()
             key = column_key(name)
             if not name or key in info_keys:

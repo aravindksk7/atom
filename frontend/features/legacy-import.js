@@ -7,7 +7,7 @@
     open: false, files: [], inventory: null, inventoryName: '',
     expectedRoot: '', candidateRoot: '', expectedPrefix: '', candidatePrefix: '',
     dateVariable: '', defaultMatcher: 'same', defaultDigits: 3, readAsText: true,
-    preview: null, loading: false, committing: false, error: '',
+    preview: null, previewKey: null, loading: false, committing: false, error: '',
     createSelection: false, selectionName: '', confirmOverwrite: false, expanded: {},
   });
 
@@ -100,7 +100,9 @@
         s.expanded = {};
         s.confirmOverwrite = false;
         try {
-          s.preview = await api('POST', '/api/jobs/legacy-import/preview', this.legacyRequestBody());
+          const body = this.legacyRequestBody();
+          s.preview = await api('POST', '/api/jobs/legacy-import/preview', body);
+          s.previewKey = JSON.stringify(body);
         } catch (e) {
           s.error = e.message;
         } finally {
@@ -120,6 +122,13 @@
         s.expanded = { ...s.expanded, [rowNumber]: !s.expanded[rowNumber] };
       },
 
+      // True when files or settings changed after the last Preview: the previewed jobs were
+      // built from the old settings, so Import waits for a new Preview.
+      legacyPreviewStale() {
+        const s = this.legacyImport;
+        return Boolean(s.preview && s.previewKey !== null && s.previewKey !== JSON.stringify(this.legacyRequestBody()));
+      },
+
       legacyOverwriteCount() {
         return (this.legacyImport.preview?.rows || []).filter(r => r.status === 'valid' && r.will_update).length;
       },
@@ -129,6 +138,7 @@
         const p = s.preview;
         return Boolean(
           p && p.rows.length && p.valid_count > 0 && p.invalid_count === 0 && !s.committing
+          && !this.legacyPreviewStale()
           && (this.legacyOverwriteCount() === 0 || s.confirmOverwrite)
           && (!s.createSelection || s.selectionName.trim())
         );

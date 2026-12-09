@@ -113,4 +113,6 @@ Job parameters:
   parity tests mark them `assumed`. Run `python -m pytest tests/parity -k assumed` to see them.
 - Local folders only; the dry run supports the explicit mapping strategy only; reader options apply to
   `.csv` files only.
+- The dry run needs the job's key columns (a run can fall back to the launch settings' keys, which the
+  dry run does not know) and uses the default tolerance and null handling, not a launch's overrides.
 - Each pair stores both input files for the run (artifacts). Check disk use before scheduling many reports.

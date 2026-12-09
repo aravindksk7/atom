@@ -13,6 +13,7 @@ from api.dependencies import get_session, is_admin_request
 from api.schemas import JobDefinition, JobRunSummaryOut, PreviewFileMappingRequest, RunSettings
 from api.services import compare_bulk_import, legacy_import
 from api.services.variable_resolution import resolve_variables
+from etl_framework.reconciliation.tabular_read import decode_text
 from etl_framework.repository.models import SavedJob
 from etl_framework.repository.repository import (
     ConfigRepository, CustomVariableRepository, JobRepository, JobSelectionRepository, RunRepository,
@@ -505,7 +506,7 @@ def legacy_import_preview(body: LegacyImportPreviewRequest, db: Session = Depend
         total += len(raw)
         if total > _LEGACY_MAX_TOTAL_BYTES:
             raise HTTPException(status_code=413, detail="the uploaded files are too large in total")
-        files.append((item.filename, raw.decode("utf-8", errors="replace")))
+        files.append((item.filename, decode_text(raw)))  # UTF-8, else Latin-1: legacy files are not always UTF-8
 
     inventory = None
     if body.inventory is not None:
@@ -598,6 +599,10 @@ def preview_comparison(body: PreviewComparisonRequest, db: Session = Depends(get
         raise HTTPException(status_code=400, detail=str(exc))
     if spec.strategy != "explicit":
         raise HTTPException(status_code=400, detail="the dry run supports the explicit mapping strategy only")
+    if not [k for k in body.key_columns if k.strip()]:
+        # A run falls back to the launch settings' key columns, which the dry run does not
+        # know; guessing keys here would make the dry run disagree with the run.
+        raise HTTPException(status_code=422, detail="enter the job's key columns to dry run it")
     read_options = profile.read_options() if profile is not None else None
 
     try:

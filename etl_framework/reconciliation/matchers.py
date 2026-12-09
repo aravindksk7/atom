@@ -80,10 +80,10 @@ class ProfileOutcome:
         }
 
 
-def _by_key(columns) -> dict[str, object]:
-    found: dict[str, object] = {}
+def _by_key(columns) -> dict[str, list[object]]:
+    found: dict[str, list[object]] = {}
     for column in columns:
-        found.setdefault(column_key(column), column)
+        found.setdefault(column_key(column), []).append(column)
     return found
 
 
@@ -96,7 +96,10 @@ def _info_differences(src, tgt, info_columns, key_columns, warnings) -> dict:
             warnings.append(f"INFO column '{name}' not found in both files")
             continue
         pairs.append((str(s_col), s_col, t_col))
-    if not pairs or not key_columns:
+    if not pairs:
+        return result
+    if not key_columns:
+        warnings.append("INFO differences skipped: the job has no key columns to line rows up")
         return result
     s_keys = [find_column(src.columns, k) for k in key_columns]
     t_keys = [find_column(tgt.columns, k) for k in key_columns]
@@ -117,6 +120,10 @@ def _info_differences(src, tgt, info_columns, key_columns, warnings) -> dict:
         for column in frame.columns:
             frame[column] = frame[column].map(_text)
     merged = left.merge(right, on=key_alias, how="inner", suffixes=("_s", "_t"))
+    if merged.empty and not left.empty and not right.empty:
+        warnings.append(
+            "INFO differences: no rows matched on the key columns (check the key values, or read as text)"
+        )
 
     for i, (label, _, _) in enumerate(pairs):
         differing = merged[merged[f"v{i}_s"] != merged[f"v{i}_t"]]
@@ -171,14 +178,22 @@ def apply_profile(
         elif key not in src_cols or key not in tgt_cols:
             warnings.append(f"matcher for column '{name}' ignored: column not found in both files")
 
-    for key, s_col in src_cols.items():
-        t_col = tgt_cols.get(key)
-        if t_col is None or key in key_keys:
+    for key, s_group in src_cols.items():
+        t_group = tgt_cols.get(key)
+        if t_group is None or key in key_keys:
             continue
         matcher = explicit.get(key, profile.default_matcher)
         if matcher is None:
             continue
-        src[s_col] = transform(src[s_col], matcher)
-        tgt[t_col] = transform(tgt[t_col], matcher)
-        outcome.applied[str(s_col)] = matcher.label()
+        if len(s_group) > 1 or len(t_group) > 1:
+            names = ", ".join(sorted({str(c) for c in s_group + t_group}))
+            warnings.append(
+                f"columns {names} have the same name once case and punctuation are ignored; "
+                f"the matcher {matcher.label()} is applied to all of them"
+            )
+        for s_col in s_group:
+            src[s_col] = transform(src[s_col], matcher)
+            outcome.applied[str(s_col)] = matcher.label()
+        for t_col in t_group:
+            tgt[t_col] = transform(tgt[t_col], matcher)
     return src, tgt, outcome

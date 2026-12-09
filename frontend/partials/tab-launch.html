@@ -488,6 +488,9 @@
                 @click="applyLegacySuggestions()" class="btn-secondary btn-sm" data-testid="legacy-import-use-suggested">Use suggested folders</button>
       </div>
       <p x-show="legacyImport.error" x-text="legacyImport.error" class="text-sm text-red-600 mb-2" data-testid="legacy-import-error"></p>
+      <p x-show="legacyPreviewStale()" class="text-sm text-amber-600 mb-2" data-testid="legacy-import-stale">
+        Settings changed since the preview. Press Preview again before importing.
+      </p>
 
       <template x-if="legacyImport.preview">
         <div>

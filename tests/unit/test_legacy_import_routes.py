@@ -156,3 +156,12 @@ def test_commit_rejects_an_existing_selection_name_before_saving(client, engine,
     resp = client.post("/api/jobs/legacy-import/commit",
                        json={"jobs": jobs, "selection_name": "dup", "confirm_overwrite": True})
     assert resp.status_code == 409 and "selection" in resp.json()["detail"]
+
+
+def test_preview_reads_non_utf8_result_files(client, folders):
+    html = (FIX / HTMLS[0]).read_text(encoding="utf-8").replace(
+        "<td>INFO</td><td>Trade Id</td>", "<td>INFO</td><td>Libellé</td>")
+    body = _body(folders)
+    body["files"] = [{"filename": HTMLS[0], "content_b64": base64.b64encode(html.encode("cp1252")).decode()}]
+    out = client.post("/api/jobs/legacy-import/preview", json=body).json()
+    assert out["rows"][0]["job"]["params"]["comparison_profile"]["info_columns"] == ["Libellé"]

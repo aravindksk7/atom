@@ -107,3 +107,10 @@ def test_dry_run_with_no_matching_files(client, tmp_path):
     mapping = _mapping(tmp_path, filters={"date": "20990101"})
     resp = client.post("/api/jobs/preview-comparison", json={"file_mapping": mapping, "key_columns": KEYS})
     assert resp.status_code == 422 and "no file pairs" in resp.json()["detail"]
+
+
+def test_dry_run_requires_key_columns(client, tmp_path):
+    resp = client.post("/api/jobs/preview-comparison", json={
+        "file_mapping": _mapping(tmp_path), "key_columns": [], "comparison_profile": PROFILE,
+    })
+    assert resp.status_code == 422 and "key columns" in resp.json()["detail"]

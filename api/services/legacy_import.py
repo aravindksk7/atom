@@ -307,6 +307,13 @@ def preview_import(
     }
 
 
+def _configuration(job: dict[str, Any]) -> tuple:
+    """What a job compares; provenance (legacy paths, status, description, tags) is left out so
+    results of the same report from different runs or dates collapse into one job."""
+    params = job.get("params") or {}
+    return (job.get("key_columns"), params.get("file_mapping"), params.get("comparison_profile"))
+
+
 def _resolve_duplicates(rows: list[dict[str, Any]]) -> None:
     """Two result files for the same file stem: identical jobs collapse, different ones are errors."""
     seen: dict[str, dict[str, Any]] = {}
@@ -317,7 +324,7 @@ def _resolve_duplicates(rows: list[dict[str, Any]]) -> None:
         first = seen.get(name)
         if first is None:
             seen[name] = row
-        elif first["job"] == row["job"]:
+        elif _configuration(first["job"]) == _configuration(row["job"]):
             row["status"] = "skipped"
             row["warnings"].append(f"same configuration as row {first['row_number']}; skipped")
             row["job"] = None

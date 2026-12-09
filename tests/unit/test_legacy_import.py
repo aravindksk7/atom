@@ -244,3 +244,11 @@ def test_validate_commit_jobs():
         **good.params["file_mapping"], "source": {"kind": "s3", "root": "s3://b", "pattern": "x.csv"}}}})
     assert any("local" in m for m in li.validate_commit_jobs([remote]))
     assert any("Duplicate job names" in m for m in li.validate_commit_jobs([good, good]))
+
+
+def test_same_configuration_with_different_provenance_is_skipped_not_an_error():
+    first = _html(ALL[1])
+    other_run = first.replace("with Result: FAILED", "with Result: PASSED").replace("<td>43</td>", "<td>44</td>")
+    assert other_run != first
+    out = li.preview_import([(ALL[1], first), ("again.html", other_run)], _opts(), set(), probe=_probe(), pinned_date=None)
+    assert [r["status"] for r in out["rows"]] == ["valid", "skipped"]

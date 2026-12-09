@@ -152,3 +152,26 @@ def test_summary_shape():
     summary = outcome.to_summary(profile)
     assert set(summary) == {"read_as_text", "applied", "warnings", "info_differences"}
     assert summary["read_as_text"] is True
+
+
+def test_columns_sharing_a_normalised_name_are_all_transformed_with_a_warning():
+    src = pd.DataFrame({"k": ["a"], "Amount": ["5.001"], "AMOUNT": ["5.001"]})
+    tgt = pd.DataFrame({"k": ["a"], "Amount": ["5.00"], "AMOUNT": ["5.00"]})
+    out_s, out_t, outcome = apply_profile(src, tgt, _profile(default_matcher={"type": "same", "digits": 2}), ["k"])
+    assert out_s["AMOUNT"].tolist() == out_t["AMOUNT"].tolist() == ["5.00"]
+    assert out_s["Amount"].tolist() == out_t["Amount"].tolist() == ["5.00"]
+    assert any("AMOUNT" in w and "same name" in w for w in outcome.warnings)
+
+
+def test_info_differences_without_key_columns_warn():
+    src = pd.DataFrame({"v": ["1"], "i": ["x"]})
+    _, _, outcome = apply_profile(src, src, _profile(info_columns=["i"]), [])
+    assert any("INFO differences skipped" in w and "key" in w for w in outcome.warnings)
+
+
+def test_info_differences_with_no_rows_joined_warn():
+    src = pd.DataFrame({"k": [1], "i": ["x"]})
+    tgt = pd.DataFrame({"k": [1.5], "i": ["y"]})
+    _, _, outcome = apply_profile(src, tgt, _profile(info_columns=["i"]), ["k"])
+    assert outcome.info_differences["total"] == 0
+    assert any("no rows matched on the key" in w for w in outcome.warnings)

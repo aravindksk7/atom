@@ -110,3 +110,11 @@ def test_matcher_labels_and_round_trip():
     assert Matcher("substring", start=0, end=10).label() == "substring(0,10)"
     for raw in ({"type": "equals"}, {"type": "same", "digits": 2}, {"type": "substring", "start": 1, "end": 4}):
         assert Matcher.from_dict(raw, "x").to_dict() == raw
+
+@pytest.mark.parametrize("profile, message", [
+    ({"matchers": ["Amount"]}, "matchers must be an object"),
+    ({"info_columns": "Comment"}, "info_columns must be a list"),
+])
+def test_wrongly_shaped_profile_fields_are_value_errors(profile, message):
+    with pytest.raises(ValueError, match=message):
+        ComparisonProfile.from_params(_params(**profile))
