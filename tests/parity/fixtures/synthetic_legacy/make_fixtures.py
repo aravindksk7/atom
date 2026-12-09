@@ -67,10 +67,10 @@ HEDGE_FIELDS = [
 HEDGE_HEADER = ["Book", "Commodity", "Product Description", "Trade Id", "PV01", "Delta"]
 
 
-def _hedge_rows():
+def _hedge_rows(trade_id_base: int):
     rows = []
     for i in range(45):
-        rows.append([f"BOOK_{i % 5}", f"COM_{i % 9}", f"PRODUCT {i}", str(100000 + i), f"{i * 1.25:.2f}", f"{i / 7:.6f}"])
+        rows.append([f"BOOK_{i % 5}", f"COM_{i % 9}", f"PRODUCT {i}", str(trade_id_base + i), f"{i * 1.25:.2f}", f"{i / 7:.6f}"])
     return rows
 
 
@@ -107,10 +107,12 @@ def _result_csv(header, rows, labels) -> str:
 
 def main() -> None:
     files: dict[str, str] = {}
-    hedge = _hedge_rows()
-    files[f"EXPECTED_HEDGETRADEFUT_E_{DATE}.csv"] = _csv(HEDGE_HEADER, hedge, banner=",,,,, > Data")
-    files[f"CANDIDATE_HEDGETRADEFUT_E_{DATE}.csv"] = _csv(HEDGE_HEADER, hedge, banner=",,,,, > Data")
-    files[f"PASSED_HEDGETRADEFUT_E_{DATE}.csv"] = _result_csv(HEDGE_HEADER, hedge, ["match"] * len(hedge))
+    # Trade Id is an INFO column: it differs on every row and the legacy result still passes.
+    expected, candidate = _hedge_rows(100000), _hedge_rows(200000)
+    files[f"EXPECTED_HEDGETRADEFUT_E_{DATE}.csv"] = _csv(HEDGE_HEADER, expected, banner=",,,,, > Data")
+    files[f"CANDIDATE_HEDGETRADEFUT_E_{DATE}.csv"] = _csv(HEDGE_HEADER, candidate, banner=",,,,, > Data")
+    result_rows = [e[:3] + [f"{e[3]}->{c[3]}"] + e[4:] for e, c in zip(expected, candidate)]
+    files[f"PASSED_HEDGETRADEFUT_E_{DATE}.csv"] = _result_csv(HEDGE_HEADER, result_rows, ["match"] * len(result_rows))
     files[f"PASSED_HEDGETRADEFUT_E_{DATE}.html"] = _html(
         "HEDGETRADEFUT_INTERNAL", "PASSED", "TSC_Internal_Report_Comparison_HEDGETRADEFUT", "43",
         "INTERNAL/EOD", "HEDGETRADEFUT_E", HEDGE_FIELDS)
