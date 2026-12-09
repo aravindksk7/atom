@@ -734,6 +734,156 @@
               </div>
             </div>
           </div>
+          <div class="border-t border-slate-200 pt-3" data-testid="job-modal-mf-discovery">
+            <p class="text-xs font-medium text-slate-500 mb-2">Discovery options</p>
+            <div class="flex items-center gap-4 mb-2">
+              <label class="flex items-center gap-1 text-xs">
+                <input type="checkbox" x-model="jobModal.mf_source_recursive" class="rounded"
+                       data-testid="job-modal-mf-source-recursive" aria-label="search source sub-folders" /> search source sub-folders
+              </label>
+              <label class="flex items-center gap-1 text-xs">
+                <input type="checkbox" x-model="jobModal.mf_target_recursive" class="rounded"
+                       data-testid="job-modal-mf-target-recursive" aria-label="search target sub-folders" /> search target sub-folders
+              </label>
+            </div>
+            <label class="field-label" for="a11y-launch-mf-filters">Token filters (one <code>token=value</code> per line)</label>
+            <textarea x-model="jobModal.mf_filters_raw" rows="2" class="field-input font-mono text-xs"
+                      id="a11y-launch-mf-filters" data-testid="job-modal-mf-filters-input"
+                      placeholder="date={{business_date:%Y%m%d}}"></textarea>
+            <p class="text-xs text-muted mt-1">Keep only files whose filename token equals the value. A date variable can be formatted, for example <code>{{business_date:%Y%m%d}}</code>.</p>
+          </div>
+          <div class="border-t border-slate-200 pt-3" data-testid="job-modal-cp">
+            <label class="flex items-center gap-2 text-xs font-medium text-slate-500 mb-2">
+              <input type="checkbox" x-model="jobModal.cp_enabled" class="rounded"
+                     data-testid="job-modal-cp-enabled" aria-label="use a comparison profile" /> Use a comparison profile
+            </label>
+            <div x-show="jobModal.cp_enabled" class="space-y-3">
+              <div class="grid-2">
+                <div>
+                  <label class="field-label" for="a11y-launch-cp-header-row">Header row</label>
+                  <select x-model="jobModal.cp_header_row" class="field-input field-select"
+                          id="a11y-launch-cp-header-row" data-testid="job-modal-cp-header-row">
+                    <option value="auto">Detect (skip banner lines)</option>
+                    <option value="none">First line of the file</option>
+                    <option value="skip">Skip a number of lines</option>
+                  </select>
+                </div>
+                <div x-show="jobModal.cp_header_row === 'skip'">
+                  <label class="field-label" for="a11y-launch-cp-header-skip">Lines to skip</label>
+                  <input x-model="jobModal.cp_header_skip" type="number" min="0" class="field-input"
+                         id="a11y-launch-cp-header-skip" data-testid="job-modal-cp-header-skip" />
+                </div>
+              </div>
+              <label class="flex items-center gap-2 text-xs">
+                <input type="checkbox" x-model="jobModal.cp_read_as_text" class="rounded"
+                       data-testid="job-modal-cp-read-as-text" aria-label="read every column as text" />
+                Read every column as text (keeps leading zeros and values such as NA)
+              </label>
+              <div class="grid-2">
+                <div>
+                  <label class="field-label" for="a11y-launch-cp-default-type">Default matcher for other columns</label>
+                  <select x-model="jobModal.cp_default_type" class="field-input field-select"
+                          id="a11y-launch-cp-default-type" data-testid="job-modal-cp-default-type">
+                    <option value="none">None (compare as read)</option>
+                    <option value="same">Same: numbers rounded to N decimals</option>
+                    <option value="equals">Equals: exact text</option>
+                  </select>
+                </div>
+                <div x-show="jobModal.cp_default_type === 'same'">
+                  <label class="field-label" for="a11y-launch-cp-default-digits">Decimals</label>
+                  <input x-model="jobModal.cp_default_digits" type="number" min="0" max="10" class="field-input"
+                         id="a11y-launch-cp-default-digits" data-testid="job-modal-cp-default-digits" />
+                </div>
+              </div>
+              <div>
+                <div class="flex items-center justify-between mb-1">
+                  <p class="text-xs font-medium text-slate-500">Column matchers</p>
+                  <button type="button" @click="addProfileMatcher()" class="btn-secondary btn-sm text-xs"
+                          data-testid="job-modal-cp-add-matcher">+ Add matcher</button>
+                </div>
+                <p class="text-xs text-muted" x-show="!jobModal.cp_matchers.length">No column-specific matchers.</p>
+                <template x-for="(row, idx) in jobModal.cp_matchers" :key="idx">
+                  <div class="flex items-center gap-2 mb-1" data-testid="job-modal-cp-matcher-row">
+                    <input x-model="row.column" class="field-input" placeholder="Column name"
+                           :aria-label="'matcher column ' + (idx + 1)" data-testid="job-modal-cp-matcher-column" />
+                    <select x-model="row.type" class="field-input field-select" style="max-width: 9rem"
+                            :aria-label="'matcher type ' + (idx + 1)" data-testid="job-modal-cp-matcher-type">
+                      <option value="equals">equals</option>
+                      <option value="same">same</option>
+                      <option value="substring">substring</option>
+                    </select>
+                    <input x-show="row.type === 'same'" x-model="row.digits" type="number" min="0" max="10"
+                           class="field-input" style="max-width: 5rem" placeholder="digits"
+                           :aria-label="'matcher decimals ' + (idx + 1)" />
+                    <template x-if="row.type === 'substring'">
+                      <span class="flex items-center gap-1">
+                        <input x-model="row.start" type="number" min="0" class="field-input" style="max-width: 5rem"
+                               placeholder="start" :aria-label="'substring start ' + (idx + 1)" />
+                        <input x-model="row.end" type="number" min="1" class="field-input" style="max-width: 5rem"
+                               placeholder="end" :aria-label="'substring end ' + (idx + 1)" />
+                      </span>
+                    </template>
+                    <button type="button" @click="removeProfileMatcher(idx)" class="text-slate-400"
+                            :aria-label="'remove matcher ' + (idx + 1)">✕</button>
+                  </div>
+                </template>
+              </div>
+              <div>
+                <label class="field-label" for="a11y-launch-cp-info">INFO columns (shown in results, never fail a row)</label>
+                <textarea x-model="jobModal.cp_info_raw" rows="2" class="field-input font-mono text-xs"
+                          id="a11y-launch-cp-info" data-testid="job-modal-cp-info-input"
+                          placeholder="Trade ID, USI/UTI Value"></textarea>
+              </div>
+            </div>
+          </div>
+          <div class="border-t border-slate-200 pt-3" data-testid="job-modal-cp-dry-run">
+            <div class="flex items-center gap-2">
+              <label class="text-xs text-slate-500" for="a11y-launch-cp-pair">Pair</label>
+              <input x-model="jobModal.cpPreviewPair" type="number" min="1" class="field-input" style="max-width: 5rem"
+                     id="a11y-launch-cp-pair" data-testid="job-modal-cp-pair" />
+              <button type="button" @click="previewComparison()" :disabled="jobModal.cpPreviewLoading"
+                      class="btn-sm btn-secondary text-xs px-3 py-1 disabled:opacity-40"
+                      data-testid="job-modal-cp-preview-btn">
+                <span x-show="!jobModal.cpPreviewLoading">Dry run on this pair</span>
+                <span x-show="jobModal.cpPreviewLoading">Running…</span>
+              </button>
+              <span class="text-xs text-muted">Compares the chosen file pair with the settings above. Nothing is saved.</span>
+            </div>
+            <p x-show="jobModal.cpPreviewError" x-text="jobModal.cpPreviewError" class="text-xs text-red-600 mt-2"
+               data-testid="job-modal-cp-preview-error"></p>
+            <div x-show="jobModal.cpPreviewResult" class="mt-2 text-xs space-y-1" data-testid="job-modal-cp-preview-result">
+              <p>
+                <span class="compare-chip"
+                      :class="jobModal.cpPreviewResult?.status === 'PASSED' ? 'chip-improved' : 'chip-regressed'"
+                      x-text="jobModal.cpPreviewResult?.status"></span>
+                <span x-text="`pair ${(jobModal.cpPreviewResult?.pair_index ?? 0) + 1} of ${jobModal.cpPreviewResult?.pairs_total ?? 0}: ${(jobModal.cpPreviewResult?.source_files || []).join(', ')} → ${(jobModal.cpPreviewResult?.target_files || []).join(', ')}`"></span>
+              </p>
+              <p x-text="`rows ${jobModal.cpPreviewResult?.source_rows ?? 0} / ${jobModal.cpPreviewResult?.target_rows ?? 0} · matched ${jobModal.cpPreviewResult?.counts?.matched ?? 0} · only in source ${jobModal.cpPreviewResult?.counts?.missing_in_target ?? 0} · only in target ${jobModal.cpPreviewResult?.counts?.missing_in_source ?? 0} · value differences ${jobModal.cpPreviewResult?.counts?.value_mismatch ?? 0}`"
+                 data-testid="job-modal-cp-preview-counts"></p>
+              <template x-for="w in (jobModal.cpPreviewResult?.profile?.warnings || [])" :key="w">
+                <p class="text-amber-600" x-text="w"></p>
+              </template>
+              <p x-show="(jobModal.cpPreviewResult?.profile?.info_differences?.total || 0) > 0"
+                 x-text="`INFO columns differ in ${jobModal.cpPreviewResult?.profile?.info_differences?.total} cell(s); these do not fail the comparison.`"></p>
+              <details x-show="Object.keys(jobModal.cpPreviewResult?.profile?.applied || {}).length">
+                <summary class="cursor-pointer text-indigo-600">Matchers applied</summary>
+                <template x-for="(matcher, column) in (jobModal.cpPreviewResult?.profile?.applied || {})" :key="column">
+                  <div class="font-mono" x-text="column + ': ' + matcher"></div>
+                </template>
+              </details>
+              <details x-show="(jobModal.cpPreviewResult?.samples || []).length" open>
+                <summary class="cursor-pointer text-indigo-600">Differences (first rows)</summary>
+                <template x-for="(s, i) in (jobModal.cpPreviewResult?.samples || [])" :key="i">
+                  <div class="font-mono" x-text="`${s.type} ${JSON.stringify(s.key)} ${s.column}: ${s.source} → ${s.target}`"></div>
+                </template>
+              </details>
+              <details>
+                <summary class="cursor-pointer text-indigo-600">Columns read</summary>
+                <div class="font-mono" x-text="'source: ' + (jobModal.cpPreviewResult?.source_columns || []).join(', ')"></div>
+                <div class="font-mono" x-text="'target: ' + (jobModal.cpPreviewResult?.target_columns || []).join(', ')"></div>
+              </details>
+            </div>
+          </div>
           <div class="border-t border-slate-200 pt-3">
             <div class="flex items-center gap-2">
               <button @click="previewFileMapping()"

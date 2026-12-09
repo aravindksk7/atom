@@ -15,7 +15,7 @@ def test_comparison_profile_frontend_behaviour():
 
 
 def test_job_editor_markup_exposes_the_new_controls():
-    markup = (ROOT / "frontend" / "partials" / "tab-launch.html").read_text()
+    markup = (ROOT / "frontend" / "partials" / "tab-launch.html").read_text(encoding="utf-8")
     for testid in (
         "job-modal-mf-source-recursive", "job-modal-mf-target-recursive", "job-modal-mf-filters-input",
         "job-modal-cp-enabled", "job-modal-cp-header-row", "job-modal-cp-read-as-text",
