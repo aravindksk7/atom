@@ -781,6 +781,7 @@ class RunExecutor:
                 FileMappingManifestWriter,
                 FileMappingSpec,
                 aggregate_reconciliation_results,
+                apply_filters,
                 pair_files,
                 pair_files_automated,
                 wait_for_ready_files,
@@ -794,19 +795,21 @@ class RunExecutor:
             # per (kind, credentials_ref) is reused throughout rather than
             # opening a fresh one per call.
             with RemoteFileSourceSession(self._db) as discovery_session:
-                if spec.source.readiness is not None:
-                    source_files = wait_for_ready_files(
-                        lambda: discovery_session.discover(spec.source), spec.source.readiness,
+                def _discover(side_spec):
+                    return apply_filters(
+                        discovery_session.discover(side_spec, recursive=side_spec.recursive),
+                        spec.filters,
                     )
+
+                if spec.source.readiness is not None:
+                    source_files = wait_for_ready_files(lambda: _discover(spec.source), spec.source.readiness)
                 else:
-                    source_files = discovery_session.discover(spec.source)
+                    source_files = _discover(spec.source)
 
                 if spec.target.readiness is not None:
-                    target_files = wait_for_ready_files(
-                        lambda: discovery_session.discover(spec.target), spec.target.readiness,
-                    )
+                    target_files = wait_for_ready_files(lambda: _discover(spec.target), spec.target.readiness)
                 else:
-                    target_files = discovery_session.discover(spec.target)
+                    target_files = _discover(spec.target)
 
                 if spec.strategy == "automated":
                     source_frames = {
