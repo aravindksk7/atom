@@ -23,3 +23,16 @@ def test_job_editor_markup_exposes_the_new_controls():
         "job-modal-cp-preview-btn", "job-modal-cp-preview-result",
     ):
         assert f'data-testid="{testid}"' in markup, testid
+
+
+def test_history_markup_shows_pairs_profile_and_info_differences():
+    markup = (ROOT / "frontend" / "partials" / "tab-history.html").read_text(encoding="utf-8")
+    for testid in ("run-result-file-pairs-", "run-result-file-pair", "run-result-info-differences"):
+        assert testid in markup, testid
+
+
+def test_variable_hint_mentions_date_formats_and_usage_scan_handles_them():
+    config_markup = (ROOT / "frontend" / "partials" / "tab-config.html").read_text(encoding="utf-8")
+    assert "{{name:%Y%m%d}}" in config_markup
+    config_js = (ROOT / "frontend" / "features" / "config.js").read_text(encoding="utf-8")
+    assert "variableUsagePattern" in config_js

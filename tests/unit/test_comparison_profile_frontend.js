@@ -118,5 +118,26 @@ assert.deepStrictEqual(rich.filters, { date: '{{d:%Y%m%d}}' });
   await e.previewComparison();
   assert.strictEqual(e.jobModal.cpPreviewError, 'no file pairs matched the mapping');
   assert.strictEqual(e.jobModal.cpPreviewResult, null);
+  // History helpers
+  require(path.join(ROOT, 'frontend', 'features', 'history.js'));
+  const h = window.ETL_FEATURE_HISTORY();
+  assert.strictEqual(h.filePairProfileLine({ profile: { applied: { PV01: 'same(3)', Date: 'substring(0,10)' } } }),
+    'PV01: same(3) · Date: substring(0,10)');
+  assert.strictEqual(h.filePairProfileLine({}), '');
+  assert.strictEqual(h.infoDifferenceTotal({ mismatch_summary: { info_difference_total: 4 } }), 4);
+  assert.strictEqual(h.infoDifferenceTotal({ mismatch_summary: {} }), 0);
+  assert.deepStrictEqual(
+    h.pairInfoSamples({ profile: { info_differences: { samples: [{ key: { Book: 'A' }, column: 'Trade ID', source: '1', target: '9' }] } } }),
+    ['Book=A · Trade ID: 1 → 9']);
+  assert.deepStrictEqual(h.pairInfoSamples({}), []);
+
+  require(path.join(ROOT, 'frontend', 'features', 'config.js'));
+  const cfg = window.ETL_FEATURE_CONFIG();
+  const rx = cfg.variableUsagePattern('business_date');
+  assert.ok(rx.test('x {{business_date}} y'));
+  assert.ok(rx.test('{{ business_date : %Y%m%d }}'));
+  assert.ok(!rx.test('{{business_date_2}}'));
+  assert.ok(!rx.test('{{other}}'));
+
   console.log('ok - job editor profile helpers');
 })().catch((err) => { console.error(err); process.exit(1); });

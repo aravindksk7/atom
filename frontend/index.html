@@ -219,7 +219,7 @@
     <div class="flex items-center justify-between mb-2">
       <div>
         <div class="font-semibold text-slate-700">Custom Variables</div>
-        <div class="text-xs text-muted">Reference as <code>{{name}}</code> in a job's query or params. Edit the value here once instead of per job.</div>
+        <div class="text-xs text-muted">Reference as <code>{{name}}</code> in a job's query or params. Edit the value here once instead of per job. A date variable can be formatted, for example <code>{{name:%Y%m%d}}</code> gives 20261130.</div>
       </div>
       <button @click="openNewVariableModal()" type="button" class="btn-primary btn-sm" data-testid="variable-new-btn">+ Add variable</button>
     </div>
@@ -4627,6 +4627,39 @@ ATOM_API_TOKEN = &lt;paste token, mark Masked+Protected&gt;</pre>
                   <tr>
                     <td colspan="9" class="text-xs text-slate-600 px-4 py-2" data-testid="run-result-file-transfer-summary"
                         x-text="'Copied ' + (r.mismatch_summary.copied ?? 0) + ' · Skipped ' + (r.mismatch_summary.skipped ?? 0) + ' · ' + (r.mismatch_summary.bytes ?? 0) + ' bytes → ' + r.mismatch_summary.destination_root + (r.mismatch_summary.failed_file ? ' · Failed on ' + r.mismatch_summary.failed_file : '') + (r.mismatch_summary.files_truncated ? ' (first 100 files listed)' : '')"></td>
+                  </tr>
+                </template>
+                <!-- File pairs, applied profile and INFO differences (multi-file results) -->
+                <template x-if="r.mismatch_summary?.file_pairs?.length">
+                  <tr>
+                    <td colspan="9" class="px-4 py-2 text-xs text-slate-600" :data-testid="'run-result-file-pairs-' + r.query_name">
+                      <details>
+                        <summary class="cursor-pointer text-indigo-600"
+                                 x-text="`${r.mismatch_summary.pairs_passed ?? 0} of ${r.mismatch_summary.pairs_total ?? r.mismatch_summary.file_pairs.length} file pair(s) passed` + (infoDifferenceTotal(r) ? ` · ${infoDifferenceTotal(r)} INFO difference(s)` : '')"></summary>
+                        <div class="mt-2 space-y-2">
+                          <template x-for="(pair, pidx) in r.mismatch_summary.file_pairs" :key="pidx">
+                            <div class="border border-slate-200 rounded p-2" data-testid="run-result-file-pair">
+                              <div>
+                                <span class="compare-chip" :class="pair.status === 'PASSED' ? 'chip-improved' : 'chip-regressed'" x-text="pair.status"></span>
+                                <span x-text="Object.entries(pair.key || {}).map(([k, v]) => k + '=' + v).join(', ')"></span>
+                                <span class="font-mono" x-text="(pair.source_files || []).join(', ') + ' → ' + (pair.target_files || []).join(', ')"></span>
+                              </div>
+                              <div x-text="`rows ${pair.source_row_count ?? 0} / ${pair.target_row_count ?? 0} · only in source ${pair.missing_in_target_count ?? 0} · only in target ${pair.missing_in_source_count ?? 0} · value differences ${pair.value_mismatch_count ?? 0}`"></div>
+                              <div x-show="pair.error" class="text-red-600" x-text="pair.error"></div>
+                              <div x-show="filePairProfileLine(pair)" class="text-slate-500">
+                                Matchers applied: <span class="font-mono" x-text="filePairProfileLine(pair)"></span>
+                              </div>
+                              <template x-for="w in (pair.profile?.warnings || [])" :key="w"><div class="text-amber-600" x-text="w"></div></template>
+                              <div x-show="pairInfoSamples(pair).length" data-testid="run-result-info-differences">
+                                <div class="text-slate-500" x-text="`INFO columns differ in ${pair.profile?.info_differences?.total} cell(s); these do not fail the comparison.`"></div>
+                                <template x-for="(line, lidx) in pairInfoSamples(pair)" :key="lidx"><div class="font-mono" x-text="line"></div></template>
+                                <div x-show="pair.profile?.info_differences?.truncated" class="text-muted">Only the first rows are listed.</div>
+                              </div>
+                            </div>
+                          </template>
+                        </div>
+                      </details>
+                    </td>
                   </tr>
                 </template>
                 <!-- Inline mismatch diff rows -->

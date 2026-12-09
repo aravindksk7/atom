@@ -91,6 +91,22 @@
       return `${source || 'N/A'} → ${target || 'N/A'}`;
     },
 
+    filePairProfileLine(pair) {
+      const applied = Object.entries(pair?.profile?.applied || {});
+      return applied.map(([column, matcher]) => `${column}: ${matcher}`).join(' · ');
+    },
+
+    infoDifferenceTotal(result) {
+      return result?.mismatch_summary?.info_difference_total || 0;
+    },
+
+    pairInfoSamples(pair) {
+      return (pair?.profile?.info_differences?.samples || []).map(s => {
+        const key = Object.entries(s.key || {}).map(([k, v]) => `${k}=${v}`).join(', ');
+        return `${key} · ${s.column}: ${s.source} → ${s.target}`;
+      });
+    },
+
     runStatusLabel(run) {
       if (!run || !run.status) return '';
       return run.status + (run.compared_as === 'printed' ? ' (as printed)' : '');
