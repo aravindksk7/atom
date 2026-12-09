@@ -206,18 +206,28 @@ _PREVIEW_SMB_LOCK_TIMEOUT_SECONDS = 15
 
 @router.post("/preview-file-mapping")
 def preview_file_mapping(body: PreviewFileMappingRequest, db: Session = Depends(get_session)):
-    from etl_framework.reconciliation.file_mapping import FileMappingSpec, pair_files, pair_files_automated
+    from etl_framework.reconciliation.file_mapping import FileMappingSpec, apply_filters, pair_files, pair_files_automated
     from api.services.multi_file_remote import RemoteFileSourceSession, SmbConnectError
+    from api.services.variable_resolution import resolve_variables, substitute_in_params
 
     try:
-        spec = FileMappingSpec.from_params({"file_mapping": body.file_mapping})
+        file_mapping = substitute_in_params(body.file_mapping, resolve_variables(db, None, None))
+        spec = FileMappingSpec.from_params({"file_mapping": file_mapping})
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
     try:
         with RemoteFileSourceSession(db) as session:
-            source_files = session.discover(spec.source, lock_timeout_seconds=_PREVIEW_SMB_LOCK_TIMEOUT_SECONDS)
-            target_files = session.discover(spec.target, lock_timeout_seconds=_PREVIEW_SMB_LOCK_TIMEOUT_SECONDS)
+            source_files = apply_filters(
+                session.discover(spec.source, recursive=spec.source.recursive,
+                                 lock_timeout_seconds=_PREVIEW_SMB_LOCK_TIMEOUT_SECONDS),
+                spec.filters,
+            )
+            target_files = apply_filters(
+                session.discover(spec.target, recursive=spec.target.recursive,
+                                 lock_timeout_seconds=_PREVIEW_SMB_LOCK_TIMEOUT_SECONDS),
+                spec.filters,
+            )
 
             if spec.strategy == "automated":
                 source_frames = {f.path: session.read_file(f, spec.source) for f in source_files}
