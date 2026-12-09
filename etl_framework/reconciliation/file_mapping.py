@@ -634,8 +634,11 @@ def aggregate_reconciliation_results(
     # result: column stats, the report charts and the Differences column filter.
     by_column: dict[str, int] = {}
     compared_rows_by_column: dict[str, int] = {}
+    info_difference_total = 0
     for pair, result in zip(mapping.pairs, pair_results):
         pair_summary = result.mismatch_summary if isinstance(result.mismatch_summary, dict) else {}
+        pair_profile = pair_summary.get("profile")
+        info_difference_total += int(((pair_profile or {}).get("info_differences") or {}).get("total", 0) or 0)
         for totals, summary_key in (
             (by_column, "by_column"),
             (compared_rows_by_column, "compared_rows_by_column"),
@@ -685,6 +688,7 @@ def aggregate_reconciliation_results(
                 if isinstance(result.mismatch_summary, dict)
                 else None
             ),
+            "profile": pair_profile,
         })
 
     total_pairs = len(mapping.pairs)
@@ -722,6 +726,7 @@ def aggregate_reconciliation_results(
             "pairs_errored": pairs_errored,
             "by_column": by_column,
             "compared_rows_by_column": compared_rows_by_column,
+            "info_difference_total": info_difference_total,
         },
         source_file_name=f"{total_source_files} file(s) across {total_pairs} pair(s)",
         target_file_name=f"{total_target_files} file(s) across {total_pairs} pair(s)",

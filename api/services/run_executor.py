@@ -39,6 +39,8 @@ from etl_framework.sap_ds.client import DSRestClient
 from etl_framework.reconciliation.backends.pandas_backend import PandasBackend
 from etl_framework.reconciliation.backends.polars_backend import PolarsBackend
 from etl_framework.reconciliation.compare_utils import resolve_key_columns
+from etl_framework.reconciliation.matchers import apply_profile
+from etl_framework.reconciliation.profile import ComparisonProfile
 from etl_framework.reconciliation.engine import ReconciliationEngine
 from etl_framework.reconciliation.models import MismatchRecord, ReconciliationResult
 from etl_framework.reconciliation.segments import (
@@ -788,6 +790,8 @@ class RunExecutor:
             )
 
             spec = FileMappingSpec.from_params(job.params)
+            profile = ComparisonProfile.from_params(job.params)
+            read_options = profile.read_options() if profile is not None else None
 
             # One session for the whole discovery phase: both sides' discovery,
             # and (for automated strategy) every file read used for similarity
@@ -813,10 +817,10 @@ class RunExecutor:
 
                 if spec.strategy == "automated":
                     source_frames = {
-                        f.path: discovery_session.read_file(f, spec.source) for f in source_files
+                        f.path: discovery_session.read_file(f, spec.source, read_options) for f in source_files
                     }
                     target_frames = {
-                        f.path: discovery_session.read_file(f, spec.target) for f in target_files
+                        f.path: discovery_session.read_file(f, spec.target, read_options) for f in target_files
                     }
                     mapping, similarity_scores = pair_files_automated(
                         source_files, source_frames, target_files, target_frames, spec.automated,
@@ -862,11 +866,11 @@ class RunExecutor:
                     from api.services.multi_file_remote import RemoteFileSourceSession
                     with RemoteFileSourceSession(self._db) as pair_session:
                         source_df = pd.concat(
-                            [pair_session.read_file(f, spec.source) for f in pair.source.files],
+                            [pair_session.read_file(f, spec.source, read_options) for f in pair.source.files],
                             ignore_index=True,
                         )
                         target_df = pd.concat(
-                            [pair_session.read_file(f, spec.target) for f in pair.target.files],
+                            [pair_session.read_file(f, spec.target, read_options) for f in pair.target.files],
                             ignore_index=True,
                         )
                     from api.services import upload_store
@@ -881,6 +885,15 @@ class RunExecutor:
                             exc_info=True,
                         )
                         source_artifact, target_artifact = None, None
+                    profile_summary = None
+                    if profile is not None:
+                        # Artifacts above keep the files exactly as read; the profile only
+                        # shapes what is compared.
+                        source_df, target_df, profile_outcome = apply_profile(
+                            source_df, target_df, profile,
+                            job.key_columns or self._settings.key_columns or [],
+                        )
+                        profile_summary = profile_outcome.to_summary(profile)
                     source_df, target_df, resolved_keys = resolve_key_columns(
                         source_df,
                         target_df,
@@ -914,6 +927,7 @@ class RunExecutor:
                             **(pair_result.mismatch_summary or {}),
                             "pair_source_artifact_path": source_artifact,
                             "pair_target_artifact_path": target_artifact,
+                            **({"profile": profile_summary} if profile_summary is not None else {}),
                         },
                     )
                 return run_pair
