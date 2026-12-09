@@ -1463,6 +1463,22 @@
           where: 'Launch -> Job Catalog -> Import legacy results',
           when: 'Moving a set of legacy report comparisons into Atom without re-keying each one.',
           tip: 'Add the legacy inventory sheet to see where it disagrees with the result files and which reports have no result file yet.',
+          uiMockup: { title: 'Import legacy results', badge: 'Preview', elements: [
+            { type: 'input', label: 'Result files (.html)', value: '3 file(s) chosen' },
+            { type: 'input', label: 'Expected files folder', value: '/data/expected/REPORTS' },
+            { type: 'input', label: 'Pin runs to a date variable', value: 'business_date' },
+            { type: 'status', value: '3 valid, 0 invalid, 0 skipped', status: 'success' },
+            { type: 'button', label: 'Import', highlight: true },
+          ] },
+          cli: {
+            command: "curl -s -X POST -H 'Authorization: Bearer $ATOM_API_TOKEN' -H 'Content-Type: application/json' '$ATOM_API_URL/api/jobs/legacy-import/preview' -d '{\"files\":[{\"filename\":\"FAILED_TRADE_I2_20261130.html\",\"content_b64\":\"<base64>\"}],\"expected_root\":\"/data/expected/REPORTS\",\"candidate_root\":\"/data/candidate/REPORTS\",\"expected_prefix\":\"/legacy/EXPECTED/REPORTS\",\"candidate_prefix\":\"/legacy/CANDIDATE/REPORTS\",\"date_variable\":\"business_date\"}'",
+            description: 'API equivalent of Preview. Nothing is saved; send the returned rows[].job objects to /api/jobs/legacy-import/commit to save them.',
+            params: [
+              { flag: 'files[].content_b64', desc: 'Result HTML file, base64 encoded (at most 300 files, 2 MiB each).' },
+              { flag: 'expected_prefix / candidate_prefix', desc: 'Legacy folder replaced by the server folder.' },
+              { flag: 'date_variable', desc: 'Optional date variable that pins runs to one business date.' },
+            ],
+          },
         },
         {
           title: 'Choose matchers for columns',
@@ -1470,24 +1486,77 @@
           where: 'Launch -> Job Catalog -> New Job -> Multiple Files -> Use a comparison profile',
           when: 'Values differ only in formatting, or a column legitimately differs between environments.',
           tip: 'Read every column as text so leading zeros and values such as NA are kept.',
+          uiMockup: { title: 'Comparison profile', badge: 'Multiple Files', elements: [
+            { type: 'input', label: 'Default matcher', value: 'Same: numbers rounded to 3 decimals' },
+            { type: 'input', label: 'Clearing Date', value: 'substring 0..10' },
+            { type: 'input', label: 'PV01', value: 'equals' },
+            { type: 'input', label: 'INFO columns', value: 'Trade ID, USI/UTI Value' },
+          ] },
+          cli: {
+            command: "curl -s -X POST -H 'Authorization: Bearer $ATOM_API_TOKEN' -H 'Content-Type: application/json' '$ATOM_API_URL/api/jobs' -d '{\"name\":\"TRADE_I2\",\"job_type\":\"reconciliation\",\"key_columns\":[\"Trade Status\",\"Trade Source ID\"],\"params\":{\"source_mode\":\"multi_file\",\"file_mapping\":{\"strategy\":\"explicit\",\"match_on\":[\"date\"],\"source\":{\"kind\":\"local\",\"root\":\"/data/expected\",\"pattern\":\"TRADE_I2_{date:%Y%m%d}.csv\"},\"target\":{\"kind\":\"local\",\"root\":\"/data/candidate\",\"pattern\":\"TRADE_I2_{date:%Y%m%d}.csv\"}},\"comparison_profile\":{\"header_row\":\"auto\",\"read_as_text\":true,\"default_matcher\":{\"type\":\"same\",\"digits\":3},\"matchers\":{\"Clearing Date\":{\"type\":\"substring\",\"start\":0,\"end\":10}},\"info_columns\":[\"Trade ID\"]}}}'",
+            description: 'API equivalent: save a multi-file job with a comparison profile. An invalid profile is rejected with the field that is wrong.',
+            params: [
+              { flag: 'comparison_profile.matchers', desc: 'Column name -> equals, same (digits 0-10) or substring (start, end).' },
+              { flag: 'comparison_profile.info_columns', desc: 'Columns reported but never failing a row.' },
+            ],
+          },
         },
         {
           title: 'Handle banner lines and sub-folders',
           text: 'Header row "Detect" skips leading lines that are mostly blank, such as a title line above the column names. Use "Skip a number of lines" when detection is wrong. "Search sub-folders" finds files below the folder you entered. A token filter such as date={{business_date:%Y%m%d}} keeps only the files for one business date.',
           where: 'Launch -> Job Catalog -> New Job -> Multiple Files',
           when: 'Report files have a banner above the header, or live in dated or per-type sub-folders.',
+          uiMockup: { title: 'Discovery options', elements: [
+            { type: 'input', label: 'Header row', value: 'Detect (skip banner lines)' },
+            { type: 'input', label: 'search source sub-folders', value: 'on' },
+            { type: 'input', label: 'Token filters', value: 'date={{business_date:%Y%m%d}}' },
+          ] },
+          cli: {
+            command: "curl -s -X POST -H 'Authorization: Bearer $ATOM_API_TOKEN' -H 'Content-Type: application/json' '$ATOM_API_URL/api/jobs/preview-file-mapping' -d '{\"file_mapping\":{\"strategy\":\"explicit\",\"match_on\":[\"date\"],\"source\":{\"kind\":\"local\",\"root\":\"/data/expected\",\"pattern\":\"R_{date:%Y%m%d}.csv\",\"recursive\":true},\"target\":{\"kind\":\"local\",\"root\":\"/data/candidate\",\"pattern\":\"R_{date:%Y%m%d}.csv\"},\"filters\":{\"date\":\"{{business_date:%Y%m%d}}\"}}}'",
+            description: 'API equivalent of Preview Mapping with sub-folder search and a date filter. Variables are resolved before files are matched.',
+            params: [
+              { flag: 'source.recursive', desc: 'Search sub-folders on that side.' },
+              { flag: 'filters.date', desc: 'Keep only files whose date token equals the value.' },
+            ],
+          },
         },
         {
           title: 'Dry run before saving',
           text: 'Dry run compares the chosen file pair with the settings in the editor and shows the row counts, matched, source-only, target-only and value differences, the matchers applied, INFO differences and the first differing rows. Nothing is saved. Unnamed columns in the list of columns read usually mean the header row is wrong.',
           where: 'Launch -> Job Catalog -> New Job -> Multiple Files -> Dry run on this pair',
           when: 'Checking a new profile, or finding out why a pair fails.',
+          uiMockup: { title: 'Dry run on this pair', elements: [
+            { type: 'status', value: 'PASSED', status: 'success' },
+            { type: 'input', label: 'Counts', value: 'rows 45 / 45 · matched 45 · value differences 0' },
+            { type: 'status', value: 'INFO columns differ in 45 cell(s)', status: 'info' },
+            { type: 'button', label: 'Dry run on this pair', highlight: true },
+          ] },
+          cli: {
+            command: "curl -s -X POST -H 'Authorization: Bearer $ATOM_API_TOKEN' -H 'Content-Type: application/json' '$ATOM_API_URL/api/jobs/preview-comparison' -d '{\"file_mapping\":{\"strategy\":\"explicit\",\"match_on\":[\"date\"],\"source\":{\"kind\":\"local\",\"root\":\"/data/expected\",\"pattern\":\"R_{date:%Y%m%d}.csv\"},\"target\":{\"kind\":\"local\",\"root\":\"/data/candidate\",\"pattern\":\"R_{date:%Y%m%d}.csv\"}},\"key_columns\":[\"Book\"],\"comparison_profile\":{\"header_row\":\"auto\",\"read_as_text\":true},\"pair_index\":0}'",
+            description: 'API equivalent of the dry run. Returns counts, the applied matchers, INFO differences and up to max_samples differing rows.',
+            params: [
+              { flag: 'pair_index', desc: 'Which matched pair to compare (0-based).' },
+              { flag: 'max_samples', desc: 'Differing rows to return, 1-200 (default 20).' },
+            ],
+          },
         },
         {
           title: 'Read the result',
           text: 'In History, expand a multi-file result to see each file pair, the matchers that were applied, and the INFO differences. The HTML report shows the same information. INFO differences never change pass or fail.',
           where: 'History -> run detail -> file pairs',
           when: 'Reviewing a run of imported jobs.',
+          uiMockup: { title: 'Run result', elements: [
+            { type: 'status', value: '1 of 1 file pair(s) passed · 45 INFO difference(s)', status: 'success' },
+            { type: 'input', label: 'Matchers applied', value: 'PV01: equals' },
+          ] },
+          cli: {
+            command: "curl -s -H 'Authorization: Bearer $ATOM_API_TOKEN' '$ATOM_API_URL/api/runs/<run_id>'",
+            description: 'API equivalent: results[].mismatch_summary.file_pairs[].profile holds the applied matchers and INFO differences; mismatch_summary.info_difference_total sums them.',
+            params: [
+              { flag: 'file_pairs[].profile.applied', desc: 'Column -> matcher label.' },
+              { flag: 'file_pairs[].profile.info_differences', desc: 'total, by_column, samples, truncated.' },
+            ],
+          },
         },
       ],
     },

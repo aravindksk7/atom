@@ -1,21 +1,21 @@
 import { test, expect } from './fixtures';
 
 test.describe('11 help', () => {
-  test('sidebar and content list all 14 sections from window.ETL_HELP', async ({ authedPage }) => {
+  test('sidebar and content list all 15 sections from window.ETL_HELP', async ({ authedPage }) => {
     await authedPage.goto('/');
     await authedPage.locator('[data-testid="nav-tab-help"]').click();
-    await expect.poll(() => authedPage.evaluate(() => (window as any).ETL_HELP?.sections?.length)).toBe(14);
+    await expect.poll(() => authedPage.evaluate(() => (window as any).ETL_HELP?.sections?.length)).toBe(15);
 
     const titles = await authedPage.evaluate(() => (window as any).ETL_HELP.sections.map((section: any) => section.title));
-    await expect(authedPage.locator('.help-nav-item')).toHaveCount(14);
-    await expect(authedPage.locator('.help-section')).toHaveCount(14);
+    await expect(authedPage.locator('.help-nav-item')).toHaveCount(15);
+    await expect(authedPage.locator('.help-section')).toHaveCount(15);
     for (const title of titles) {
       await expect(authedPage.locator('.help-nav-item', { hasText: title })).toBeVisible();
       await expect(authedPage.locator('.help-section-title', { hasText: title })).toBeVisible();
     }
   });
 
-  test('covers all 14 functional domains with UI and executable equivalents', async ({ authedPage }) => {
+  test('covers all 15 functional domains with UI and executable equivalents', async ({ authedPage }) => {
     await authedPage.goto('/?tab=help');
     await expect.poll(() => authedPage.evaluate(() => Boolean((window as any).ETL_HELP?.sections?.length))).toBe(true);
     const coverage = await authedPage.evaluate(() => {
@@ -29,6 +29,7 @@ test.describe('11 help', () => {
           'Write-Audit-Publish', 'CI Trigger', 'Repeat execution', 'topological',
           'Column Stats', 'Mismatch Inspector', 'Server-Sent Events', 'Restart from failure',
           'SLA breach', 'Athena', 'SFTP', 'Automic', 'scheduler statistics', 'GitLab commit status',
+          'legacy result',
         ].map((query) => sections.some((section: any) => {
           const haystack = JSON.stringify(section).toLowerCase();
           return haystack.includes(query.toLowerCase());
@@ -39,10 +40,10 @@ test.describe('11 help', () => {
     expect(coverage.ids).toEqual([
       'primer', 'config-security', 'launch-jobs', 'sequences', 'compare', 'differences',
       'monitor', 'history', 'contracts', 'aws', 'file-servers', 'adapters',
-      'reports-scheduler', 'cicd-logs',
+      'reports-scheduler', 'cicd-logs', 'comparison-profiles',
     ]);
     expect(coverage.complete).toBe(true);
-    expect(coverage.searchable).toEqual(Array(14).fill(true));
+    expect(coverage.searchable).toEqual(Array(15).fill(true));
   });
 
   test('documents verified API payloads and exact CLI output contracts', async ({ authedPage }) => {
