@@ -197,6 +197,10 @@
         mf_signal_rowcount: true,
         mf_source_kind: 'local', mf_source_root: '', mf_source_pattern: '', mf_source_credentials_ref: '',
         mf_target_kind: 'local', mf_target_root: '', mf_target_pattern: '', mf_target_credentials_ref: '',
+        mf_source_recursive: false, mf_target_recursive: false, mf_filters_raw: '',
+        ...this._profileToFormState(null),
+        legacy_import: null,
+        cpPreviewLoading: false, cpPreviewResult: null, cpPreviewError: '', cpPreviewPair: 1,
         mfPreviewLoading: false,
         mfPreviewResult: null,
         mfPreviewError: '',
@@ -369,6 +373,12 @@
         mf_target_root: job.params?.file_mapping?.target?.root || '',
         mf_target_pattern: job.params?.file_mapping?.target?.pattern || '',
         mf_target_credentials_ref: job.params?.file_mapping?.target?.credentials_ref || '',
+        mf_source_recursive: !!job.params?.file_mapping?.source?.recursive,
+        mf_target_recursive: !!job.params?.file_mapping?.target?.recursive,
+        mf_filters_raw: this._filtersToText(job.params?.file_mapping?.filters),
+        ...this._profileToFormState(job.params?.comparison_profile),
+        legacy_import: job.params?.legacy_import || null,
+        cpPreviewLoading: false, cpPreviewResult: null, cpPreviewError: '', cpPreviewPair: 1,
         fw_location_kind: job.params?.location?.kind || 'local',
         fw_location_root: job.params?.location?.root || '',
         fw_location_pattern: job.params?.location?.pattern || '',
@@ -460,6 +470,10 @@
       }
       if (m.mf_source_kind !== 'local' && m.mf_source_credentials_ref) config.source.credentials_ref = m.mf_source_credentials_ref;
       if (m.mf_target_kind !== 'local' && m.mf_target_credentials_ref) config.target.credentials_ref = m.mf_target_credentials_ref;
+      if (m.mf_source_recursive) config.source.recursive = true;
+      if (m.mf_target_recursive) config.target.recursive = true;
+      const filters = this._parseFilters(m.mf_filters_raw);
+      if (Object.keys(filters).length) config.filters = filters;
       return config;
     },
 
@@ -475,6 +489,100 @@
         m.mfPreviewError = e.message || 'Preview failed';
       } finally {
         m.mfPreviewLoading = false;
+      }
+    },
+
+    _intOr(value, fallback) {
+      const n = parseInt(value, 10);
+      return Number.isFinite(n) ? n : fallback;
+    },
+
+    _parseFilters(raw) {
+      const filters = {};
+      for (const line of String(raw || '').split('\n')) {
+        const idx = line.indexOf('=');
+        if (idx < 1) continue;
+        const token = line.slice(0, idx).trim();
+        const value = line.slice(idx + 1).trim();
+        if (token && value) filters[token] = value;
+      }
+      return filters;
+    },
+
+    _filtersToText(filters) {
+      return Object.entries(filters || {}).map(([token, value]) => `${token}=${value}`).join('\n');
+    },
+
+    _profileToFormState(profile) {
+      const p = profile || null;
+      const header = p ? (p.header_row === undefined ? 'auto' : p.header_row) : 'auto';
+      const dm = p?.default_matcher || null;
+      return {
+        cp_enabled: !!p,
+        cp_header_row: header === 'auto' ? 'auto' : (header === null ? 'none' : 'skip'),
+        cp_header_skip: typeof header === 'number' ? header : 1,
+        cp_read_as_text: !!p?.read_as_text,
+        cp_default_type: dm ? dm.type : 'none',
+        cp_default_digits: dm?.digits ?? 3,
+        cp_info_raw: (p?.info_columns || []).join(', '),
+        cp_matchers: Object.entries(p?.matchers || {}).map(([column, mt]) => ({
+          column, type: mt.type, digits: mt.digits ?? 3, start: mt.start ?? 0, end: mt.end ?? 10,
+        })),
+      };
+    },
+
+    _buildComparisonProfile(m) {
+      if (!m.cp_enabled) return null;
+      const list = (raw) => String(raw || '').split(/[\n,]/).map(s => s.trim()).filter(Boolean);
+      let header_row = 'auto';
+      if (m.cp_header_row === 'none') header_row = null;
+      else if (m.cp_header_row === 'skip') header_row = Math.max(0, this._intOr(m.cp_header_skip, 1));
+      const profile = {
+        header_row,
+        read_as_text: !!m.cp_read_as_text,
+        matchers: {},
+        info_columns: list(m.cp_info_raw),
+      };
+      if (m.cp_default_type === 'same') profile.default_matcher = { type: 'same', digits: this._intOr(m.cp_default_digits, 3) };
+      else if (m.cp_default_type === 'equals') profile.default_matcher = { type: 'equals' };
+      for (const row of m.cp_matchers || []) {
+        const column = String(row.column || '').trim();
+        if (!column) continue;
+        if (row.type === 'same') profile.matchers[column] = { type: 'same', digits: this._intOr(row.digits, 3) };
+        else if (row.type === 'substring') {
+          profile.matchers[column] = { type: 'substring', start: this._intOr(row.start, 0), end: this._intOr(row.end, 10) };
+        } else profile.matchers[column] = { type: 'equals' };
+      }
+      return profile;
+    },
+
+    addProfileMatcher() {
+      this.jobModal.cp_matchers.push({ column: '', type: 'equals', digits: 3, start: 0, end: 10 });
+    },
+
+    removeProfileMatcher(index) {
+      this.jobModal.cp_matchers.splice(index, 1);
+    },
+
+    async previewComparison() {
+      const m = this.jobModal;
+      const split = (raw) => String(raw || '').split(',').map(s => s.trim()).filter(Boolean);
+      m.cpPreviewLoading = true;
+      m.cpPreviewResult = null;
+      m.cpPreviewError = '';
+      try {
+        m.cpPreviewResult = await api('POST', '/api/jobs/preview-comparison', {
+          file_mapping: this._buildFileMappingConfig(m),
+          key_columns: split(m.key_columns_raw),
+          exclude_columns: split(m.exclude_columns_raw),
+          comparison_profile: this._buildComparisonProfile(m),
+          pair_index: Math.max(0, this._intOr(m.cpPreviewPair, 1) - 1),
+          max_samples: 20,
+        });
+      } catch (e) {
+        m.cpPreviewError = e.message || 'Dry run failed';
+      } finally {
+        m.cpPreviewLoading = false;
       }
     },
 
@@ -597,6 +705,9 @@
       if (usesMultiFile) {
         params.source_mode = 'multi_file';
         params.file_mapping = this._buildFileMappingConfig(m);
+        const profile = this._buildComparisonProfile(m);
+        if (profile) params.comparison_profile = profile;
+        if (m.legacy_import) params.legacy_import = m.legacy_import;
       }
       const usesBoLive = m.job_type === 'reconciliation' && m.source_mode === 'bo_live';
       if (usesBoLive) {
