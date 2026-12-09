@@ -59,3 +59,16 @@ def test_binary_and_skipped_directories_are_ignored(tmp_path):
     (tmp_path / "node_modules" / "m.js").write_text(f"{WORD}\n")
     (tmp_path / "img.png").write_bytes(WORD.encode() + b"\x00\xff")
     assert _run(tmp_path, "--strict").returncode == 0
+
+
+def test_git_ignored_files_are_not_scanned(tmp_path):
+    # Ignored files can never be committed (private local samples live there).
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / ".gitignore").write_text("private/\n")
+    (tmp_path / "private").mkdir()
+    (tmp_path / "private" / "x.html").write_text(f"made by {WORD}\n")
+    (tmp_path / "tracked.txt").write_text(f"made by {OTHER}\n")
+    out = _run(tmp_path, "--strict")
+    assert out.returncode == 1
+    assert "tracked.txt" in out.stdout
+    assert "private" not in out.stdout

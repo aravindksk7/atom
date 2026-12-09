@@ -46,3 +46,7 @@ tests/fixtures/bo_layout/*
 !tests/fixtures/bo_layout/.gitkeep
 tests/e2e/fixtures/data/*.pdf
 tests/e2e/fixtures/data/_generated/
+
+# Real legacy samples are private: never commit them.
+tests/parity/fixtures/legacy_samples/*
+!tests/parity/fixtures/legacy_samples/.gitkeep

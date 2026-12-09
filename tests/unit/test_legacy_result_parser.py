@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from collections import Counter
 from pathlib import Path
 
@@ -7,7 +8,10 @@ import pytest
 
 from api.services import legacy_result_parser as p
 
-FIX = Path(__file__).resolve().parents[1] / "parity" / "fixtures" / "legacy_samples"
+FIX = Path(
+    os.environ.get("ATOM_LEGACY_SAMPLES_DIR")
+    or Path(__file__).resolve().parents[1] / "parity" / "fixtures" / "legacy_samples"
+)
 
 
 def _read(name: str) -> str:

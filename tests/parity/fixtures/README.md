@@ -1,11 +1,15 @@
 # Parity fixtures
 
-`legacy_samples/` holds real report pairs and the result files a legacy comparison
-tool wrote for them. Names of the tool and its platform must be removed from the HTML
-before a file is added here.
+Real report pairs and the result files a legacy comparison tool wrote for them are
+private business data and are never committed. Keep them in a git-ignored folder outside
+the tracked tree and point the tests at it:
 
-The folder is empty in this checkout: the real samples were not available when the
-feature was built. Tests that need them are skipped until they are added. Expected set:
+```
+ATOM_LEGACY_SAMPLES_DIR=<folder> pytest tests/parity tests/unit/test_legacy_result_parser.py
+```
+
+Without the variable the tests look in `legacy_samples/` (git-ignored except `.gitkeep`) and
+skip what is missing; set `ATOM_REQUIRE_REAL_SAMPLES=1` to fail instead. Expected set:
 
 | Report | Pair | Legacy result |
 |---|---|---|
@@ -16,7 +20,6 @@ feature was built. Tests that need them are skipped until they are added. Expect
 The CSV files contain business data (identifiers, amounts). Do not publish this
 repository or these fixtures outside the organisation without review.
 
-To add a real sample: drop the four or five files for a report into `legacy_samples/`
-(keep the `EXPECTED_`, `CANDIDATE_`, `PASSED_`/`FAILED_` prefixes), sanitise the HTML as
-described in `docs/comparison-profiles/01-fixtures-and-legacy-parsers.md`, and run
-`pytest tests/parity tests/unit/test_legacy_result_parser.py`.
+The folder must keep the `EXPECTED_`, `CANDIDATE_`, `PASSED_`/`FAILED_` prefixes. The naming
+gate (`scripts/check_neutral_naming.py`) skips git-ignored files, so unsanitised local samples
+do not fail it.

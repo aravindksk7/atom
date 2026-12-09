@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -41,6 +42,24 @@ def iter_files(base: Path):
             yield current
 
 
+def git_ignored(root: Path, paths: list[Path]) -> set[Path]:
+    """Files git ignores can never be committed (private local samples live there)."""
+    if not paths:
+        return set()
+    try:
+        out = subprocess.run(
+            # NUL-separated bytes: text mode on Windows would add \r to every path.
+            ["git", "-C", str(root), "check-ignore", "-z", "--stdin"],
+            input=b"\0".join(p.relative_to(root).as_posix().encode("utf-8") for p in paths),
+            capture_output=True, check=False,
+        )
+    except OSError:
+        return set()
+    if out.returncode not in (0, 1):  # not a git work tree: scan everything
+        return set()
+    return {(root / name.decode("utf-8")).resolve() for name in out.stdout.split(b"\0") if name}
+
+
 def scan(root: Path, only: list[str]) -> list[str]:
     findings: list[str] = []
     bases = [root / p for p in only] if only else [root]
@@ -48,7 +67,11 @@ def scan(root: Path, only: list[str]) -> list[str]:
         if not base.exists():
             findings.append(f"{base}: path does not exist")
             continue
-        for path in iter_files(base):
+        files = list(iter_files(base))
+        ignored = git_ignored(root, files)
+        for path in files:
+            if path.resolve() in ignored:
+                continue
             relative = path.relative_to(root)
             if PATTERN.search(str(relative)):
                 findings.append(f"path {relative}")

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +16,12 @@ from api.services.variable_resolution import substitute_in_job
 from etl_framework.reconciliation.models import ReconciliationResult
 from etl_framework.runner.state import TestStatus
 
-FIXTURES = Path(__file__).resolve().parent / "fixtures" / "legacy_samples"
+# Real samples are private: point ATOM_LEGACY_SAMPLES_DIR at a folder outside git rather
+# than copying them into fixtures/legacy_samples/.
+FIXTURES = Path(
+    os.environ.get("ATOM_LEGACY_SAMPLES_DIR")
+    or Path(__file__).resolve().parent / "fixtures" / "legacy_samples"
+)
 # Made-up files with the same layout (fixtures/synthetic_legacy/make_fixtures.py). Replaying
 # them proves the harness and importer work end to end; it is never evidence about the
 # legacy tool's behaviour.

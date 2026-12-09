@@ -13,7 +13,7 @@ from tests.parity.harness import (
     parity_discrepancies, run_job,
 )
 
-# "observed" = the real legacy samples (skipped until they are added to fixtures/legacy_samples/).
+# "observed" = the real legacy samples (read from ATOM_LEGACY_SAMPLES_DIR; skipped when absent).
 # "synthetic" = made-up files with the same layout; they exercise the harness, not the legacy tool.
 SOURCES = [
     pytest.param(FIXTURES, id="observed"),
