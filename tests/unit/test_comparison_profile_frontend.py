@@ -36,3 +36,9 @@ def test_variable_hint_mentions_date_formats_and_usage_scan_handles_them():
     assert "{{name:%Y%m%d}}" in config_markup
     config_js = (ROOT / "frontend" / "features" / "config.js").read_text(encoding="utf-8")
     assert "variableUsagePattern" in config_js
+
+
+def test_help_has_a_comparison_profiles_section():
+    help_js = (ROOT / "frontend" / "help-content.js").read_text(encoding="utf-8")
+    assert "id: 'comparison-profiles'" in help_js
+    assert "Import legacy results" in help_js

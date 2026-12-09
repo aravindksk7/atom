@@ -1451,6 +1451,46 @@
         },
       ],
     },
+    {
+      id: 'comparison-profiles',
+      category: 'Execution',
+      title: 'Comparison Profiles & Legacy Result Import',
+      intro: 'Compare report files the way a legacy tool did: skip banner lines, round numbers, compare only the date part of a timestamp, and keep INFO columns visible without failing rows. Import the legacy tool\'s result files to create the jobs automatically.',
+      steps: [
+        {
+          title: 'Import legacy result files',
+          text: 'Upload the result HTML files the legacy tool wrote. Atom reads each file\'s keys, matchers and INFO columns and the folders it compared, then lists one job per report file. Map the legacy folders to server folders, optionally pin runs to a date variable, review the preview, and import. A folder outside the allowed server folders, or a pattern with no files, is reported before anything is saved.',
+          where: 'Launch -> Job Catalog -> Import legacy results',
+          when: 'Moving a set of legacy report comparisons into Atom without re-keying each one.',
+          tip: 'Add the legacy inventory sheet to see where it disagrees with the result files and which reports have no result file yet.',
+        },
+        {
+          title: 'Choose matchers for columns',
+          text: 'Equals compares exact text. Same compares numbers rounded to N decimals (4 and 4.000000 are equal at 3 decimals) and everything else as text. Substring compares only part of a value, for example the first 10 characters of a timestamp to compare the date and ignore the time. INFO columns are listed in the result but never fail a row.',
+          where: 'Launch -> Job Catalog -> New Job -> Multiple Files -> Use a comparison profile',
+          when: 'Values differ only in formatting, or a column legitimately differs between environments.',
+          tip: 'Read every column as text so leading zeros and values such as NA are kept.',
+        },
+        {
+          title: 'Handle banner lines and sub-folders',
+          text: 'Header row "Detect" skips leading lines that are mostly blank, such as a title line above the column names. Use "Skip a number of lines" when detection is wrong. "Search sub-folders" finds files below the folder you entered. A token filter such as date={{business_date:%Y%m%d}} keeps only the files for one business date.',
+          where: 'Launch -> Job Catalog -> New Job -> Multiple Files',
+          when: 'Report files have a banner above the header, or live in dated or per-type sub-folders.',
+        },
+        {
+          title: 'Dry run before saving',
+          text: 'Dry run compares the chosen file pair with the settings in the editor and shows the row counts, matched, source-only, target-only and value differences, the matchers applied, INFO differences and the first differing rows. Nothing is saved. Unnamed columns in the list of columns read usually mean the header row is wrong.',
+          where: 'Launch -> Job Catalog -> New Job -> Multiple Files -> Dry run on this pair',
+          when: 'Checking a new profile, or finding out why a pair fails.',
+        },
+        {
+          title: 'Read the result',
+          text: 'In History, expand a multi-file result to see each file pair, the matchers that were applied, and the INFO differences. The HTML report shows the same information. INFO differences never change pass or fail.',
+          where: 'History -> run detail -> file pairs',
+          when: 'Reviewing a run of imported jobs.',
+        },
+      ],
+    },
   ];
 
   global.ETL_HELP = { sections };
