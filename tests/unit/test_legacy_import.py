@@ -154,6 +154,20 @@ def test_cross_check_matches_by_file_stem_too():
     assert li.cross_check(result, "HEDGETRADEFUT_E", inv) == []
 
 
+def test_inventory_without_report_type_still_matches():
+    """Report Type is optional in the sheet; rows without it match on the name
+    (file stem, the report reference, or its prefix before '_<type>')."""
+    inv = li.read_inventory("inv.csv", (
+        "Report Name,Primary Keys\n"
+        'TRADE,"Trade Source ID, Trade Status"\n'
+        'HEDGETRADEFUT_E,"Book, Commodity, Product Description"\n').encode())
+    hedge = parse_result_html(_html("PASSED_HEDGETRADEFUT_E_20261130.html"))
+    trade = parse_result_html(_html("FAILED_TRADE_I2_20261130.html"))
+    assert li.cross_check(hedge, "HEDGETRADEFUT_E", inv) != ["no inventory row matches this report"]
+    assert li.cross_check(trade, "TRADE_I2", inv) != ["no inventory row matches this report"]
+    assert not any("keys" in m for m in li.cross_check(trade, "TRADE_I2", inv))
+
+
 def test_cross_check_without_a_matching_row():
     result = parse_result_html(_html("PASSED_HEDGETRADEFUT_E_20261130.html"))
     assert li.cross_check(result, "HEDGETRADEFUT_E", [{"report_name": "OTHER", "report_type": "Internal", "key_columns": "a"}]) == \

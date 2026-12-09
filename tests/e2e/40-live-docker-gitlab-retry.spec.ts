@@ -26,9 +26,18 @@ test.describe('GitLab CI Integration and Retry', () => {
     await expect(authedPage.locator('#btn-gitlab-ci-snippet')).toBeVisible();
     await authedPage.click('#btn-gitlab-ci-snippet');
     await expect(authedPage.locator('.gitlab-ci-modal')).toBeVisible();
-    await expect(authedPage.locator('.gitlab-ci-snippet-code')).toContainText('run-atom-target.sh selection');
+    const snippet = authedPage.locator('.gitlab-ci-snippet-code');
+    await expect(snippet).toContainText('run-atom-target.sh selection');
+    // The job installs the CLI from this Atom server's CI kit, not from PyPI, and
+    // runs on merge-request pipelines too (the MR comment needs them).
+    await expect(snippet).toContainText('/api/ci/kit.tar.gz');
+    await expect(snippet).not.toContainText('pip install etl-framework');
+    await expect(snippet).toContainText('merge_request_event');
+    await expect(snippet).toContainText('junit: atom-junit.xml');
     await expect(authedPage.locator('.gitlab-signals-note')).toContainText('commit status');
-    await expect(authedPage.locator('.gitlab-signals-note')).toContainText('CI_JOB_TOKEN');
+    await expect(authedPage.locator('.gitlab-signals-note')).toContainText('ATOM_GITLAB_TOKEN');
+    await expect(authedPage.getByTestId('ci-modal-gitlab-token-note')).toContainText('ATOM_GITLAB_TOKEN');
+    await expect(authedPage.getByTestId('ci-modal-readme-markers')).toContainText('ATOM:JOB-STATUS:START');
   });
 
   test('renders GitLab CI modal with snippet for a sequence', async ({ authedPage }) => {

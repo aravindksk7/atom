@@ -38,11 +38,14 @@ from etl_framework.reconciliation.compare_utils import (
 )
 from etl_framework.reconciliation.file_mapping import (
     FileMappingSpec,
+    apply_filters,
     pair_files,
     pair_files_automated,
     wait_for_ready_files,
 )
+from etl_framework.reconciliation.matchers import apply_profile
 from etl_framework.reconciliation.normalizer import TypeNormalizer
+from etl_framework.reconciliation.profile import ComparisonProfile
 from etl_framework.repository.database import SessionLocal
 from etl_framework.repository.models import (
     DifferenceExportJob,
@@ -993,6 +996,10 @@ def _write_multi_file_reconciliation_job(
     from api.services.multi_file_remote import RemoteFileSourceSession
 
     spec = FileMappingSpec.from_params(job.params)
+    # Discover, filter, read and profile exactly as RunExecutor's multi-file case
+    # does, or the export lists differences the run never compared.
+    profile = ComparisonProfile.from_params(job.params)
+    read_options = profile.read_options() if profile is not None else None
 
     # This function iterates pairs sequentially (no parallelism, unlike
     # RunExecutor's live-execution path), so a single session can safely be
@@ -1000,19 +1007,22 @@ def _write_multi_file_reconciliation_job(
     # connection per (kind, credentials_ref) for this whole job, not one per
     # file or per pair.
     with RemoteFileSourceSession(db) as session:
+        def _discover(side_spec):
+            return apply_filters(session.discover(side_spec, recursive=side_spec.recursive), spec.filters)
+
         if spec.source.readiness is not None:
-            source_files = wait_for_ready_files(lambda: session.discover(spec.source), spec.source.readiness)
+            source_files = wait_for_ready_files(lambda: _discover(spec.source), spec.source.readiness)
         else:
-            source_files = session.discover(spec.source)
+            source_files = _discover(spec.source)
 
         if spec.target.readiness is not None:
-            target_files = wait_for_ready_files(lambda: session.discover(spec.target), spec.target.readiness)
+            target_files = wait_for_ready_files(lambda: _discover(spec.target), spec.target.readiness)
         else:
-            target_files = session.discover(spec.target)
+            target_files = _discover(spec.target)
 
         if spec.strategy == "automated":
-            source_frames = {f.path: session.read_file(f, spec.source) for f in source_files}
-            target_frames = {f.path: session.read_file(f, spec.target) for f in target_files}
+            source_frames = {f.path: session.read_file(f, spec.source, read_options) for f in source_files}
+            target_frames = {f.path: session.read_file(f, spec.target, read_options) for f in target_files}
             mapping, _ = pair_files_automated(source_files, source_frames, target_files, target_frames, spec.automated)
         else:
             mapping = pair_files(source_files, target_files, spec.match_on)
@@ -1035,13 +1045,17 @@ def _write_multi_file_reconciliation_job(
 
         for pair in mapping.pairs:
             source_df = pd.concat(
-                [session.read_file(f, spec.source) for f in pair.source.files],
+                [session.read_file(f, spec.source, read_options) for f in pair.source.files],
                 ignore_index=True,
             )
             target_df = pd.concat(
-                [session.read_file(f, spec.target) for f in pair.target.files],
+                [session.read_file(f, spec.target, read_options) for f in pair.target.files],
                 ignore_index=True,
             )
+            if profile is not None:
+                source_df, target_df, _ = apply_profile(
+                    source_df, target_df, profile, job.key_columns or settings.key_columns or [],
+                )
             source_df, target_df, resolved_keys = resolve_key_columns(
                 source_df,
                 target_df,

@@ -175,3 +175,15 @@ def test_info_differences_with_no_rows_joined_warn():
     _, _, outcome = apply_profile(src, tgt, _profile(info_columns=["i"]), ["k"])
     assert outcome.info_differences["total"] == 0
     assert any("no rows matched on the key" in w for w in outcome.warnings)
+
+
+def test_text_matchers_see_the_same_number_in_int_and_float_columns():
+    """Without read_as_text, a blank cell makes pandas read a column as float:
+    5 in an int column and 5.0 in a float column must compare equal, as they do
+    without a profile."""
+    ints = pd.Series([5, 20261130])
+    floats = pd.Series([5.0, 20261130.0, None])
+    assert transform(ints, Matcher("equals")).tolist() == ["5", "20261130"]
+    assert transform(floats, Matcher("equals")).tolist() == ["5", "20261130", ""]
+    assert transform(floats, Matcher("substring", start=0, end=8)).tolist()[1] == "20261130"
+    assert transform(pd.Series([2.5]), Matcher("equals")).tolist() == ["2.5"]

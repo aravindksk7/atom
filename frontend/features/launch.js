@@ -1620,11 +1620,13 @@
         targetTypeLabel: label,
         sourceEnv: 'dev',
         targetEnv: '',
-        gitlabSignalsNote: 'The job posts a GitLab commit status (context '
-          + `atom/${targetType}/<name>) on every pipeline. On merge-request `
-          + 'pipelines it also keeps one summary comment up to date; branch '
-          + 'pipelines get the commit status only. No extra CI/CD variable is '
-          + 'needed — the job\'s built-in CI_JOB_TOKEN is used.',
+        gitlabSignalsNote: 'Always: the pipeline passes or fails with the Atom run, and '
+          + 'its Tests tab shows the JUnit report. With ATOM_GITLAB_TOKEN set: a '
+          + `commit status (context atom/${targetType}/${resolved.id}) on every pipeline, `
+          + 'one summary comment kept up to date on merge-request pipelines, and '
+          + 'a per-target status block in README.md on default-branch pipelines. '
+          + 'GitLab\'s built-in CI_JOB_TOKEN cannot post statuses or comments, so '
+          + 'without ATOM_GITLAB_TOKEN the job logs a warning and skips them.',
       };
       this.showCiIntegrationModal = true;
     },
@@ -1639,14 +1641,37 @@
       if (!m) return '';
       const sourceEnv = m.sourceEnv || 'dev';
       const envArgs = m.targetEnv ? `${sourceEnv} ${m.targetEnv}` : sourceEnv;
+      // The job downloads the CLI + scripts/ci from this Atom server
+      // (GET /api/ci/kit.tar.gz, api/routes/ci_kit.py) with its own token, so
+      // nothing has to be published to PyPI or copied into the repository.
+      // Keep the one-backtick-string-per-line shape: tests/gitlab_live and
+      // tests/unit/test_ci_snippet.py extract the snippet from this source.
       return [
-        `atom-${m.targetType}:`,
+        `atom-${m.targetType}-${m.targetId}:`,
         `  stage: test`,
+        `  image: python:3.12-slim`,
+        `  before_script:`,
+        `    - |`,
+        `      python3 - <<'PY'`,
+        `      import io, os, tarfile, urllib.request`,
+        `      req = urllib.request.Request(os.environ["ATOM_API_URL"].rstrip("/") + "/api/ci/kit.tar.gz",`,
+        `                                   headers={"Authorization": "Bearer " + os.environ["ATOM_API_TOKEN"]})`,
+        `      kit = tarfile.open(fileobj=io.BytesIO(urllib.request.urlopen(req).read()))`,
+        `      try:`,
+        `          kit.extractall(filter="data")`,
+        `      except TypeError:`,
+        `          kit.extractall()`,
+        `      PY`,
+        `    - sh .atom-ci/install.sh`,
         `  script:`,
-        `    - pip install etl-framework`,
-        `    - ./scripts/ci/run-atom-target.sh ${m.targetType} ${m.targetId} ${envArgs}`,
+        `    - bash .atom-ci/scripts/ci/run-atom-target.sh ${m.targetType} ${m.targetId} ${envArgs}`,
+        `  artifacts:`,
+        `    when: always`,
+        `    reports:`,
+        `      junit: atom-junit.xml`,
         `  rules:`,
-        `    - if: '$CI_COMMIT_BRANCH == "main"'`,
+        `    - if: $CI_PIPELINE_SOURCE == "merge_request_event"`,
+        `    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH`,
       ].join('\n');
     },
 

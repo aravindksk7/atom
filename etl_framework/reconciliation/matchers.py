@@ -30,6 +30,10 @@ def _text(value: Any) -> str:
             return ""
     except (TypeError, ValueError):
         pass
+    if isinstance(value, float) and value.is_integer():
+        # A blank cell makes pandas read a whole column as float; 5.0 there is
+        # the 5 of an int column on the other side, and must read the same.
+        return str(int(value))
     return str(value)
 
 

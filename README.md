@@ -409,7 +409,8 @@ Build reusable ordered workflows with dependencies and conditions.
 ### CI/CD: Launch a Job Selection or Sequence from GitLab
 
 Gates a GitLab pipeline on a saved Job Selection or Execution Sequence, using the `atom`
-CLI and `scripts/ci/run-atom-target.sh` — the path the Web UI itself generates for you.
+CLI and `run-atom-target.sh`, both downloaded by the job from your Atom server — the path
+the Web UI itself generates for you.
 Works identically for both target types; steps below use a Job Selection, a sequence is
 the same with `sequence` swapped in for `selection`.
 
@@ -426,62 +427,98 @@ the same with `sequence` swapped in for `selection`.
    **Settings → CI/CD → Variables** and add:
    - `ATOM_API_URL` — your Atom instance's base URL, reachable from the GitLab runner.
    - `ATOM_API_TOKEN` — the token from step 3. Mark it **Masked** and **Protected**.
+   - `ATOM_GITLAB_TOKEN` (optional, **Masked**) — a GitLab project access token that turns
+     on the commit status, the merge-request comment and the README status block. See
+     [GitLab Commit Status and MR Comments](#cicd-gitlab-commit-status-and-mr-comments).
 5. **Modal STEP 3 — Environments.** Set **Source env** (defaults `dev`) and, only if the
    selection/sequence contains a dual-env job type (e.g. `reconciliation`), **Target env**
-   — leave it blank for single-env-only targets (`bo_report`, `freshness`, `profile`,
-   `automic_job`, `dbt_artifact`, `schema_snapshot`, `bo_job`, `ds_job`). The snippet in
-   step 6 updates live as you change these.
+   — leave it blank for single-env-only targets (every type except `reconciliation`,
+   `compare`, `api_reconciliation` and `health_check`). The snippet in step 6 updates
+   live as you change these.
 6. **Modal STEP 4 — Copy the snippet** into `.gitlab-ci.yml`:
    ```yaml
-   atom-selection:
+   atom-selection-42:
      stage: test
+     image: python:3.12-slim
+     before_script:
+       - |
+         python3 - <<'PY'
+         import io, os, tarfile, urllib.request
+         req = urllib.request.Request(os.environ["ATOM_API_URL"].rstrip("/") + "/api/ci/kit.tar.gz",
+                                      headers={"Authorization": "Bearer " + os.environ["ATOM_API_TOKEN"]})
+         kit = tarfile.open(fileobj=io.BytesIO(urllib.request.urlopen(req).read()))
+         try:
+             kit.extractall(filter="data")
+         except TypeError:
+             kit.extractall()
+         PY
+       - sh .atom-ci/install.sh
      script:
-       - pip install etl-framework
-       - ./scripts/ci/run-atom-target.sh selection 42 dev
+       - bash .atom-ci/scripts/ci/run-atom-target.sh selection 42 dev
+     artifacts:
+       when: always
+       reports:
+         junit: atom-junit.xml
      rules:
-       - if: '$CI_COMMIT_BRANCH == "main"'
+       - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+       - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
    ```
-   (Your real selection/sequence id is already filled in; adjust the `rules:` condition —
-   branch, MR, tag — to when you want this to run.)
-7. Push. The pipeline job launches the run, polls until it finishes, and exits non-zero
+   (Your real selection/sequence id is already filled in.) `before_script` downloads the
+   CI kit from `GET /api/ci/kit.tar.gz` with `ATOM_API_TOKEN` — the `atom` CLI, the
+   wrapper scripts and an `install.sh` that adds git/curl if the image lacks them — so
+   there is nothing to publish, install from PyPI or copy into the repository, and the
+   CLI always matches the server. Any image with Python 3.10+ works. The rules run it on
+   merge-request pipelines and on the default branch; adjust them to taste.
+7. Optional: add the two marker lines `<!-- ATOM:JOB-STATUS:START -->` and
+   `<!-- ATOM:JOB-STATUS:END -->` to the repository's README.md. Each selection or sequence
+   gets its own block between them.
+8. Push. The pipeline job launches the run, polls until it finishes, and exits non-zero
    on `FAILED`/`ERROR`/`CANCELLED` — the pipeline stage fails exactly when the run does.
-   It also splices a markdown summary into this README's `ATOM:JOB-STATUS` block above
-   (commit, pipeline link, per-job pass/fail table) and, on GitLab, reports the result as
-   a native commit status/MR comment — see
+   The run's results appear in the pipeline's **Tests** tab (JUnit). With
+   `ATOM_GITLAB_TOKEN` set it also reports the result as a native commit status and MR
+   comment and, on default-branch pipelines, updates the README block — see
    [GitLab Commit Status and MR Comments](#cicd-gitlab-commit-status-and-mr-comments).
-8. To gate on JUnit results in GitLab's own test-report UI instead (or in addition), call
-   `atom` directly rather than the wrapper script — see the **GitLab CI example** in
-   [docs/cli.md](docs/cli.md), which also documents every `atom run` flag
-   (`--target-type`, `--junit-out`, `--timeout`, exit codes 0–6, etc.).
+9. Every `atom run` flag (`--target-type`, `--junit-out`, `--timeout`, exit codes 0–6,
+   etc.) is documented in [docs/cli.md](docs/cli.md).
    `atom run` shows live job bars in a terminal and plain status lines in CI or when piped;
    `atom timing <run_id>` and `atom sequence-runs <id or name>` show start, end and
    elapsed time. A `BLOCKED` run ends the wait and exits 1.
 
 ### CI/CD: GitLab Commit Status and MR Comments
 
-Once the pipeline above is wired up, nothing further to configure — GitLab's own
-per-job `CI_JOB_TOKEN` (injected automatically, never something you set) is enough for
-`run-atom-target.sh` to report back:
+GitLab's built-in `CI_JOB_TOKEN` is not allowed to post commit statuses or merge-request
+comments (GitLab only lets a job token *read* MR notes), so these need one GitLab
+credential:
 
-1. **Every pipeline** (branch or MR): watch the commit in GitLab. A status check appears
-   named `atom/selection/<slug>` (or `atom/sequence/<slug>`), starting **pending** when
-   the job launches and updating to **success**/**failed**/**canceled** when it finishes,
-   with a description like `3 passed, 1 failed, 0 error`. Multiple selections/sequences
-   on the same commit each get their own distinctly-named check — they don't overwrite
-   each other.
-2. **Merge-request pipelines only**: the run's markdown summary also appears as one
-   sticky comment on the MR, from the account whose token GitLab CI is running as. Push
-   again to the same branch and the *same* comment updates in place — it does not
-   accumulate a new comment per push.
-3. Clicking either the status check or the comment's "view full run" link opens your
-   Atom instance (not the specific run — Atom doesn't yet have per-run deep links, a
-   known limitation).
-4. If nothing shows up: confirm the pipeline actually reached the `run-atom-target.sh`
-   stage (check the job log for `Launching ... via atom CLI...`), and check the job log
-   for `warning: GitLab CI environment not detected` (means it wasn't run inside GitLab
-   CI at all) or an HTTP warning (means the commit-status/MR-comment call itself failed —
-   check `CI_JOB_TOKEN` permissions on the project). Either way, this never changes the
-   pipeline's own pass/fail result — it's entirely best-effort on top of it.
+1. In the GitLab project, open **Settings → Access tokens** and create a project access
+   token with the **api** and **write_repository** scopes and the **Developer** role —
+   **Maintainer** if the README block should be pushed to a protected branch (the default
+   branch is protected by default, and Developers cannot push to it).
+2. Add it under **Settings → CI/CD → Variables** as `ATOM_GITLAB_TOKEN`, **Masked**.
+3. **Every pipeline** (branch or MR): a status check appears on the commit named
+   `atom/selection/<slug>` (or `atom/sequence/<slug>`), **pending** when the job launches
+   and **success**/**failed**/**canceled** when it finishes, with a description like
+   `3 passed, 1 failed, 0 error`. Several selections/sequences on one commit each get
+   their own check.
+4. **Merge-request pipelines**: the run's markdown summary appears as one sticky comment
+   on the MR. Push again and the *same* comment updates in place.
+5. **Default-branch pipelines**: the target's block between the README markers is
+   replaced with the run summary and pushed with a `[skip ci]` commit, so it never
+   triggers another pipeline. Concurrent jobs each own a
+   block; a rejected push is re-applied onto the newest branch tip, never rebased, so
+   they never conflict. Without `ATOM_GITLAB_TOKEN` the push uses the job token, which
+   only works after **Settings → CI/CD → Job token permissions → Allow Git push requests
+   to the repository**. Set `ATOM_README_UPDATE=false` to turn the README update off;
+   `ATOM_README_PUSH_ATTEMPTS` (default 6) sets how often a rejected push is retried.
+   A `failed` Atom commit status turns the pipeline red even on a job with
+   `allow_failure: true` (GitLab counts external statuses in the pipeline); set
+   `ATOM_COMMIT_STATUS=false` on such non-blocking jobs.
+6. Clicking the status check opens your Atom instance (not the specific run — Atom
+   doesn't yet have per-run deep links, a known limitation).
+7. If nothing shows up, read the job log: `warning: ATOM_GITLAB_TOKEN is not set` means
+   the variable is missing (or Protected while the branch is not); an HTTP 401/403
+   warning means the token lacks the scope or role above. None of this ever changes the
+   pipeline's pass/fail result — it is entirely best-effort on top of it.
 
 ### CI/CD: Scope a Token to CI Only
 
@@ -1947,11 +1984,12 @@ def test_framework_pytest_suite_passes():
 **Simplest path — the `atom` CLI:** `pip install -e .` gives you the `atom` console
 script, a thin HTTP client purpose-built for this (`atom run <selection-or-sequence>
 --target-type selection|sequence --source-env ... --junit-out ...`, exit code gates the
-pipeline). `scripts/ci/run-atom-target.sh <selection|sequence> <id> [environment] [target_env]` wraps
-it further: it also splices a markdown run summary into this README's
-`ATOM:JOB-STATUS` block above, and — on GitLab CI — posts a commit status and a sticky
-merge-request comment using the job's own `CI_JOB_TOKEN` (no extra credential to
-configure). The Launch tab's and Sequences tab's **CI/CD** button generates a ready
+pipeline). A CI job does not need this repository: `GET /api/ci/kit.tar.gz` serves the CLI
+and `scripts/ci/` as a kit (`sh .atom-ci/install.sh` installs it). `run-atom-target.sh
+<selection|sequence> <id> [environment] [target_env]` wraps the CLI further: JUnit for
+GitLab's Tests tab and, with an `ATOM_GITLAB_TOKEN` project access token, a commit status,
+a sticky merge-request comment and a per-target block in the README's `ATOM:JOB-STATUS`
+markers. The Launch tab's and Sequences tab's **CI/CD** button generates a ready
 `.gitlab-ci.yml` snippet for either target type. Full CLI reference: `docs/cli.md`.
 
 The rest of this section documents the lower-level path — calling `/api/runs` directly

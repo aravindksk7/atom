@@ -35,6 +35,12 @@ for a in "$@"; do
   case "$a" in
     body@*) cp "${a#body@}" "${STUB_DIR}/last_body" 2>/dev/null || true ;;
   esac
+  # Same for the auth header, which goes out as -H @<tempfile>.
+  if [ "${prev}" = "-H" ]; then
+    case "$a" in
+      @*) cp "${a#@}" "${STUB_DIR}/header${n}" 2>/dev/null || true ;;
+    esac
+  fi
   if [ "${prev}" = "-o" ]; then out_file="$a"; fi
   prev="$a"
 done
@@ -49,10 +55,14 @@ exit 0
 GITLAB_ENV = {
     "CI_API_V4_URL": "https://gitlab.example.com/api/v4",
     "CI_PROJECT_ID": "42",
-    "CI_JOB_TOKEN": "s3kr1t-job-token",
+    "ATOM_GITLAB_TOKEN": "s3kr1t-gitlab-token",
     "CI_COMMIT_SHA": "abc123def456",
     "ATOM_API_URL": "http://atom.local",
 }
+
+
+MR_ENV = dict(GITLAB_ENV, CI_MERGE_REQUEST_IID="7")
+NOTES_NO_MATCH = json.dumps([{"id": 5, "body": "unrelated"}])
 
 
 def _posix(path) -> str:
@@ -181,15 +191,55 @@ def test_posts_commit_status_with_namespaced_context(tmp_path):
         "target_url": "http://atom.local",
         "description": "Running via Atom...",
     }
-    assert "JOB-TOKEN: s3kr1t-job-token" in result.call(0)
+    header = (result.stub_dir / "header1").read_text()
+    assert header.strip() == "PRIVATE-TOKEN: s3kr1t-gitlab-token"
+    # The token reaches curl through a header file, never through argv.
+    assert not any("s3kr1t-gitlab-token" in arg for arg in result.call(0))
+
+
+def test_commit_status_is_pinned_to_the_jobs_pipeline(tmp_path):
+    result = run_script(
+        tmp_path,
+        ["success", "selection", "12", "1 passed, 0 failed, 0 error"],
+        env=dict(GITLAB_ENV, CI_PIPELINE_ID="314"),
+        responses=[(201, "{}")],
+    )
+    assert result.data(0)["pipeline_id"] == "314"
+
+
+def test_commit_status_can_be_turned_off_but_mr_comment_still_posts(tmp_path):
+    """A failed external status turns the whole pipeline red even when the job
+    has allow_failure: true, so non-blocking jobs need a way to skip it."""
+    result = run_script(
+        tmp_path,
+        ["failed", "selection", "Nightly Regression", "2 passed, 1 failed, 0 error"],
+        env=dict(MR_ENV, ATOM_COMMIT_STATUS="false"),
+        responses=[(200, NOTES_NO_MATCH), (201, "{}")],
+        note_body="## Atom run\n",
+    )
+    assert result.returncode == 0
+    assert "ATOM_COMMIT_STATUS=false" in result.stdout
+    assert [result.method(i) for i in range(len(result.calls))] == ["GET", "POST"]
+    assert not any("/statuses/" in result.url(i) for i in range(len(result.calls)))
 
 
 def test_skips_entirely_when_not_a_gitlab_job(tmp_path):
-    env = dict(GITLAB_ENV, CI_JOB_TOKEN="")
+    env = dict(GITLAB_ENV, CI_API_V4_URL="")
     result = run_script(tmp_path, ["success", "selection", "x", "ok"], env=env)
     assert result.returncode == 0
     assert result.calls == []
     assert "GitLab CI environment not detected" in result.stderr
+
+
+def test_skips_with_clear_warning_when_gitlab_token_unset(tmp_path):
+    """GitLab's CI_JOB_TOKEN gets 401 on POST /statuses and POST/PUT MR notes
+    (verified against GitLab CE 19.6), so it is never tried: no token, no calls."""
+    env = dict(GITLAB_ENV, ATOM_GITLAB_TOKEN="", CI_JOB_TOKEN="glcbt-job-token")
+    result = run_script(tmp_path, ["success", "selection", "x", "ok"], env=env)
+    assert result.returncode == 0
+    assert result.calls == []
+    assert "ATOM_GITLAB_TOKEN is not set" in result.stderr
+    assert "glcbt-job-token" not in result.stderr
 
 
 def test_skips_when_commit_sha_missing(tmp_path):
@@ -210,14 +260,18 @@ def test_commit_status_http_error_warns_but_exits_zero(tmp_path):
     assert "403 Forbidden" in result.stderr
 
 
-def test_job_token_never_appears_in_output(tmp_path):
+def test_gitlab_token_never_appears_in_output_or_argv(tmp_path):
     result = run_script(
         tmp_path,
         ["success", "selection", "x", "ok"],
-        responses=[(500, '{"message":"boom"}')],
+        env=MR_ENV,
+        responses=[(201, "{}"), (200, NOTES_NO_MATCH), (500, '{"message":"boom"}')],
+        note_body="## Atom run\n",
     )
-    assert "s3kr1t-job-token" not in result.stdout
-    assert "s3kr1t-job-token" not in result.stderr
+    assert "s3kr1t-gitlab-token" not in result.stdout
+    assert "s3kr1t-gitlab-token" not in result.stderr
+    for call in result.calls:
+        assert not any("s3kr1t-gitlab-token" in arg for arg in call)
 
 
 def test_sequence_target_id_context(tmp_path):
@@ -228,13 +282,11 @@ def test_sequence_target_id_context(tmp_path):
     assert result.data(0)["state"] == "failed"
 
 
-MR_ENV = dict(GITLAB_ENV, CI_MERGE_REQUEST_IID="7")
 MARKER = "<!-- ATOM:CI-COMMENT:selection:Nightly Regression -->"
 NOTES_MATCH = json.dumps([
     {"id": 3, "body": "some other reviewer comment"},
     {"id": 9, "body": MARKER + "\nstale summary"},
 ])
-NOTES_NO_MATCH = json.dumps([{"id": 5, "body": "unrelated"}])
 
 
 def test_updates_existing_sticky_comment_when_marker_found(tmp_path):

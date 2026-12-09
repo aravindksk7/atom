@@ -208,6 +208,14 @@ def validate_job_definition_body(body: dict):
 _PREVIEW_SMB_LOCK_TIMEOUT_SECONDS = 15
 
 
+def _preview_variables(db: Session, config_id: int | None) -> dict[str, str]:
+    """Variables as a run launched with ``config_id`` would see them, so a preview
+    picks the same files and date as that run; global defaults when omitted."""
+    if config_id is not None and ConfigRepository(db).get(config_id) is None:
+        raise HTTPException(status_code=404, detail=f"Config {config_id} not found")
+    return resolve_variables(db, config_id, None)
+
+
 @router.post("/preview-file-mapping")
 def preview_file_mapping(body: PreviewFileMappingRequest, db: Session = Depends(get_session)):
     from etl_framework.reconciliation.file_mapping import FileMappingSpec, apply_filters, pair_files, pair_files_automated
@@ -215,7 +223,7 @@ def preview_file_mapping(body: PreviewFileMappingRequest, db: Session = Depends(
     from api.services.variable_resolution import resolve_variables, substitute_in_params
 
     try:
-        file_mapping = substitute_in_params(body.file_mapping, resolve_variables(db, None, None))
+        file_mapping = substitute_in_params(body.file_mapping, _preview_variables(db, body.config_id))
         spec = FileMappingSpec.from_params({"file_mapping": file_mapping})
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -441,6 +449,9 @@ class LegacyImportPreviewRequest(BaseModel):
     date_variable: str | None = None
     default_matcher: dict[str, Any] | None = Field(default_factory=lambda: {"type": "same", "digits": 3})
     read_as_text: bool = True
+    # Resolve the date variable as a run launched with this Config would; omitted,
+    # only the global default is used.
+    config_id: int | None = None
 
 
 class LegacyImportCommitRequest(BaseModel):
@@ -527,7 +538,7 @@ def legacy_import_preview(body: LegacyImportPreviewRequest, db: Session = Depend
             )
         try:
             pinned_date = date.fromisoformat(
-                resolve_variables(db, None, None).get(body.date_variable, "")
+                _preview_variables(db, body.config_id).get(body.date_variable, "")
             ).strftime("%Y%m%d")
         except ValueError:
             raise HTTPException(status_code=422, detail=f"date variable '{body.date_variable}' has no usable value")
@@ -573,6 +584,8 @@ def legacy_import_commit(
 
 class PreviewComparisonRequest(BaseModel):
     file_mapping: dict[str, Any]
+    # Variables resolve as for a run launched with this Config (global defaults when omitted).
+    config_id: int | None = None
     key_columns: list[str] = Field(default_factory=list)
     exclude_columns: list[str] = Field(default_factory=list)
     comparison_profile: dict[str, Any] | None = None
@@ -591,7 +604,7 @@ def preview_comparison(body: PreviewComparisonRequest, db: Session = Depends(get
     from etl_framework.reconciliation.profile_compare import compare_with_profile
 
     try:
-        file_mapping = substitute_in_params(body.file_mapping, resolve_variables(db, None, None))
+        file_mapping = substitute_in_params(body.file_mapping, _preview_variables(db, body.config_id))
         spec = FileMappingSpec.from_params({"file_mapping": file_mapping})
         profile = ComparisonProfile.from_params({"comparison_profile": body.comparison_profile}) \
             if body.comparison_profile is not None else None

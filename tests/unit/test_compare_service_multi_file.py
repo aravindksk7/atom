@@ -314,3 +314,77 @@ def test_run_multi_file_compare_from_run_reference_404s_on_unknown_job(tmp_path,
         assert run.status == "ERROR"
     finally:
         db.close()
+
+
+def test_run_reference_compare_reapplies_the_jobs_comparison_profile(tmp_path, monkeypatch) -> None:
+    """Stored pair artifacts are the files before the profile ran; comparing
+    against them must apply the saved job's profile again, as the run did."""
+    from api.services import file_source, upload_store
+    from api.services.compare_service import CompareService
+    from etl_framework.reconciliation.models import ReconciliationResult
+    from etl_framework.repository.repository import JobRepository
+
+    monkeypatch.setattr(upload_store, "UPLOAD_ROOT", tmp_path.resolve())
+    monkeypatch.setattr(file_source, "_UPLOAD_BASES", (tmp_path.resolve(),))
+    monkeypatch.setattr(file_source, "_UPLOAD_BASE", tmp_path.resolve())
+    source_path = upload_store.persist_run_data_artifact("prior-run", b"id,price\n1,1.2344\n", "p_source.csv")
+    target_path = upload_store.persist_run_data_artifact("prior-run", b"id,price\n1,1.2341\n", "p_target.csv")
+
+    db = _make_db()
+    try:
+        JobRepository(db).create({
+            "name": "profiled", "description": "", "tags": [], "job_type": "reconciliation", "query": "",
+            "key_columns": ["id"], "exclude_columns": [], "source_env": None, "target_env": None,
+            "enabled": True,
+            "params": {"source_mode": "multi_file",
+                       "comparison_profile": {"matchers": {"price": {"type": "same", "digits": 3}}}},
+        })
+        repo = RunRepository(db)
+        repo.create_run("prior-run", "source", "target")
+        repo.add_test_result("prior-run", ReconciliationResult(
+            query_name="profiled", source_env="source", target_env="target",
+            source_row_count=1, target_row_count=1, matched_count=1,
+            missing_in_target_count=0, missing_in_source_count=0, value_mismatch_count=0,
+            mismatches=[], status=TestStatus.PASSED,
+            executed_at=datetime.now(timezone.utc), duration_seconds=0.1,
+            mismatch_summary={"file_pairs": [{
+                "key": {}, "source_files": ["a.csv"], "target_files": ["b.csv"],
+                "source_artifact_path": source_path, "target_artifact_path": target_path,
+            }]},
+        ))
+        repo.create_run("compare-run-2", "Source A", "Source B")
+        CompareService(db, ConfigRepository(db)).run_multi_file_compare(
+            MultiFileCompareRequest(run_id="prior-run", job_name="profiled", key_columns=["id"]), "compare-run-2")
+        assert repo.get_run("compare-run-2").status == "PASSED"
+    finally:
+        db.close()
+
+
+def test_ad_hoc_multi_file_compare_honours_filters_and_recursive(tmp_path, monkeypatch) -> None:
+    from api.services import file_source
+    from api.services.compare_service import CompareService
+
+    monkeypatch.setattr(file_source, "_UPLOAD_BASES", (tmp_path.resolve(),))
+    monkeypatch.setattr(file_source, "_UPLOAD_BASE", tmp_path.resolve())
+    src, tgt = tmp_path / "s" / "2026", tmp_path / "t" / "2026"
+    src.mkdir(parents=True)
+    tgt.mkdir(parents=True)
+    (src / "sales_east.csv").write_text("id,value\n1,a\n", encoding="utf-8")
+    (tgt / "fin_east.csv").write_text("id,value\n1,a\n", encoding="utf-8")
+    (src / "sales_west.csv").write_text("id,value\n2,b\n", encoding="utf-8")
+    (tgt / "fin_west.csv").write_text("id,value\n2,DIFFERENT\n", encoding="utf-8")
+
+    db = _make_db()
+    try:
+        RunRepository(db).create_run(run_id="adhoc", source_env="Source A", target_env="Source B", run_type="multi_file")
+        req = MultiFileCompareRequest(key_columns=["id"], file_mapping={
+            "strategy": "explicit", "match_on": ["region"], "filters": {"region": "east"},
+            "source": {"kind": "local", "root": str(tmp_path / "s"), "pattern": "sales_{region}.csv", "recursive": True},
+            "target": {"kind": "local", "root": str(tmp_path / "t"), "pattern": "fin_{region}.csv", "recursive": True},
+        })
+        CompareService(db, ConfigRepository(db)).run_multi_file_compare(req, "adhoc")
+        run = RunRepository(db).get_run("adhoc")
+        assert run.status == "PASSED", run.results[0].error_message if run.results else run.status
+        assert run.results[0].mismatch_summary["pairs_total"] == 1
+    finally:
+        db.close()

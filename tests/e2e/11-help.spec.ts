@@ -287,7 +287,12 @@ test.describe('11 help', () => {
     expect(content.github).toContain('secrets.ATOM_API_TOKEN');
     expect(content.github).toContain('vars.ATOM_API_URL');
     expect(content.github).toContain('actions/upload-artifact@v4');
-    expect(content.wrapper).toBe('bash scripts/ci/run-atom-target.sh selection "Nightly Regression" dev qa');
+    expect(content.wrapper).toBe('bash .atom-ci/scripts/ci/run-atom-target.sh selection "Nightly Regression" dev qa');
+    // CI jobs install the CLI from the Atom server's CI kit; there is no PyPI package.
+    for (const workflow of [content.gitlab, content.github]) {
+      expect(workflow).toContain('/api/ci/kit.tar.gz');
+      expect(workflow).not.toContain('pip install etl-framework');
+    }
     expect(content.schedule.cli.command).toContain("$ATOM_API_URL/api/schedules");
     expect(content.schedule.cli.command).toContain('"cron_expr":"0 6 * * 1-5"');
     expect(content.rules.cli.command).toContain('/api/expectations/export');

@@ -84,3 +84,20 @@ def test_preview_honours_recursive(client, tmp_path):
     mapping = _mapping(tmp_path)
     mapping["source"]["recursive"] = True
     assert client.post("/api/jobs/preview-file-mapping", json={"file_mapping": mapping}).json()["pairs_total"] == 2
+
+
+def test_preview_resolves_variables_with_the_configs_override(client, engine, tmp_path):
+    """A run launched with a Config uses that Config's variable overrides; the
+    preview given the same config_id must pick the same files."""
+    from etl_framework.repository.repository import ConfigRepository
+    _seed(tmp_path)
+    with Session(engine) as db:
+        CustomVariableRepository(db).create(
+            name="business_date", var_type="date", default_value="2026-01-01", description="")
+        cfg_id = ConfigRepository(db).create(
+            "qa", "qa", {"variables": {"business_date": "2026-01-02"}}).id
+    body = {"file_mapping": _mapping(tmp_path, filters={"date": "{{business_date:%Y%m%d}}"})}
+    resp = client.post("/api/jobs/preview-file-mapping", json={**body, "config_id": cfg_id})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["pairs"][0]["key"] == {"date": "20260102"}
+    assert client.post("/api/jobs/preview-file-mapping", json={**body, "config_id": 999}).status_code == 404

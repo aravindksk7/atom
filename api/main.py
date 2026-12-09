@@ -30,6 +30,7 @@ from api.routes import scheduler_reports as scheduler_reports_routes
 from api.routes import run_batches as run_batches_routes
 from api.routes import file_servers as file_servers_routes
 from api.routes import bundle as bundle_routes
+from api.routes import ci_kit as ci_kit_routes
 from api.middleware.auth import BearerTokenMiddleware
 
 app = FastAPI(
@@ -87,6 +88,7 @@ app.include_router(scheduler_reports_routes.router, prefix="/api/scheduler-repor
 app.include_router(run_batches_routes.router, prefix="/api/run-batches")
 app.include_router(file_servers_routes.router, prefix="/api/file-servers")
 app.include_router(bundle_routes.router, prefix="/api/bundle")
+app.include_router(ci_kit_routes.router, prefix="/api/ci")
 
 
 @app.get("/api/health")

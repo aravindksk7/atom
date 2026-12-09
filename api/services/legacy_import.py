@@ -150,12 +150,22 @@ def read_inventory(filename: str, content: bytes) -> list[dict[str, str]]:
 
 def _inventory_row(result: LegacyResultHtml, stem: str, inventory: list[dict[str, str]]):
     reference = result.external_reference.upper()
+    untyped = []
     for row in inventory:
         name = row.get("report_name", "").strip().upper()
         kind = row.get("report_type", "").strip().upper()
         if kind and (f"{name}_{kind}" == reference or (name == stem.upper() and reference.endswith("_" + kind))):
             return row
-    return None
+        if not kind and name:
+            untyped.append((name, row))
+    # Report Type is an optional column: a row without it matches on its name --
+    # the file stem or the whole reference first, else the longest name the
+    # reference starts with ("TRADE" for TRADE_INTERNAL).
+    for name, row in untyped:
+        if name in (stem.upper(), reference):
+            return row
+    prefixed = [(name, row) for name, row in untyped if reference.startswith(name + "_")]
+    return max(prefixed, key=lambda item: len(item[0]))[1] if prefixed else None
 
 
 def cross_check(result: LegacyResultHtml, stem: str, inventory: list[dict[str, str]]) -> list[str]:

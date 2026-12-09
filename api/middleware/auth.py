@@ -41,6 +41,8 @@ _CI_TRIGGER_ALLOWED: list[tuple[str, re.Pattern]] = [
     ("GET", re.compile(r"^/api/runs/[^/]+/export$")),
     ("GET", re.compile(r"^/api/runs/[^/]+/timing$")),
     ("GET", re.compile(r"^/api/sequences/\d+/runs$")),
+    # The CI kit (CLI + scripts/ci) a pipeline downloads before calling atom run.
+    ("GET", re.compile(r"^/api/ci/kit\.tar\.gz$")),
 ]
 
 

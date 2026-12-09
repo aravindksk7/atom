@@ -31,14 +31,44 @@ def _split_lines(text: str) -> list[str]:
     return [line.rstrip("\r") for line in text.split("\n")]
 
 
+# Same candidates, same order, as api/services/file_source.py's _find_csv_header,
+# which the profile-less reader falls back to.
+DELIMITERS = (",", "\t", ";", "|")
+
+
+def _cells(line: str, delimiter: str) -> list[str]:
+    try:
+        return next(csv.reader([line], delimiter=delimiter))
+    except (csv.Error, StopIteration):
+        return [line]
+
+
+def _widest_cells(line: str) -> list[str]:
+    return max((_cells(line, d) for d in DELIMITERS), key=len)
+
+
+def sniff_delimiter(lines: list[str]) -> str:
+    """The first candidate that splits the header into 2+ fields and the next
+    non-blank line into as many; ',' when none does."""
+    content = [line for line in lines if line.strip()]
+    if not content:
+        return ","
+    header = content[0]
+    following = content[1] if len(content) > 1 else None
+    for delimiter in DELIMITERS:
+        width = len(_cells(header, delimiter))
+        if width < 2:
+            continue
+        if following is None or len(_cells(following, delimiter)) == width:
+            return delimiter
+    return ","
+
+
 def detect_header_row(lines: list[str]) -> int:
     for index, line in enumerate(lines[:HEADER_SCAN_LINES]):
         if not line.strip():
             continue
-        try:
-            cells = next(csv.reader([line]))
-        except csv.Error:
-            cells = [line]
+        cells = _widest_cells(line)
         if not cells:
             continue
         filled = sum(1 for cell in cells if cell.strip())
@@ -58,7 +88,7 @@ def resolve_header_row(text: str, header_row: int | str | None) -> int:
 def read_csv_with_options(raw: bytes, options: ReadOptions) -> pd.DataFrame:
     text = decode_text(raw)
     skip = resolve_header_row(text, options.header_row)
-    kwargs: dict = {}
+    kwargs: dict = {"sep": sniff_delimiter(_split_lines(text)[skip:])}
     if skip:
         kwargs["skiprows"] = skip
     if options.as_text:

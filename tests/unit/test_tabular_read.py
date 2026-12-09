@@ -96,3 +96,25 @@ def test_remote_session_read_file_uses_options_for_local_csv(tmp_path, monkeypat
         tidy = session.read_file(file, spec, ReadOptions(header_row="auto", as_text=True))
     assert "Book" not in list(plain.columns)
     assert list(tidy.columns)[0] == "Book" and tidy["PV01"].tolist() == ["2.50"]
+
+
+def test_semicolon_pipe_and_tab_delimited_csv_keep_their_columns():
+    """A profile routes every .csv through read_csv_with_options; it must sniff
+    the delimiter like the profile-less reader (_read_csv_bytes) does."""
+    for sep in (";", "|", "\t"):
+        raw = f"id{sep}name{sep}amount\n1{sep}a{sep}2.5\n2{sep}b{sep}3.0\n".encode()
+        df = read_csv_with_options(raw, ReadOptions(as_text=True))
+        assert list(df.columns) == ["id", "name", "amount"], sep
+        assert df["amount"].tolist() == ["2.5", "3.0"]
+
+
+def test_delimiter_is_sniffed_from_the_header_after_a_banner():
+    raw = b"Daily report;;\nid;name;amount\n1;a;2.5\n"
+    df = read_csv_with_options(raw, ReadOptions(header_row=1))
+    assert list(df.columns) == ["id", "name", "amount"]
+
+
+def test_comma_with_semicolons_in_values_stays_comma():
+    raw = b"id,note\n1,a;b;c\n2,d\n"
+    df = read_csv_with_options(raw, ReadOptions(as_text=True))
+    assert list(df.columns) == ["id", "note"] and df["note"].tolist() == ["a;b;c", "d"]

@@ -1690,6 +1690,9 @@ def get_run_detail(run_id: str, db: Session = Depends(get_session)):
         file_name_b=snapshot.file_name_b,
         results=results,
         compared_as=run_compared_as(run),
+        # RunStatusOut declares ci_context, but the detail view never filled it,
+        # so a CI-launched run looked manual here while /status showed its pipeline.
+        ci_context=run.ci_context if isinstance(getattr(run, "ci_context", None), dict) else None,
     )
 
 

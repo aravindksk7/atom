@@ -222,10 +222,11 @@ export const SPLICE_END_MARKER = '<!-- ATOM:JOB-STATUS:END -->';
  * README.md carrying the same ATOM:JOB-STATUS markers as the real repo root README
  * (see scripts/ci/splice_readme.py's START_MARKER/END_MARKER constants). This is
  * deliberately isolated from the worktree's own .git — run-atom-target.sh does real
- * `git commit`/`git push` as part of its normal flow, and must never be allowed to
- * touch this actual repo. The scratch repo has no `origin` remote, so the script's
- * push (and its retry-after-rebase) fail cleanly and non-fatally, which is the
- * script's own designed degradation path, not a bypass of it.
+ * `git fetch`/`git commit`/`git push` as part of its normal flow, and must never be
+ * allowed to touch this actual repo. Its `origin` is a local bare repository next to
+ * it, so the script's README update runs its real path end to end: it fetches the
+ * branch, splices the run summary into a throwaway worktree and pushes it.
+ * readScratchReadme() reads README.md as pushed to that origin.
  */
 export function makeScratchGitRepo(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'atom-e2e-scratch-repo-'));
@@ -243,27 +244,35 @@ export function makeScratchGitRepo(): string {
       throw new Error(`git ${args.join(' ')} failed (scratch repo setup): ${res.stderr}`);
     }
   };
+  const origin = `${dir}-origin.git`;
+  const initBare = spawnSync('git', ['init', '-q', '--bare', '-b', 'main', origin], { encoding: 'utf-8' });
+  if (initBare.status !== 0) {
+    throw new Error(`git init --bare failed (scratch origin setup): ${initBare.stderr}`);
+  }
   git(['init', '-q', '-b', 'main']);
   git(['config', 'user.email', 'atom-e2e-scratch@localhost']);
   git(['config', 'user.name', 'atom-e2e-scratch']);
   git(['add', 'README.md']);
   git(['commit', '-q', '-m', 'seed scratch README']);
+  git(['remote', 'add', 'origin', origin]);
+  git(['push', '-q', 'origin', 'HEAD:refs/heads/main']);
   return dir;
 }
 
+/** README.md as it stands on the scratch repo's origin `main` (what the script pushed). */
 export function readScratchReadme(dir: string): string {
-  return fs.readFileSync(path.join(dir, 'README.md'), 'utf-8');
+  const res = spawnSync('git', ['--git-dir', `${dir}-origin.git`, 'show', 'main:README.md'], { encoding: 'utf-8' });
+  if (res.status !== 0) {
+    throw new Error(`reading README.md from the scratch origin failed: ${res.stderr}`);
+  }
+  return res.stdout;
 }
 
 /**
  * Runs the real run-atom-target.sh as a child process, cwd'd into the scratch git
- * repo so its git config/add/commit/push operate on that repo only. CI_COMMIT_REF_NAME
- * is deliberately set (unlike CI_COMMIT_SHA/CI_PIPELINE_URL, which the script falls
- * back to "unknown"/"" for via ${VAR:-...}): the script's git push line references
- * ${CI_COMMIT_REF_NAME} directly with no :- fallback, and the script runs under
- * `set -euo pipefail` (nounset), so leaving it completely unset would abort the
- * script on an "unbound variable" error rather than exercising the push-failure
- * degradation path this test wants to exercise.
+ * repo so its git fetch/commit/push operate on that repo and its scratch origin only.
+ * CI_COMMIT_BRANCH is set because the script only updates README.md on branch
+ * pipelines, as GitLab marks them.
  *
  * targetEnv is passed as the script's new optional 4th positional argument
  * (target_env). A Job Selection has no stored env default of its own (unlike an
@@ -289,7 +298,9 @@ export function runAtomTargetScript(
       ...process.env,
       ATOM_API_URL: BASE_URL,
       ATOM_API_TOKEN: token,
-      CI_COMMIT_REF_NAME: 'e2e-scratch-branch',
+      CI_COMMIT_REF_NAME: 'main',
+      // The README update runs on branch pipelines only (CI_COMMIT_BRANCH set).
+      CI_COMMIT_BRANCH: 'main',
     },
     encoding: 'utf-8',
   });

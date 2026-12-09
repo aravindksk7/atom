@@ -3476,8 +3476,16 @@
       </div>
       <div>
         <div class="label">STEP 2 — Add these variables in GitLab (Settings &rarr; CI/CD &rarr; Variables)</div>
-        <pre class="bg-slate-50 border rounded p-2 text-xs font-mono">ATOM_API_URL = &lt;your Atom base URL&gt;
-ATOM_API_TOKEN = &lt;paste token, mark Masked+Protected&gt;</pre>
+        <pre class="bg-slate-50 border rounded p-2 text-xs font-mono">ATOM_API_URL = &lt;your Atom base URL, reachable from the runner&gt;
+ATOM_API_TOKEN = &lt;paste token, mark Masked+Protected&gt;
+ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
+        <p class="text-muted mt-1 gitlab-token-note" data-testid="ci-modal-gitlab-token-note"><strong>ATOM_GITLAB_TOKEN</strong> turns on the commit status, the merge-request summary comment and the README status block. Create it under the GitLab project's Settings &rarr; Access tokens with the <code>api</code> and <code>write_repository</code> scopes and the Developer role (Maintainer if the default branch is protected, which it is by default). GitLab's built-in <code>CI_JOB_TOKEN</code> cannot post statuses or comments. Without it the pipeline still gates on the run and shows the JUnit report.</p>
+      </div>
+      <div>
+        <div class="label">OPTIONAL — README status block</div>
+        <p class="text-muted">Put these two lines in the repository's README.md. Each selection or sequence gets its own block between them, updated on default-branch pipelines with a <code>[skip ci]</code> commit.</p>
+        <pre class="bg-slate-50 border rounded p-2 text-xs font-mono" data-testid="ci-modal-readme-markers">&lt;!-- ATOM:JOB-STATUS:START --&gt;
+&lt;!-- ATOM:JOB-STATUS:END --&gt;</pre>
       </div>
       <div>
         <div class="label">STEP 3 — Environments</div>
@@ -3494,6 +3502,7 @@ ATOM_API_TOKEN = &lt;paste token, mark Masked+Protected&gt;</pre>
       </div>
       <div>
         <div class="label">STEP 4 — Copy this into .gitlab-ci.yml</div>
+        <p class="text-muted mb-1">The job downloads the Atom CLI and CI scripts from this Atom server (<code>/api/ci/kit.tar.gz</code>) with ATOM_API_TOKEN, so nothing needs to be installed from PyPI or copied into the repository. Any image with Python 3.10+ works.</p>
         <pre class="bg-slate-50 border rounded p-2 text-xs font-mono gitlab-ci-snippet-code" x-text="ciYamlSnippet()"></pre>
         <button @click="copyCiYamlSnippet()" class="btn-primary btn-sm text-xs mt-2">Copy snippet</button>
       </div>

@@ -1,0 +1,138 @@
+# Real GitLab CE + GitLab Runner + Atom, for live-testing the GitLab CI/CD
+# integration (scripts/ci/run-atom-target.sh, post-gitlab-status.sh, the `atom`
+# CLI and the Launch/Sequences tabs' generated snippet) against real GitLab
+# instead of docker/gitlab-mock.
+#
+# Driven by tests/gitlab_live/run_gitlab_live.py, which seeds everything,
+# runs real pipelines, asserts GitLab-side state, then tears it all down:
+#
+#   python tests/gitlab_live/run_gitlab_live.py
+#
+# GitLab needs ~4 GB RAM and 3-5 minutes to boot. Nothing here is persisted:
+# every volume is anonymous and removed by `down -v`.
+name: atom-gitlab-live
+
+networks:
+  default:
+    # Fixed name: the runner attaches its job containers to it, so jobs reach
+    # http://gitlab and http://atom by service name.
+    name: atom-gitlab-live
+
+services:
+  gitlab:
+    image: gitlab/gitlab-ce:19.6.3-ce.0
+    container_name: atom-gitlab-live-gitlab
+    hostname: gitlab
+    shm_size: 256m
+    environment:
+      GITLAB_ROOT_PASSWORD: "Qz7v-Kx93-Wmtr-Lp2f"
+      GITLAB_OMNIBUS_CONFIG: |
+        # external_url decides CI_API_V4_URL and the clone URL that job
+        # containers see, so it must be the service name, not localhost.
+        external_url 'http://gitlab'
+        nginx['listen_port'] = 80
+        gitlab_rails['initial_root_password'] = 'Qz7v-Kx93-Wmtr-Lp2f'
+        gitlab_rails['gitlab_shell_ssh_port'] = 2224
+        puma['worker_processes'] = 0
+        sidekiq['concurrency'] = 8
+        prometheus_monitoring['enable'] = false
+        gitlab_kas['enable'] = false
+        registry['enable'] = false
+        gitlab_rails['usage_ping_enabled'] = false
+    ports:
+      - "18929:80"
+    volumes:
+      - /etc/gitlab
+      - /var/log/gitlab
+      - /var/opt/gitlab
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost/-/readiness?all=1 | grep -q '\"status\":\"ok\"'"]
+      interval: 15s
+      timeout: 10s
+      retries: 60
+      start_period: 120s
+
+  runner:
+    image: gitlab/gitlab-runner:v19.6.0
+    container_name: atom-gitlab-live-runner
+    depends_on:
+      gitlab:
+        condition: service_healthy
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /etc/gitlab-runner
+
+  atom:
+    build:
+      context: .
+      dockerfile: docker/gitlab-live/Dockerfile
+    image: atom-gitlab-live:local
+    container_name: atom-gitlab-live-atom
+    environment:
+      ETL_DATABASE_URL: sqlite:////tmp/atom_gitlab_live.db
+      # /data: read-only e2e fixtures. /gl-work: files the harness generates at
+      # seed time (fresh timestamps for freshness, dbt artifacts, watch targets).
+      SERVER_FILE_ALLOWED_DIRS: /data:/gl-work
+    volumes:
+      - ./tests/e2e/fixtures/data:/data:ro
+    tmpfs:
+      - /gl-work
+    ports:
+      - "18930:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8080/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  # --- systems the job types talk to -------------------------------------
+  # Reused from docker-compose.integration.yml so both suites exercise the
+  # same emulators; host ports are reset because the harness reaches them
+  # from inside the compose network only.
+  sapbo:
+    extends: {file: docker-compose.integration.yml, service: sapbo}
+    container_name: atom-gitlab-live-sapbo
+    ports: !reset []
+
+  sapds:
+    extends: {file: docker-compose.integration.yml, service: sapds}
+    container_name: atom-gitlab-live-sapds
+    ports: !reset []
+
+  postgres:
+    extends: {file: docker-compose.integration.yml, service: postgres}
+    container_name: atom-gitlab-live-postgres
+    ports: !reset []
+
+  sftp:
+    extends: {file: docker-compose.integration.yml, service: sftp}
+    container_name: atom-gitlab-live-sftp
+    # The integration file bind-mounts a seed folder here; give the chrooted
+    # user a writable, throwaway upload dir instead.
+    volumes: !reset []
+    tmpfs:
+      - /home/e2euser/upload:uid=1001,mode=0755
+    ports: !reset []
+
+  floci:
+    extends: {file: docker-compose.integration.yml, service: floci}
+    container_name: atom-gitlab-live-floci
+    ports: !reset []
+    environment:
+      - AWS_DEFAULT_REGION=us-east-1
+      - FLOCI_SERVICES_DOCKER_NETWORK=atom-gitlab-live
+      # Athena's DuckDB sidecar reads S3 through this host; the default
+      # localhost.floci.io is 127.0.0.1 inside the sidecar, so every table reads empty.
+      - FLOCI_HOSTNAME=floci
+
+  airflow:
+    extends: {file: docker-compose.integration.yml, service: airflow}
+    container_name: atom-gitlab-live-airflow
+    ports: !reset []
+
+  # Automic REST + plain JSON endpoints (api_reconciliation); no upstream image exists.
+  api-mock:
+    build:
+      context: ./docker/api-mock
+    image: atom-api-mock:local
+    container_name: atom-gitlab-live-api-mock

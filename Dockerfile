@@ -22,6 +22,8 @@ RUN pip install --no-cache-dir -r requirements.txt typer
 COPY api/ ./api/
 COPY etl_framework/ ./etl_framework/
 COPY frontend/ ./frontend/
+# Served to CI jobs by GET /api/ci/kit.tar.gz (api/routes/ci_kit.py).
+COPY scripts/ci/ ./scripts/ci/
 COPY pyproject.toml ./
 
 # Default Cloud Run port

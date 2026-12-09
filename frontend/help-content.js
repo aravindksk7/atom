@@ -1294,7 +1294,7 @@
       steps: [
         {
           title: 'Launch and gate with atom run',
-          text: 'Direct atom run resolves a selection or sequence, launches it, waits, writes requested artifacts, and exits with the gate verdict. The GitLab wrapper adds a GitLab commit status and sticky merge-request summaries using CI_JOB_TOKEN.',
+          text: 'Direct atom run resolves a selection or sequence, launches it, waits, writes requested artifacts, and exits with the gate verdict. CI jobs get the CLI from the Atom server itself (GET /api/ci/kit.tar.gz) rather than PyPI. The GitLab wrapper adds a JUnit report, and with an ATOM_GITLAB_TOKEN CI/CD variable a GitLab commit status, a sticky merge-request summary and a README status block (GitLab\'s CI_JOB_TOKEN is not allowed to post statuses or comments).',
           where: 'Launch or Sequences -> CI/CD, then your pipeline configuration',
           when: 'Blocking deployment when Atom validation fails.',
           uiMockup: { title: 'CI/CD generator', badge: 'GitLab', elements: [
@@ -1305,8 +1305,8 @@
             { type: 'button', label: 'Copy pipeline snippet', highlight: true },
           ] },
           cli: {
-            command: 'scripts/ci/run-atom-target.sh selection "Nightly Regression" dev qa',
-            description: 'Repository wrapper for GitLab. Prerequisites: ATOM_API_URL and ATOM_API_TOKEN; GitLab injects CI_JOB_TOKEN for best-effort native signals.',
+            command: 'bash .atom-ci/scripts/ci/run-atom-target.sh selection "Nightly Regression" dev qa',
+            description: 'GitLab wrapper from the downloaded CI kit (sh .atom-ci/install.sh first). Prerequisites: ATOM_API_URL and ATOM_API_TOKEN; optional ATOM_GITLAB_TOKEN (project access token, api + write_repository, Developer role or Maintainer for a protected branch) for the commit status, MR comment and README block.',
             params: [
               { flag: 'selection', desc: 'Target kind; sequence is also supported.' },
               { flag: '"Nightly Regression"', desc: 'Numeric id or exact target name.' },
@@ -1338,7 +1338,7 @@
         },
         {
           title: 'Scenario 5: Setting Up CI/CD Quality Gates',
-          text: 'Save a selection or sequence, store ATOM_API_URL and ATOM_API_TOKEN as protected CI secrets, run atom with JUnit output, publish the artifact even on failure, and preserve the process exit code. GitLab can use scripts/ci/run-atom-target.sh for commit status and sticky merge-request summaries.',
+          text: 'Save a selection or sequence, store ATOM_API_URL and ATOM_API_TOKEN as protected CI secrets, run atom with JUnit output, publish the artifact even on failure, and preserve the process exit code. GitLab can use the CI kit\'s run-atom-target.sh (copy it from the Launch or Sequences tab\'s CI/CD button) for JUnit, and with ATOM_GITLAB_TOKEN for a commit status and sticky merge-request summaries.',
           where: 'Launch or Sequences -> CI/CD, then pipeline configuration',
           when: 'Stopping build or promotion when validation does not pass.',
           uiMockup: { title: 'CI quality-gate scenario', elements: [
@@ -1399,8 +1399,8 @@
             { type: 'button', label: 'Copy GitLab workflow', highlight: true },
           ] },
           cli: {
-            command: "stages:\n  - test\n\natom-tests:\n  stage: test\n  image: python:3.11-slim\n  before_script:\n    - pip install etl-framework\n  script:\n    - test -n \"$ATOM_API_URL\"\n    - test -n \"$ATOM_API_TOKEN\"\n    - atom run \"Nightly Regression\" --target-type selection --source-env dev --target-env qa --ci-commit-sha \"$CI_COMMIT_SHA\" --ci-pipeline-url \"$CI_PIPELINE_URL\" --ci-ref \"$CI_COMMIT_REF_NAME\" --junit-out atom-junit.xml --json-out atom-run.json --html-out atom-report.html\n  artifacts:\n    when: always\n    reports:\n      junit: atom-junit.xml\n    paths:\n      - atom-junit.xml\n      - atom-run.json\n      - atom-report.html\n    expire_in: 14 days",
-            description: 'Copy as .gitlab-ci.yml. Required CI/CD variables: ATOM_API_URL and ATOM_API_TOKEN. The target, dev/qa Configs, and any referenced variables must already exist in Atom.',
+            command: "stages:\n  - test\n\natom-tests:\n  stage: test\n  image: python:3.12-slim\n  before_script:\n    - |\n      python3 - <<'PY'\n      import io, os, tarfile, urllib.request\n      req = urllib.request.Request(os.environ[\"ATOM_API_URL\"].rstrip(\"/\") + \"/api/ci/kit.tar.gz\",\n                                   headers={\"Authorization\": \"Bearer \" + os.environ[\"ATOM_API_TOKEN\"]})\n      tarfile.open(fileobj=io.BytesIO(urllib.request.urlopen(req).read())).extractall(filter=\"data\")\n      PY\n    - sh .atom-ci/install.sh\n  script:\n    - test -n \"$ATOM_API_URL\"\n    - test -n \"$ATOM_API_TOKEN\"\n    - atom run \"Nightly Regression\" --target-type selection --source-env dev --target-env qa --ci-commit-sha \"$CI_COMMIT_SHA\" --ci-pipeline-url \"$CI_PIPELINE_URL\" --ci-ref \"$CI_COMMIT_REF_NAME\" --junit-out atom-junit.xml --json-out atom-run.json --html-out atom-report.html\n  artifacts:\n    when: always\n    reports:\n      junit: atom-junit.xml\n    paths:\n      - atom-junit.xml\n      - atom-run.json\n      - atom-report.html\n    expire_in: 14 days",
+            description: 'Copy as .gitlab-ci.yml. Required CI/CD variables: ATOM_API_URL and ATOM_API_TOKEN. before_script downloads the Atom CLI from your Atom server (GET /api/ci/kit.tar.gz, allowed for CI Trigger tokens) and installs it; there is no PyPI package. The target, dev/qa Configs, and any referenced variables must already exist in Atom.',
             params: [
               { flag: 'ATOM_API_URL', desc: 'Atom API base URL, available to the job environment.' },
               { flag: 'ATOM_API_TOKEN', desc: 'Prefer a masked/protected CI Trigger token.' },
@@ -1420,7 +1420,7 @@
             { type: 'button', label: 'Copy GitHub workflow', highlight: true },
           ] },
           cli: {
-            command: "name: Atom quality gate\n\non:\n  push:\n  pull_request:\n  workflow_dispatch:\n\njobs:\n  atom-tests:\n    runs-on: ubuntu-latest\n    env:\n      ATOM_API_URL: ${{ vars.ATOM_API_URL }}\n      ATOM_API_TOKEN: ${{ secrets.ATOM_API_TOKEN }}\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-python@v5\n        with:\n          python-version: '3.11'\n      - name: Install Atom client\n        run: pip install etl-framework\n      - name: Run Atom quality gate\n        run: atom run \"Nightly Regression\" --target-type selection --source-env dev --target-env qa --ci-commit-sha \"$GITHUB_SHA\" --ci-pipeline-url \"$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID\" --ci-ref \"$GITHUB_REF_NAME\" --junit-out atom-junit.xml --json-out atom-run.json --html-out atom-report.html\n      - name: Upload Atom artifacts\n        if: always()\n        uses: actions/upload-artifact@v4\n        with:\n          name: atom-results\n          path: |\n            atom-junit.xml\n            atom-run.json\n            atom-report.html\n          if-no-files-found: warn",
+            command: "name: Atom quality gate\n\non:\n  push:\n  pull_request:\n  workflow_dispatch:\n\njobs:\n  atom-tests:\n    runs-on: ubuntu-latest\n    env:\n      ATOM_API_URL: ${{ vars.ATOM_API_URL }}\n      ATOM_API_TOKEN: ${{ secrets.ATOM_API_TOKEN }}\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-python@v5\n        with:\n          python-version: '3.11'\n      - name: Install Atom client\n        run: |\n          curl -sfL -H \"Authorization: Bearer $ATOM_API_TOKEN\" \"$ATOM_API_URL/api/ci/kit.tar.gz\" | tar xz\n          pip install .atom-ci/cli\n      - name: Run Atom quality gate\n        run: atom run \"Nightly Regression\" --target-type selection --source-env dev --target-env qa --ci-commit-sha \"$GITHUB_SHA\" --ci-pipeline-url \"$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID\" --ci-ref \"$GITHUB_REF_NAME\" --junit-out atom-junit.xml --json-out atom-run.json --html-out atom-report.html\n      - name: Upload Atom artifacts\n        if: always()\n        uses: actions/upload-artifact@v4\n        with:\n          name: atom-results\n          path: |\n            atom-junit.xml\n            atom-run.json\n            atom-report.html\n          if-no-files-found: warn",
             description: 'Copy as .github/workflows/atom.yml. GitHub does not parse JUnit natively here; it is retained as an artifact with JSON and HTML.',
             params: [
               { flag: 'vars.ATOM_API_URL', desc: 'Repository or organization Actions variable.' },
@@ -1431,21 +1431,25 @@
         },
         {
           title: 'GitLab wrapper semantics',
-          text: 'The repository wrapper is GitLab-specific and must be called as target type, target id or exact name, source environment, then optional target environment. It invokes atom --output json run (the global --output option must precede run), posts best-effort GitLab commit status and sticky MR comments with CI_JOB_TOKEN, fetches the markdown summary, may splice and push README.md, and exits with the underlying atom gate code.',
-          where: 'Repository -> scripts/ci/run-atom-target.sh',
+          text: 'The repository wrapper is GitLab-specific and must be called as target type, target id or exact name, source environment, then optional target environment. It invokes atom --output json run (the global --output option must precede run) with --junit-out atom-junit.xml, then on branch pipelines updates that target\'s own README.md block and pushes it with [skip ci] (retrying on a fresh branch tip, so concurrent jobs never conflict). With ATOM_GITLAB_TOKEN it also posts a best-effort commit status and one sticky MR comment. It exits with the underlying atom gate code; status, comment and README problems only warn.',
+          where: 'CI kit -> .atom-ci/scripts/ci/run-atom-target.sh (also scripts/ci/ in the Atom repository)',
           when: 'You explicitly want GitLab-native signals and README status updates in addition to gating.',
           uiMockup: { title: 'GitLab wrapper contract', badge: 'GitLab only', elements: [
             { type: 'code', label: 'Arguments', value: 'selection | Nightly Regression | dev | qa' },
-            { type: 'status', value: 'CI_JOB_TOKEN supplied by GitLab', status: 'info' },
+            { type: 'status', value: 'ATOM_GITLAB_TOKEN enables status, MR comment, README push', status: 'info' },
             { type: 'status', value: 'README write/push side effect', status: 'warn' },
           ] },
           cli: {
-            command: 'bash scripts/ci/run-atom-target.sh selection "Nightly Regression" dev qa',
-            description: 'Requires a repository checkout containing the scripts, bash/curl/python3/git, ATOM_API_URL, ATOM_API_TOKEN, and GitLab CI variables for native signals. Omit qa only for a single-environment target. Do not substitute this wrapper into GitHub Actions.',
+            command: 'bash .atom-ci/scripts/ci/run-atom-target.sh selection "Nightly Regression" dev qa',
+            description: 'Needs the CI kit (sh .atom-ci/install.sh provides atom, git and curl), ATOM_API_URL and ATOM_API_TOKEN. ATOM_GITLAB_TOKEN is a GitLab project access token with api + write_repository scopes and the Developer role (Maintainer to push the README block to a protected default branch). Without it the README push needs Settings -> CI/CD -> Job token permissions -> Allow Git push requests. README.md must contain <!-- ATOM:JOB-STATUS:START --> and <!-- ATOM:JOB-STATUS:END -->. Omit qa only for a single-environment target. Do not substitute this wrapper into GitHub Actions.',
             params: [
               { flag: 'selection', desc: 'Use sequence for an Execution Sequence.' },
               { flag: 'Nightly Regression', desc: 'Numeric id or exact saved target name.' },
               { flag: 'dev / qa', desc: 'Source environment and optional target environment.' },
+              { flag: 'ATOM_JUNIT_OUT', desc: 'JUnit path (default atom-junit.xml; empty turns it off).' },
+              { flag: 'ATOM_README_UPDATE=false', desc: 'Skip the README status block.' },
+              { flag: 'ATOM_README_PUSH_ATTEMPTS', desc: 'README push retries when parallel jobs race (default 6).' },
+              { flag: 'ATOM_COMMIT_STATUS=false', desc: 'Skip the commit status on allow_failure jobs (a failed status turns the pipeline red).' },
             ],
           },
         },
@@ -1522,7 +1526,7 @@
         },
         {
           title: 'Dry run before saving',
-          text: 'Dry run compares the chosen file pair with the settings in the editor and shows the row counts, matched, source-only, target-only and value differences, the matchers applied, INFO differences and the first differing rows. Nothing is saved. Unnamed columns in the list of columns read usually mean the header row is wrong. Enter the key columns first: the dry run does not guess them. It uses the default tolerance and ignores options chosen only at launch, such as rules and pass conditions.',
+          text: 'Dry run compares the chosen file pair with the settings in the editor and shows the row counts, matched, source-only, target-only and value differences, the matchers applied, INFO differences and the first differing rows. Nothing is saved. Unnamed columns in the list of columns read usually mean the header row is wrong. Enter the key columns first: the dry run does not guess them. It uses the default tolerance and ignores options chosen only at launch, such as rules and pass conditions. Custom variables such as a business date resolve to their global defaults; a run launched with a Config that overrides them can pick different files (the API takes an optional config_id to preview as that Config).',
           where: 'Launch -> Job Catalog -> New Job -> Multiple Files -> Dry run on this pair',
           when: 'Checking a new profile, or finding out why a pair fails.',
           uiMockup: { title: 'Dry run on this pair', elements: [
@@ -1537,6 +1541,7 @@
             params: [
               { flag: 'pair_index', desc: 'Which matched pair to compare (0-based).' },
               { flag: 'max_samples', desc: 'Differing rows to return, 1-200 (default 20).' },
+              { flag: 'config_id', desc: 'Resolve custom variables as a run launched with this Config would (default: global values).' },
             ],
           },
         },

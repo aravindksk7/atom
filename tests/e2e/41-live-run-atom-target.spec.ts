@@ -91,7 +91,10 @@ test.afterAll(async () => {
     // sequence is harmless noise, not silent data loss.
   }
   for (const dir of [selectionRepoDir, sequenceRepoDir]) {
-    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+    if (dir) {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(`${dir}-origin.git`, { recursive: true, force: true });
+    }
   }
 });
 

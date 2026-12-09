@@ -83,7 +83,10 @@ test.afterAll(async () => {
     // Cleanup must never fail the run — an orphaned e2e-prefixed job/selection/
     // token is harmless noise, not silent data loss.
   }
-  if (selectionRepoDir) fs.rmSync(selectionRepoDir, { recursive: true, force: true });
+  if (selectionRepoDir) {
+    fs.rmSync(selectionRepoDir, { recursive: true, force: true });
+    fs.rmSync(`${selectionRepoDir}-origin.git`, { recursive: true, force: true });
+  }
 });
 
 test.describe('a ci_trigger token against a live backend', () => {

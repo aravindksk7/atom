@@ -1210,8 +1210,12 @@ class CompareService:
         from etl_framework.reconciliation.compare_utils import resolve_key_columns
         from etl_framework.reconciliation.file_mapping import (
             DiscoveredFile, FileGroup, FileMappingResult, FilePair,
-            FileMappingSpec, aggregate_reconciliation_results, pair_files, pair_files_automated,
+            FileMappingSpec, aggregate_reconciliation_results, apply_filters, pair_files, pair_files_automated,
         )
+        from etl_framework.reconciliation.matchers import apply_profile
+        from etl_framework.reconciliation.profile import ComparisonProfile
+        from etl_framework.reconciliation.tabular_read import ReadOptions, read_csv_with_options
+        from etl_framework.repository.repository import JobRepository
         from api.services.multi_file_remote import RemoteFileSourceSession
 
         try:
@@ -1241,10 +1245,28 @@ class CompareService:
                     unmatched_sources=[],
                     unmatched_targets=[],
                 )
+                # The stored artifacts are the files as read, before the job's
+                # comparison profile ran (RunExecutor persists them first), so the
+                # profile is applied here again or every matcher-suppressed
+                # difference and INFO column would show up as a mismatch.
+                saved_job = JobRepository(self._db).get(req.job_name)
+                profile = ComparisonProfile.from_params(saved_job.params) if saved_job is not None else None
+                profile_keys = req.key_columns or (list(saved_job.key_columns or []) if saved_job else [])
+
+                def _read_artifact(path: str) -> pd.DataFrame:
+                    if profile is None or not profile.read_as_text:
+                        return read_tabular(path=path)
+                    # Already a clean CSV with its header on line 1.
+                    return read_csv_with_options(
+                        resolve_allowed_path(path).read_bytes(), ReadOptions(header_row=None, as_text=True),
+                    )
+
                 pair_results = []
                 for pair in mapping.pairs:
-                    source_df = read_tabular(path=pair.source.files[0].path)
-                    target_df = read_tabular(path=pair.target.files[0].path)
+                    source_df = _read_artifact(pair.source.files[0].path)
+                    target_df = _read_artifact(pair.target.files[0].path)
+                    if profile is not None:
+                        source_df, target_df, _ = apply_profile(source_df, target_df, profile, profile_keys)
                     source_df, target_df, resolved_keys = resolve_key_columns(
                         source_df, target_df, req.key_columns or [], req.exclude_columns or [],
                     )
@@ -1268,8 +1290,10 @@ class CompareService:
                     )
 
                 with RemoteFileSourceSession(self._db) as session:
-                    source_files = session.discover(spec.source)
-                    target_files = session.discover(spec.target)
+                    source_files = apply_filters(
+                        session.discover(spec.source, recursive=spec.source.recursive), spec.filters)
+                    target_files = apply_filters(
+                        session.discover(spec.target, recursive=spec.target.recursive), spec.filters)
 
                     if spec.strategy == "automated":
                         source_frames = {f.path: session.read_file(f, spec.source) for f in source_files}

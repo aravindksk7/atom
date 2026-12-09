@@ -240,3 +240,14 @@ def test_list_runs_ci_only_filter(client):
     data = resp.json()
     assert len(data) == 1
     assert data[0]["run_id"] == "run-ci"
+
+
+def test_run_detail_includes_ci_context(client):
+    """GET /api/runs/{id} declared ci_context (via RunStatusOut) but never filled it."""
+    ctx = {"commit_sha": "abc123", "pipeline_url": "https://example.com/p", "ref": "main"}
+    with _db_module.SessionLocal() as db:
+        RunRepository(db).create_run("run-ci-detail", "dev", "prod", config_snapshot={}, ci_context=ctx)
+        RunRepository(db).create_run("run-manual-detail", "dev", "prod", config_snapshot={})
+
+    assert client.get("/api/runs/run-ci-detail").json()["ci_context"] == ctx
+    assert client.get("/api/runs/run-manual-detail").json()["ci_context"] is None

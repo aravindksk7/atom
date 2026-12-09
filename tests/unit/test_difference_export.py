@@ -496,6 +496,63 @@ def test_recomputed_difference_export_handles_multi_file_jobs(tmp_path, monkeypa
     assert {row["column_name"] for row in rows} == {"amount"}
 
 
+def test_recomputed_multi_file_export_applies_filters_and_comparison_profile(tmp_path, monkeypatch):
+    """The export must compare what the run compared: only files the filters
+    keep, read and matched through the job's comparison profile."""
+    from api.services import difference_export as de
+    from api.services import file_source
+    from etl_framework.repository import database as _db_module
+    from etl_framework.repository.database import Base
+    from etl_framework.repository.models import TestRun
+    from etl_framework.repository.repository import JobRepository, RunRepository
+
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(_db_module, "SessionLocal", sessionmaker(bind=engine))
+    monkeypatch.setattr(file_source, "_UPLOAD_BASES", (tmp_path.resolve(),))
+    monkeypatch.setattr(file_source, "_UPLOAD_BASE", tmp_path.resolve())
+
+    source_dir, target_dir = tmp_path / "source", tmp_path / "target"
+    source_dir.mkdir()
+    target_dir.mkdir()
+    (source_dir / "sales_east.csv").write_text("id;amount;qty\n1;10.2;1\n", encoding="utf-8")
+    (target_dir / "financials_east.csv").write_text("id;amount;qty\n1;10.4;2\n", encoding="utf-8")
+    (source_dir / "sales_west.csv").write_text("id;amount;qty\n2;20;5\n", encoding="utf-8")
+    (target_dir / "financials_west.csv").write_text("id;amount;qty\n2;99;9\n", encoding="utf-8")
+
+    with _db_module.SessionLocal() as db:
+        JobRepository(db).create({
+            "name": "profiled_recon", "description": "", "tags": [], "job_type": "reconciliation",
+            "query": "", "key_columns": ["id"], "exclude_columns": [], "source_env": None,
+            "target_env": None, "enabled": True,
+            "params": {
+                "source_mode": "multi_file",
+                "file_mapping": {
+                    "strategy": "explicit", "match_on": ["region"], "filters": {"region": "east"},
+                    "source": {"kind": "local", "root": str(source_dir), "pattern": "sales_{region}.csv"},
+                    "target": {"kind": "local", "root": str(target_dir), "pattern": "financials_{region}.csv"},
+                },
+                "comparison_profile": {"matchers": {"amount": {"type": "same", "digits": 0}}},
+            },
+        })
+        run = RunRepository(db).create_run(
+            run_id="run-profiled-export", source_env="qa", target_env="prod",
+            config_snapshot={"compare_request_type": "unknown", "request": {},
+                             "job_sequence": ["profiled_recon"], "run_settings": {}},
+        )
+        run_id = run.run_id
+
+    out_path = tmp_path / "diffs.jsonl"
+    with _db_module.SessionLocal() as db:
+        run = db.query(TestRun).filter(TestRun.run_id == run_id).first()
+        de.write_recomputed_differences(db, run, "json", out_path)
+
+    rows = [json.loads(line) for line in out_path.read_text(encoding="utf-8").strip().splitlines()]
+    assert {json.loads(r["key_values"])["__pair__"]["region"] for r in rows} == {"east"}
+    # amount 10.2 vs 10.4 is equal under same(0); qty still differs
+    assert {r["column_name"] for r in rows} == {"qty"}
+
+
 def test_recomputed_difference_export_handles_s3_multi_file_jobs(tmp_path, monkeypatch):
     from api.services import difference_export as de
     from etl_framework.repository import database as _db_module

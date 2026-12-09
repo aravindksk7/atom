@@ -1708,6 +1708,8 @@ class PreviewFileMappingRequest(BaseModel):
     time alike.
     """
     file_mapping: dict[str, Any] = Field(...)
+    # Variables resolve as for a run launched with this Config (global defaults when omitted).
+    config_id: int | None = None
 
 
 class SQLCompareRequest(BaseModel):

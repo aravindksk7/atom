@@ -8,11 +8,22 @@
 #   target      the selection/sequence id or name passed to `atom run`
 #   description short text for GitLab's UI, e.g. "3 passed, 1 failed, 0 error"
 #
-# Best effort by design: every failure warns to stderr and this script always
-# exits 0, so it can never change the pipeline's pass/fail verdict.
+# Needs ATOM_GITLAB_TOKEN: a project (or group) access token with the `api`
+# scope and at least the Developer role, stored as a masked CI/CD variable.
+# GitLab's built-in CI_JOB_TOKEN cannot do this -- GitLab only lets a job token
+# *read* MR notes and gives it no access to the commit-status API at all, so
+# every POST with it is a 401. Without ATOM_GITLAB_TOKEN this script prints one
+# warning and does nothing.
 #
-# CI_JOB_TOKEN is never echoed: no `set -x`, no `curl -v`; errors print only the
-# HTTP status and GitLab's own response body.
+# Best effort by design: every failure warns to stderr and this script always
+# exits 0. GitLab counts a commit status in the pipeline it belongs to, though:
+# a "failed" atom/... status turns the pipeline red even when the job itself has
+# allow_failure: true. Set ATOM_COMMIT_STATUS=false on such non-blocking jobs to
+# skip the status (the MR comment still posts).
+#
+# The token is never echoed: no `set -x`, no `curl -v`, and it reaches curl via
+# a header file rather than argv; errors print only the HTTP status and
+# GitLab's own response body.
 set -uo pipefail
 
 STATE="${1:?Usage: post-gitlab-status.sh <state> <target_type> <target> <description> [note_body_file]}"
@@ -24,8 +35,14 @@ NOTE_BODY_FILE="${5:-}"
 # Not a GitLab job (or a misconfigured one): skip entirely. Additive feature --
 # never a reason to break a pipeline.
 if [ -z "${CI_API_V4_URL:-}" ] || [ -z "${CI_PROJECT_ID:-}" ] \
-   || [ -z "${CI_JOB_TOKEN:-}" ] || [ -z "${CI_COMMIT_SHA:-}" ]; then
+   || [ -z "${CI_COMMIT_SHA:-}" ]; then
   echo "warning: GitLab CI environment not detected; skipping GitLab status/comment" >&2
+  exit 0
+fi
+if [ -z "${ATOM_GITLAB_TOKEN:-}" ]; then
+  echo "warning: ATOM_GITLAB_TOKEN is not set; skipping GitLab commit status and MR comment" \
+       "(add a masked CI/CD variable holding a project access token with the api scope" \
+       "and at least the Developer role to turn them on)" >&2
   exit 0
 fi
 
@@ -36,19 +53,29 @@ slug=$(printf '%s' "${TARGET}" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9._-' 
        | sed 's/--*/-/g; s/^-//; s/-$//')
 response=$(mktemp)
 payload=$(mktemp)
-trap 'rm -f "${response}" "${payload}"' EXIT
+auth=$(mktemp)
+trap 'rm -f "${response}" "${payload}" "${auth}"' EXIT
+# curl -H @file keeps the token out of the process list and out of argv.
+printf 'PRIVATE-TOKEN: %s\n' "${ATOM_GITLAB_TOKEN}" > "${auth}"
 
-http=$(curl -sS -o "${response}" -w '%{http_code}' -X POST \
-  "${api}/statuses/${CI_COMMIT_SHA}" \
-  -H "JOB-TOKEN: ${CI_JOB_TOKEN}" \
-  --data-urlencode "state=${STATE}" \
-  --data-urlencode "context=atom/${TARGET_TYPE}/${slug}" \
-  --data-urlencode "target_url=${ATOM_API_URL:-}" \
-  --data-urlencode "description=${DESCRIPTION}" 2>/dev/null) || http=000
-case "${http}" in
-  2*) ;;
-  *) echo "warning: commit status POST failed (HTTP ${http}): $(head -c 500 "${response}")" >&2 ;;
-esac
+if [ "${ATOM_COMMIT_STATUS:-true}" = "false" ]; then
+  echo "Commit status disabled (ATOM_COMMIT_STATUS=false)."
+else
+  # pipeline_id pins the status to this job's pipeline rather than the newest one
+  # on the SHA (a branch and an MR pipeline can share it).
+  http=$(curl -sS -o "${response}" -w '%{http_code}' -X POST \
+    "${api}/statuses/${CI_COMMIT_SHA}" \
+    -H "@${auth}" \
+    --data-urlencode "state=${STATE}" \
+    --data-urlencode "context=atom/${TARGET_TYPE}/${slug}" \
+    --data-urlencode "target_url=${ATOM_API_URL:-}" \
+    --data-urlencode "description=${DESCRIPTION}" \
+    ${CI_PIPELINE_ID:+--data-urlencode "pipeline_id=${CI_PIPELINE_ID}"} 2>/dev/null) || http=000
+  case "${http}" in
+    2*) ;;
+    *) echo "warning: commit status POST failed (HTTP ${http}): $(head -c 500 "${response}")" >&2 ;;
+  esac
+fi
 
 # --- Sticky MR comment ------------------------------------------------------
 # Nothing to post, or not a merge-request pipeline (GitLab only sets
@@ -62,7 +89,7 @@ marker="<!-- ATOM:CI-COMMENT:${TARGET_TYPE}:${TARGET} -->"
 notes_url="${api}/merge_requests/${CI_MERGE_REQUEST_IID}/notes"
 
 http=$(curl -sS -o "${response}" -w '%{http_code}' -G "${notes_url}" \
-  -H "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+  -H "@${auth}" \
   --data-urlencode "per_page=100" 2>/dev/null) || http=000
 case "${http}" in
   2*) ;;
@@ -90,11 +117,11 @@ for note in notes if isinstance(notes, list) else []:
 # escaping of newlines/quotes/backticks, and no ARG_MAX limit.
 if [ -n "${note_id}" ]; then
   http=$(curl -sS -o "${response}" -w '%{http_code}' -X PUT "${notes_url}/${note_id}" \
-    -H "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+    -H "@${auth}" \
     --data-urlencode "body@${payload}" 2>/dev/null) || http=000
 else
   http=$(curl -sS -o "${response}" -w '%{http_code}' -X POST "${notes_url}" \
-    -H "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+    -H "@${auth}" \
     --data-urlencode "body@${payload}" 2>/dev/null) || http=000
 fi
 case "${http}" in

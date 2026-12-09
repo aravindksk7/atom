@@ -110,6 +110,7 @@ class Pipeline:
             "ATOM_POLL_INTERVAL_SECONDS": "3",
             "CI_COMMIT_SHA": COMMIT_SHA,
             "CI_COMMIT_REF_NAME": BRANCH,
+            "CI_COMMIT_BRANCH": BRANCH,
             "CI_PIPELINE_URL": pipeline_url(base_url),
             "CI_PIPELINE_SOURCE": "push",
             "RUN_DATE": run_date,
