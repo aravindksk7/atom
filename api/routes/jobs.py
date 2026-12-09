@@ -1,6 +1,8 @@
 import base64
 import binascii
 import math
+from datetime import date
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, ValidationError
@@ -9,10 +11,11 @@ from sqlalchemy.orm import Session
 
 from api.dependencies import get_session, is_admin_request
 from api.schemas import JobDefinition, JobRunSummaryOut, PreviewFileMappingRequest, RunSettings
-from api.services import compare_bulk_import
+from api.services import compare_bulk_import, legacy_import
+from api.services.variable_resolution import resolve_variables
 from etl_framework.repository.models import SavedJob
 from etl_framework.repository.repository import (
-    ConfigRepository, JobRepository, JobSelectionRepository, RunRepository,
+    ConfigRepository, CustomVariableRepository, JobRepository, JobSelectionRepository, RunRepository,
 )
 from api.services.audit_service import AuditService
 from etl_framework.runner.job_validation import validate_job_definition
@@ -415,6 +418,156 @@ def bulk_compare_commit(
         )
         selection_out = {"id": selection.id, "name": selection.name}
     return {"jobs": [job.model_dump() for job in saved], "selection": selection_out}
+
+
+_LEGACY_MAX_FILES = 300
+_LEGACY_MAX_FILE_BYTES = 2 * 1024 * 1024
+_LEGACY_MAX_TOTAL_BYTES = 20 * 1024 * 1024
+
+
+class LegacyImportFile(BaseModel):
+    filename: str = Field(min_length=1)
+    content_b64: str
+
+
+class LegacyImportPreviewRequest(BaseModel):
+    files: list[LegacyImportFile] = Field(min_length=1, max_length=_LEGACY_MAX_FILES)
+    inventory: LegacyImportFile | None = None
+    expected_root: str = Field(min_length=1)
+    candidate_root: str = Field(min_length=1)
+    expected_prefix: str | None = None
+    candidate_prefix: str | None = None
+    date_variable: str | None = None
+    default_matcher: dict[str, Any] | None = Field(default_factory=lambda: {"type": "same", "digits": 3})
+    read_as_text: bool = True
+
+
+class LegacyImportCommitRequest(BaseModel):
+    jobs: list[JobDefinition] = Field(min_length=1)
+    selection_name: str | None = None
+    confirm_overwrite: bool = False
+
+
+def _decode_upload(item: LegacyImportFile, limit: int) -> bytes:
+    try:
+        raw = base64.b64decode(item.content_b64, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status_code=422, detail=f"{item.filename}: content_b64 is not valid base64")
+    if len(raw) > limit:
+        raise HTTPException(status_code=413, detail=f"{item.filename} is larger than {limit} bytes")
+    return raw
+
+
+def _probe_local(root: str, pattern: str, pinned_date: str | None) -> dict:
+    """Check one folder the way a run will: allowed-folder policy first, then the pattern."""
+    from api.services.file_source import resolve_allowed_path
+    from etl_framework.reconciliation.file_mapping import discover_local_files
+    try:
+        files = discover_local_files(resolve_allowed_path(root), pattern)
+    except HTTPException as exc:
+        return {"total": 0, "pinned": None, "error": str(exc.detail)}
+    except (OSError, ValueError) as exc:
+        return {"total": 0, "pinned": None, "error": f"cannot read folder '{root}': {exc}"}
+    pinned = None if pinned_date is None else sum(1 for f in files if f.tokens.get("date") == pinned_date)
+    return {"total": len(files), "pinned": pinned, "error": None}
+
+
+def _create_selection_after_save(
+    db: Session, request: Request, name: str, saved: list[JobDefinition], *, source: str,
+) -> dict:
+    try:
+        selection = JobSelectionRepository(db).create(
+            name=name,
+            description=f"Created by {source.replace('_', ' ')}",
+            tags=[],
+            job_sequence=[job.name for job in saved],
+            run_settings=RunSettings(use_live_connections=False).model_dump(),
+        )
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail=f"Jobs were saved, but a job selection named '{name}' already exists",
+        )
+    AuditService(db).log(
+        request, "selection.created", "job_selection", selection.id,
+        {"name": selection.name, "job_count": len(saved), "source": source},
+    )
+    return {"id": selection.id, "name": selection.name}
+
+
+@router.post("/legacy-import/preview")
+def legacy_import_preview(body: LegacyImportPreviewRequest, db: Session = Depends(get_session)):
+    total = 0
+    files: list[tuple[str, str]] = []
+    for item in body.files:
+        raw = _decode_upload(item, _LEGACY_MAX_FILE_BYTES)
+        total += len(raw)
+        if total > _LEGACY_MAX_TOTAL_BYTES:
+            raise HTTPException(status_code=413, detail="the uploaded files are too large in total")
+        files.append((item.filename, raw.decode("utf-8", errors="replace")))
+
+    inventory = None
+    if body.inventory is not None:
+        try:
+            inventory = legacy_import.read_inventory(
+                body.inventory.filename, _decode_upload(body.inventory, compare_bulk_import.MAX_SHEET_BYTES),
+            )
+        except compare_bulk_import.SheetError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+
+    pinned_date = None
+    if body.date_variable:
+        variable = CustomVariableRepository(db).get_by_name(body.date_variable)
+        if variable is None or variable.var_type != "date":
+            raise HTTPException(
+                status_code=422,
+                detail=f"'{body.date_variable}' is not a date variable; create one under Config > Custom Variables",
+            )
+        try:
+            pinned_date = date.fromisoformat(
+                resolve_variables(db, None, None).get(body.date_variable, "")
+            ).strftime("%Y%m%d")
+        except ValueError:
+            raise HTTPException(status_code=422, detail=f"date variable '{body.date_variable}' has no usable value")
+
+    options = legacy_import.ImportOptions(
+        expected_root=body.expected_root, candidate_root=body.candidate_root,
+        expected_prefix=body.expected_prefix or None, candidate_prefix=body.candidate_prefix or None,
+        date_variable=body.date_variable or None,
+        default_matcher=body.default_matcher, read_as_text=body.read_as_text,
+    )
+    existing = {job.name for job in JobRepository(db).list()}
+    return legacy_import.preview_import(
+        files, options, existing, probe=_probe_local, pinned_date=pinned_date, inventory=inventory,
+    )
+
+
+@router.post("/legacy-import/commit", status_code=201)
+def legacy_import_commit(
+    body: LegacyImportCommitRequest, request: Request, db: Session = Depends(get_session),
+):
+    errors = legacy_import.validate_commit_jobs(body.jobs)
+    if errors:
+        raise HTTPException(status_code=422, detail=errors)
+    repo = JobRepository(db)
+    overwrites = [job.name for job in body.jobs if repo.get(job.name) is not None]
+    if overwrites and not body.confirm_overwrite:
+        listed = ", ".join(overwrites[:10]) + (" ..." if len(overwrites) > 10 else "")
+        raise HTTPException(
+            status_code=409,
+            detail=f"{len(overwrites)} job(s) already exist ({listed}); confirm to overwrite them",
+        )
+    selection_repo = JobSelectionRepository(db)
+    selection_name = (body.selection_name or "").strip() or None
+    if selection_name and selection_repo.get_by_name(selection_name) is not None:
+        raise HTTPException(status_code=409, detail="A job selection with this name already exists")
+    saved = _save_job_definitions(body.jobs, request, db, "legacy_import")
+    selection = (
+        _create_selection_after_save(db, request, selection_name, saved, source="legacy_import")
+        if selection_name else None
+    )
+    return {"jobs": [job.model_dump() for job in saved], "selection": selection}
 
 
 @router.put("/{name}", response_model=JobDefinition)

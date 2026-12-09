@@ -115,7 +115,7 @@ def main() -> None:
         "HEDGETRADEFUT_INTERNAL", "PASSED", "TSC_Internal_Report_Comparison_HEDGETRADEFUT", "43",
         "INTERNAL/EOD", "HEDGETRADEFUT_E", HEDGE_FIELDS)
 
-    for stem, folder, count in (("TRADE_I2", "INTERNAL/INTRATWO", 1), ("TRADE_IA", "INTERNAL/INTRAA", 4)):
+    for stem, folder, count in (("TRADE_I2", "INTERNAL/INTRATWO", 1), ("TRADE_IA", "INTERNAL/ADHOC", 4)):
         rows = [_trade_row(i) for i in range(count)]
         files[f"EXPECTED_{stem}_{DATE}.csv"] = _csv(TRADE_HEADER, [])
         files[f"CANDIDATE_{stem}_{DATE}.csv"] = _csv(TRADE_HEADER, rows)
