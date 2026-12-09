@@ -7,7 +7,7 @@ from etl_framework.reconciliation.normalizer import TypeNormalizer
 
 def test_timezone_aware_datetime_converted_to_utc():
     df = pd.DataFrame({
-        "ts": pd.to_datetime(["2024-01-01 10:00:00"]).tz_localize("US/Eastern"),
+        "ts": pd.to_datetime(["2024-01-01 10:00:00"]).tz_localize("America/New_York"),
     })
     result = TypeNormalizer().normalize(df)
     # Accept both ns and us resolution — pandas 2.x uses ns, pandas 3.x uses us
