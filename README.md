@@ -643,6 +643,7 @@ Do not remove the existing examples below when updating this guide; they are the
 - **Shadow run profile** — set `run_settings.run_profile` to `"shadow"` (default `"full"`) to reconcile a `shadow_sample_frac` sample (default `0.02`) of rows instead of the full dataset, wrapping the comparison backend in `SamplingBackend` for cheap, fast per-PR checks.
 - **Rules-as-code** — export job DQ rules to versioned YAML suites in `expectations/`, review them in PRs, and sync them back with `POST /api/expectations/sync`. Schema snapshot diffs now include a `compatibility` verdict (`full` / `non_breaking` / `risky` / `breaking`).
 - **Multi-file reconciliation** — a `reconciliation` job can compare many files per side (`params.source_mode: "multi_file"`) instead of one query/file: pair files by filename token (`match_on`) or let the framework guess pairs by structural similarity (`strategy: "automated"`), read from local disk, S3, or SFTP, poll for a live spool to finish writing, and run every matched pair in parallel with per-pair failure isolation. See [Multi-File Reconciliation](#multi-file-reconciliation).
+- **Comparison profiles and legacy result import** — compare multi-file report pairs with per-column matchers (equals, same(N), substring), INFO columns, banner-line handling, sub-folder search and date-pinned file filters; import jobs from a legacy tool's result files. See [docs/comparison-profiles.md](docs/comparison-profiles.md).
 - **Ad-hoc multi-file compare** — the Compare tab's **Multi-File** sub-tab runs the same file-pairing/reconciliation logic as a one-off comparison, no saved job required — `POST /api/compare/multi-file` (local sources only). See [Multi-File](#multi-file).
 - **Encrypted config secrets at rest** — `db_password`, `bo_password`, `automic_password`, and REST API endpoint secrets (`api_key`, `bearer_token`, `basic_password`) are encrypted in the config's stored JSON using the same Fernet key as webhook signing (`WEBHOOK_ENCRYPTION_KEY`); encryption/decryption is transparent to every existing API/UI consumer.
 - **App-timezone-aware timestamps everywhere** — every timestamp shown in the UI (including the scheduler grid's next-run time, the Compare tab's run picker, and contract breach/version history) is converted through the DB-configured app timezone instead of showing raw UTC or the browser's local time.
@@ -1524,6 +1525,8 @@ Custom Variables let you define a named value once and reference it in any job's
 | `alphanumeric` | Letters and digits only, e.g. `B17`. |
 | `number` | An integer or decimal, e.g. `42` or `3.14`. |
 | `date` | A literal `YYYY-MM-DD`, or a dynamic expression: `today`, `today-1`, `today+7`, etc. A dynamic expression is evaluated fresh every time the variable is resolved, so `today-1` always means "yesterday" without ever editing it. |
+
+A date variable can be formatted where it is used: `{{name:%Y%m%d}}` (Python strftime).
 
 **2. (Optional) Override the value for one Config**
 
@@ -2577,6 +2580,8 @@ Discovery polls that side every `poll_interval_seconds` until at least `expected
   "unmatched_targets": []
 }
 ```
+
+A job can add a comparison profile, recursive discovery and token filters; see [docs/comparison-profiles.md](docs/comparison-profiles.md).
 
 **Job editor UI:** Launch tab → New/Edit Job → Input Source → **Multiple Files** supports creating and editing `multi_file` jobs directly — strategy, `match_on`, automated-mapping threshold/signals, unmatched policy, and source/target kind + root + pattern + `credentials_ref`.
 
