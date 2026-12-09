@@ -77,3 +77,22 @@ def test_resolve_header_row_values():
     assert resolve_header_row("x\n", None) == 0
     assert resolve_header_row("x\n", 3) == 3
     assert resolve_header_row(",,,, > Data\na,b,c,d,e\n", "auto") == 1
+
+
+def test_remote_session_read_file_uses_options_for_local_csv(tmp_path, monkeypatch):
+    from api.services import file_source
+    from api.services.multi_file_remote import RemoteFileSourceSession
+    from etl_framework.reconciliation.file_mapping import DiscoveredFile, FileSourceSpec
+
+    monkeypatch.setattr(file_source, "_UPLOAD_BASE", tmp_path.resolve())
+    monkeypatch.setattr(file_source, "_UPLOAD_BASES", (tmp_path.resolve(),))
+    path = tmp_path / "r_20260101.csv"
+    path.write_bytes(BANNER)
+    spec = FileSourceSpec(kind="local", root=str(tmp_path), pattern="r_{date:%Y%m%d}.csv")
+    file = DiscoveredFile(path=str(path), file_name=path.name, tokens={"date": "20260101"})
+
+    with RemoteFileSourceSession(None) as session:
+        plain = session.read_file(file, spec)
+        tidy = session.read_file(file, spec, ReadOptions(header_row="auto", as_text=True))
+    assert "Book" not in list(plain.columns)
+    assert list(tidy.columns)[0] == "Book" and tidy["PV01"].tolist() == ["2.50"]
