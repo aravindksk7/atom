@@ -946,6 +946,8 @@ class JobDefinition(BaseModel):
                 raise ValueError("dbt_artifact jobs require 'run_results_path' in params")
         elif self.job_type == "reconciliation":
             source_mode = self.params.get("source_mode")
+            if self.params.get("comparison_profile") is not None and source_mode != "multi_file":
+                raise ValueError("params.comparison_profile is only supported for multi_file reconciliation jobs")
             if source_mode == "bo_live":
                 if not self.params.get("report_id"):
                     raise ValueError("bo_live reconciliation jobs require 'report_id' in params")
@@ -960,6 +962,8 @@ class JobDefinition(BaseModel):
             elif source_mode == "multi_file":
                 from etl_framework.reconciliation.file_mapping import FileMappingSpec
                 FileMappingSpec.from_params(self.params)
+                from etl_framework.reconciliation.profile import ComparisonProfile
+                ComparisonProfile.from_params(self.params)
             elif (
                 source_mode == "files"
                 or _has_job_file_source(self.params, "source")

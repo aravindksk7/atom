@@ -302,10 +302,15 @@ def validate_job_definition(job: Any) -> list[ValidationIssue]:
             # or falls back to positional row matching.
         elif source_mode == "multi_file":
             from etl_framework.reconciliation.file_mapping import FileMappingSpec
+            from etl_framework.reconciliation.profile import ComparisonProfile
             try:
                 FileMappingSpec.from_params(params)
             except ValueError as exc:
                 issues.append(ValidationIssue("params.file_mapping", str(exc)))
+            try:
+                ComparisonProfile.from_params(params)
+            except ValueError as exc:
+                issues.append(ValidationIssue("params.comparison_profile", str(exc)))
         elif source_mode == "files" or _has_file_source(params, "source") or _has_file_source(params, "target"):
             _validate_file_source(params, "source", issues)
             _validate_file_source(params, "target", issues)
