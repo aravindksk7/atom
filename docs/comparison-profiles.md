@@ -64,6 +64,12 @@ Launch -> Job Catalog -> **Import legacy results**.
 6. Tick the overwrite confirmation if jobs with the same names exist, optionally create a job
    selection, and press **Import**.
 
+Import uses the jobs from the last preview. If you change a file, folder or option after
+**Preview**, the dialog says the preview is out of date and **Import** stays disabled until you
+preview again. Importing the same result files again marks the rows **will update**; tick
+**Overwrite N existing job(s)** to replace them. Result files with the same configuration (keys,
+files and profile) are imported once; the extra copies are listed as skipped.
+
 One job is created per expected file name (`TRADE_I2_20261130.csv` becomes job `TRADE_I2` with the pattern
 `TRADE_I2_{date:%Y%m%d}.csv`). A date in the file name is matched as a token; without a date variable
 all dates found are compared.

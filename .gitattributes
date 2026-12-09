@@ -4,3 +4,4 @@ tests/e2e/fixtures/**/*.csv text eol=lf
 
 # Parity fixtures (legacy samples and their synthetic stand-ins) are kept byte for byte.
 tests/parity/fixtures/** -text
+tests/e2e/fixtures/data/profiles/** -text

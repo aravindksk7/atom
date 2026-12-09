@@ -1459,7 +1459,7 @@
       steps: [
         {
           title: 'Import legacy result files',
-          text: 'Upload the result HTML files the legacy tool wrote. Atom reads each file\'s keys, matchers and INFO columns and the folders it compared, then lists one job per report file. Map the legacy folders to server folders, optionally pin runs to a date variable, review the preview, and import. A folder outside the allowed server folders, or a pattern with no files, is reported before anything is saved.',
+          text: 'Upload the result HTML files the legacy tool wrote. Atom reads each file\'s keys, matchers and INFO columns and the folders it compared, then lists one job per report file. Map the legacy folders to server folders, optionally pin runs to a date variable, review the preview, and import. A folder outside the allowed server folders, or a pattern with no files, is reported before anything is saved. Import saves exactly what the last preview showed: change a file, folder or option afterwards and the dialog says the preview is out of date until you press Preview again. Choose the matcher for columns the result files do not list and whether to read every column as text, and optionally create a job selection for the imported jobs.',
           where: 'Launch -> Job Catalog -> Import legacy results',
           when: 'Moving a set of legacy report comparisons into Atom without re-keying each one.',
           tip: 'Add the legacy inventory sheet to see where it disagrees with the result files and which reports have no result file yet.',
@@ -1503,7 +1503,7 @@
         },
         {
           title: 'Handle banner lines and sub-folders',
-          text: 'Header row "Detect" skips leading lines that are mostly blank, such as a title line above the column names. Use "Skip a number of lines" when detection is wrong. "Search sub-folders" finds files below the folder you entered. A token filter such as date={{business_date:%Y%m%d}} keeps only the files for one business date.',
+          text: 'Header row "Detect" skips leading lines that are mostly blank, such as a title line above the column names. "First line of the file" turns detection off. Use "Skip a number of lines" when detection is wrong. "Search sub-folders" finds files below the folder you entered. A token filter such as date={{business_date:%Y%m%d}} keeps only the files for one business date. {{name:format}} formats a date variable with a strftime format anywhere variables are accepted, including file patterns; plain {{name}} is unchanged.',
           where: 'Launch -> Job Catalog -> New Job -> Multiple Files',
           when: 'Report files have a banner above the header, or live in dated or per-type sub-folders.',
           uiMockup: { title: 'Discovery options', elements: [
@@ -1522,7 +1522,7 @@
         },
         {
           title: 'Dry run before saving',
-          text: 'Dry run compares the chosen file pair with the settings in the editor and shows the row counts, matched, source-only, target-only and value differences, the matchers applied, INFO differences and the first differing rows. Nothing is saved. Unnamed columns in the list of columns read usually mean the header row is wrong.',
+          text: 'Dry run compares the chosen file pair with the settings in the editor and shows the row counts, matched, source-only, target-only and value differences, the matchers applied, INFO differences and the first differing rows. Nothing is saved. Unnamed columns in the list of columns read usually mean the header row is wrong. Enter the key columns first: the dry run does not guess them. It uses the default tolerance and ignores options chosen only at launch, such as rules and pass conditions.',
           where: 'Launch -> Job Catalog -> New Job -> Multiple Files -> Dry run on this pair',
           when: 'Checking a new profile, or finding out why a pair fails.',
           uiMockup: { title: 'Dry run on this pair', elements: [
@@ -1537,6 +1537,27 @@
             params: [
               { flag: 'pair_index', desc: 'Which matched pair to compare (0-based).' },
               { flag: 'max_samples', desc: 'Differing rows to return, 1-200 (default 20).' },
+            ],
+          },
+        },
+        {
+          title: 'Re-import and update jobs',
+          text: 'Importing the same result files again marks each existing job "will update". Tick "Overwrite N existing job(s)" to replace them; without it Import stays disabled. Result files that describe the same configuration (keys, files and profile) are imported once and the copies are listed as skipped. Any existing job with the same name, including one created by hand, is replaced only after you confirm.',
+          where: 'Launch -> Job Catalog -> Import legacy results -> Preview',
+          when: 'The legacy configuration changed, or new result files arrived for reports already imported.',
+          tip: 'Tick "Create a job selection with these jobs" to run the imported jobs together.',
+          uiMockup: { title: 'Import legacy results', badge: 'Update', elements: [
+            { type: 'status', value: '3 valid, 0 invalid, 0 skipped · will update', status: 'warning' },
+            { type: 'input', label: 'Overwrite 3 existing job(s)', value: 'on' },
+            { type: 'input', label: 'Create a job selection with these jobs', value: 'legacy-import' },
+            { type: 'button', label: 'Import', highlight: true },
+          ] },
+          cli: {
+            command: "curl -s -X POST -H 'Authorization: Bearer $ATOM_API_TOKEN' -H 'Content-Type: application/json' '$ATOM_API_URL/api/jobs/legacy-import/commit' -d '{\"jobs\":[<rows[].job from preview>],\"confirm_overwrite\":true,\"selection_name\":\"legacy-import\"}'",
+            description: 'API equivalent of Import. Without confirm_overwrite the call is refused when a job with the same name exists.',
+            params: [
+              { flag: 'confirm_overwrite', desc: 'Required to replace existing jobs.' },
+              { flag: 'selection_name', desc: 'Optional job selection created for the imported jobs.' },
             ],
           },
         },
