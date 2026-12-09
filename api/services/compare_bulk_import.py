@@ -11,7 +11,7 @@ import math
 import re
 from collections import Counter
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 import pandas as pd
 from pydantic import ValidationError
@@ -38,7 +38,14 @@ class SheetError(ValueError):
     """The file as a whole cannot be used (as opposed to one bad row)."""
 
 
-def read_sheet(filename: str, content: bytes) -> list[dict[str, str]]:
+def read_table(
+    filename: str,
+    content: bytes,
+    *,
+    allowed: Sequence[str],
+    required: Sequence[str],
+    aliases: Mapping[str, str] | None = None,
+) -> list[dict[str, str]]:
     """Parse a mapping sheet into row dicts keyed by normalized header names."""
     lower = (filename or "").lower()
     if not (lower.endswith(".csv") or lower.endswith(".xlsx")):
@@ -64,14 +71,18 @@ def read_sheet(filename: str, content: bytes) -> list[dict[str, str]]:
     raw_headers = [str(c).strip() for c in raw.iloc[0]]
     if any(not h for h in raw_headers):
         raise SheetError("The sheet has a blank column header")
-    headers = [h.lower() for h in raw_headers]
+    lookup = aliases or {}
+    headers = []
+    for raw_header in raw_headers:
+        normalised = " ".join(raw_header.lower().split())
+        headers.append(lookup.get(normalised, normalised))
     duplicates = sorted({h for h in headers if headers.count(h) > 1})
     if duplicates:
         raise SheetError(f"Duplicate column(s): {', '.join(duplicates)}")
-    unknown = [h for h in headers if h not in ALL_COLUMNS]
+    unknown = [h for h in headers if h not in allowed]
     if unknown:
         raise SheetError(f"Unknown column(s): {', '.join(unknown)}")
-    missing = [c for c in REQUIRED_COLUMNS if c not in headers]
+    missing = [c for c in required if c not in headers]
     if missing:
         raise SheetError(f"Missing required column(s): {', '.join(missing)}")
     df = raw.iloc[1:].copy()
@@ -87,6 +98,10 @@ def read_sheet(filename: str, content: bytes) -> list[dict[str, str]]:
     if len(rows) > MAX_ROWS:
         raise SheetError(f"A sheet can hold at most {MAX_ROWS} rows; this one has {len(rows)}")
     return rows
+
+
+def read_sheet(filename: str, content: bytes) -> list[dict[str, str]]:
+    return read_table(filename, content, allowed=ALL_COLUMNS, required=REQUIRED_COLUMNS)
 
 
 DIALECT_BY_DB_TYPE = {

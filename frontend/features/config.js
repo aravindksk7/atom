@@ -103,10 +103,17 @@
       }
     },
 
+    variableUsagePattern(name) {
+      // matches {{name}} and {{name:format}}
+      const escaped = String(name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return new RegExp('\\{\\{\\s*' + escaped + '\\s*(?::[^{}]*)?\\}\\}');
+    },
+
     async deleteVariable(id, name) {
-      const referencedIn = this.jobs.filter(j =>
-        (j.query || '').includes(`{{${name}}}`) || JSON.stringify(j.params || {}).includes(`{{${name}}}`)
-      );
+      const referencedIn = this.jobs.filter(j => {
+        const pattern = this.variableUsagePattern(name);
+        return pattern.test(j.query || '') || pattern.test(JSON.stringify(j.params || {}));
+      });
       const warning = referencedIn.length
         ? ` It's referenced by ${referencedIn.length} job(s): ${referencedIn.map(j => j.name).join(', ')}.`
         : '';

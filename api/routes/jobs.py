@@ -1,6 +1,8 @@
 import base64
 import binascii
 import math
+from datetime import date
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, ValidationError
@@ -9,10 +11,12 @@ from sqlalchemy.orm import Session
 
 from api.dependencies import get_session, is_admin_request
 from api.schemas import JobDefinition, JobRunSummaryOut, PreviewFileMappingRequest, RunSettings
-from api.services import compare_bulk_import
+from api.services import compare_bulk_import, legacy_import
+from api.services.variable_resolution import resolve_variables
+from etl_framework.reconciliation.tabular_read import decode_text
 from etl_framework.repository.models import SavedJob
 from etl_framework.repository.repository import (
-    ConfigRepository, JobRepository, JobSelectionRepository, RunRepository,
+    ConfigRepository, CustomVariableRepository, JobRepository, JobSelectionRepository, RunRepository,
 )
 from api.services.audit_service import AuditService
 from etl_framework.runner.job_validation import validate_job_definition
@@ -206,18 +210,28 @@ _PREVIEW_SMB_LOCK_TIMEOUT_SECONDS = 15
 
 @router.post("/preview-file-mapping")
 def preview_file_mapping(body: PreviewFileMappingRequest, db: Session = Depends(get_session)):
-    from etl_framework.reconciliation.file_mapping import FileMappingSpec, pair_files, pair_files_automated
+    from etl_framework.reconciliation.file_mapping import FileMappingSpec, apply_filters, pair_files, pair_files_automated
     from api.services.multi_file_remote import RemoteFileSourceSession, SmbConnectError
+    from api.services.variable_resolution import resolve_variables, substitute_in_params
 
     try:
-        spec = FileMappingSpec.from_params({"file_mapping": body.file_mapping})
+        file_mapping = substitute_in_params(body.file_mapping, resolve_variables(db, None, None))
+        spec = FileMappingSpec.from_params({"file_mapping": file_mapping})
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
     try:
         with RemoteFileSourceSession(db) as session:
-            source_files = session.discover(spec.source, lock_timeout_seconds=_PREVIEW_SMB_LOCK_TIMEOUT_SECONDS)
-            target_files = session.discover(spec.target, lock_timeout_seconds=_PREVIEW_SMB_LOCK_TIMEOUT_SECONDS)
+            source_files = apply_filters(
+                session.discover(spec.source, recursive=spec.source.recursive,
+                                 lock_timeout_seconds=_PREVIEW_SMB_LOCK_TIMEOUT_SECONDS),
+                spec.filters,
+            )
+            target_files = apply_filters(
+                session.discover(spec.target, recursive=spec.target.recursive,
+                                 lock_timeout_seconds=_PREVIEW_SMB_LOCK_TIMEOUT_SECONDS),
+                spec.filters,
+            )
 
             if spec.strategy == "automated":
                 source_frames = {f.path: session.read_file(f, spec.source) for f in source_files}
@@ -405,6 +419,252 @@ def bulk_compare_commit(
         )
         selection_out = {"id": selection.id, "name": selection.name}
     return {"jobs": [job.model_dump() for job in saved], "selection": selection_out}
+
+
+_LEGACY_MAX_FILES = 300
+_LEGACY_MAX_FILE_BYTES = 2 * 1024 * 1024
+_LEGACY_MAX_TOTAL_BYTES = 20 * 1024 * 1024
+
+
+class LegacyImportFile(BaseModel):
+    filename: str = Field(min_length=1)
+    content_b64: str
+
+
+class LegacyImportPreviewRequest(BaseModel):
+    files: list[LegacyImportFile] = Field(min_length=1, max_length=_LEGACY_MAX_FILES)
+    inventory: LegacyImportFile | None = None
+    expected_root: str = Field(min_length=1)
+    candidate_root: str = Field(min_length=1)
+    expected_prefix: str | None = None
+    candidate_prefix: str | None = None
+    date_variable: str | None = None
+    default_matcher: dict[str, Any] | None = Field(default_factory=lambda: {"type": "same", "digits": 3})
+    read_as_text: bool = True
+
+
+class LegacyImportCommitRequest(BaseModel):
+    jobs: list[JobDefinition] = Field(min_length=1)
+    selection_name: str | None = None
+    confirm_overwrite: bool = False
+
+
+def _decode_upload(item: LegacyImportFile, limit: int) -> bytes:
+    try:
+        raw = base64.b64decode(item.content_b64, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status_code=422, detail=f"{item.filename}: content_b64 is not valid base64")
+    if len(raw) > limit:
+        raise HTTPException(status_code=413, detail=f"{item.filename} is larger than {limit} bytes")
+    return raw
+
+
+def _probe_local(root: str, pattern: str, pinned_date: str | None) -> dict:
+    """Check one folder the way a run will: allowed-folder policy first, then the pattern."""
+    from api.services.file_source import resolve_allowed_path
+    from etl_framework.reconciliation.file_mapping import discover_local_files
+    try:
+        files = discover_local_files(resolve_allowed_path(root), pattern)
+    except HTTPException as exc:
+        return {"total": 0, "pinned": None, "error": str(exc.detail)}
+    except (OSError, ValueError) as exc:
+        return {"total": 0, "pinned": None, "error": f"cannot read folder '{root}': {exc}"}
+    pinned = None if pinned_date is None else sum(1 for f in files if f.tokens.get("date") == pinned_date)
+    return {"total": len(files), "pinned": pinned, "error": None}
+
+
+def _create_selection_after_save(
+    db: Session, request: Request, name: str, saved: list[JobDefinition], *, source: str,
+) -> dict:
+    try:
+        selection = JobSelectionRepository(db).create(
+            name=name,
+            description=f"Created by {source.replace('_', ' ')}",
+            tags=[],
+            job_sequence=[job.name for job in saved],
+            run_settings=RunSettings(use_live_connections=False).model_dump(),
+        )
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail=f"Jobs were saved, but a job selection named '{name}' already exists",
+        )
+    AuditService(db).log(
+        request, "selection.created", "job_selection", selection.id,
+        {"name": selection.name, "job_count": len(saved), "source": source},
+    )
+    return {"id": selection.id, "name": selection.name}
+
+
+@router.post("/legacy-import/preview")
+def legacy_import_preview(body: LegacyImportPreviewRequest, db: Session = Depends(get_session)):
+    total = 0
+    files: list[tuple[str, str]] = []
+    for item in body.files:
+        raw = _decode_upload(item, _LEGACY_MAX_FILE_BYTES)
+        total += len(raw)
+        if total > _LEGACY_MAX_TOTAL_BYTES:
+            raise HTTPException(status_code=413, detail="the uploaded files are too large in total")
+        files.append((item.filename, decode_text(raw)))  # UTF-8, else Latin-1: legacy files are not always UTF-8
+
+    inventory = None
+    if body.inventory is not None:
+        try:
+            inventory = legacy_import.read_inventory(
+                body.inventory.filename, _decode_upload(body.inventory, compare_bulk_import.MAX_SHEET_BYTES),
+            )
+        except compare_bulk_import.SheetError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+
+    pinned_date = None
+    if body.date_variable:
+        variable = CustomVariableRepository(db).get_by_name(body.date_variable)
+        if variable is None or variable.var_type != "date":
+            raise HTTPException(
+                status_code=422,
+                detail=f"'{body.date_variable}' is not a date variable; create one under Config > Custom Variables",
+            )
+        try:
+            pinned_date = date.fromisoformat(
+                resolve_variables(db, None, None).get(body.date_variable, "")
+            ).strftime("%Y%m%d")
+        except ValueError:
+            raise HTTPException(status_code=422, detail=f"date variable '{body.date_variable}' has no usable value")
+
+    options = legacy_import.ImportOptions(
+        expected_root=body.expected_root, candidate_root=body.candidate_root,
+        expected_prefix=body.expected_prefix or None, candidate_prefix=body.candidate_prefix or None,
+        date_variable=body.date_variable or None,
+        default_matcher=body.default_matcher, read_as_text=body.read_as_text,
+    )
+    existing = {job.name for job in JobRepository(db).list()}
+    return legacy_import.preview_import(
+        files, options, existing, probe=_probe_local, pinned_date=pinned_date, inventory=inventory,
+    )
+
+
+@router.post("/legacy-import/commit", status_code=201)
+def legacy_import_commit(
+    body: LegacyImportCommitRequest, request: Request, db: Session = Depends(get_session),
+):
+    errors = legacy_import.validate_commit_jobs(body.jobs)
+    if errors:
+        raise HTTPException(status_code=422, detail=errors)
+    repo = JobRepository(db)
+    overwrites = [job.name for job in body.jobs if repo.get(job.name) is not None]
+    if overwrites and not body.confirm_overwrite:
+        listed = ", ".join(overwrites[:10]) + (" ..." if len(overwrites) > 10 else "")
+        raise HTTPException(
+            status_code=409,
+            detail=f"{len(overwrites)} job(s) already exist ({listed}); confirm to overwrite them",
+        )
+    selection_repo = JobSelectionRepository(db)
+    selection_name = (body.selection_name or "").strip() or None
+    if selection_name and selection_repo.get_by_name(selection_name) is not None:
+        raise HTTPException(status_code=409, detail="A job selection with this name already exists")
+    saved = _save_job_definitions(body.jobs, request, db, "legacy_import")
+    selection = (
+        _create_selection_after_save(db, request, selection_name, saved, source="legacy_import")
+        if selection_name else None
+    )
+    return {"jobs": [job.model_dump() for job in saved], "selection": selection}
+
+
+class PreviewComparisonRequest(BaseModel):
+    file_mapping: dict[str, Any]
+    key_columns: list[str] = Field(default_factory=list)
+    exclude_columns: list[str] = Field(default_factory=list)
+    comparison_profile: dict[str, Any] | None = None
+    pair_index: int = Field(default=0, ge=0)
+    max_samples: int = Field(default=20, ge=1, le=200)
+
+
+@router.post("/preview-comparison")
+def preview_comparison(body: PreviewComparisonRequest, db: Session = Depends(get_session)):
+    """Dry run: compare the chosen file pair with the given profile; nothing is saved."""
+    import pandas as pd
+    from api.services.multi_file_remote import RemoteFileSourceSession, SmbConnectError
+    from api.services.variable_resolution import substitute_in_params
+    from etl_framework.reconciliation.file_mapping import FileMappingSpec, apply_filters, pair_files
+    from etl_framework.reconciliation.profile import ComparisonProfile
+    from etl_framework.reconciliation.profile_compare import compare_with_profile
+
+    try:
+        file_mapping = substitute_in_params(body.file_mapping, resolve_variables(db, None, None))
+        spec = FileMappingSpec.from_params({"file_mapping": file_mapping})
+        profile = ComparisonProfile.from_params({"comparison_profile": body.comparison_profile}) \
+            if body.comparison_profile is not None else None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if spec.strategy != "explicit":
+        raise HTTPException(status_code=400, detail="the dry run supports the explicit mapping strategy only")
+    if not [k for k in body.key_columns if k.strip()]:
+        # A run falls back to the launch settings' key columns, which the dry run does not
+        # know; guessing keys here would make the dry run disagree with the run.
+        raise HTTPException(status_code=422, detail="enter the job's key columns to dry run it")
+    read_options = profile.read_options() if profile is not None else None
+
+    try:
+        with RemoteFileSourceSession(db) as session:
+            source_files = apply_filters(
+                session.discover(spec.source, recursive=spec.source.recursive,
+                                 lock_timeout_seconds=_PREVIEW_SMB_LOCK_TIMEOUT_SECONDS), spec.filters)
+            target_files = apply_filters(
+                session.discover(spec.target, recursive=spec.target.recursive,
+                                 lock_timeout_seconds=_PREVIEW_SMB_LOCK_TIMEOUT_SECONDS), spec.filters)
+            mapping = pair_files(source_files, target_files, spec.match_on)
+            if not mapping.pairs:
+                raise HTTPException(status_code=422, detail="no file pairs matched the mapping")
+            if body.pair_index >= len(mapping.pairs):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"pair_index {body.pair_index} is out of range; {len(mapping.pairs)} pair(s) matched",
+                )
+            pair = mapping.pairs[body.pair_index]
+            source_df = pd.concat([session.read_file(f, spec.source, read_options) for f in pair.source.files],
+                                  ignore_index=True)
+            target_df = pd.concat([session.read_file(f, spec.target, read_options) for f in pair.target.files],
+                                  ignore_index=True)
+        comparison = compare_with_profile(
+            source_df, target_df, key_columns=body.key_columns,
+            exclude_columns=body.exclude_columns, profile=profile,
+        )
+    except HTTPException:
+        raise
+    except SmbConnectError as exc:
+        raise HTTPException(status_code=409, detail=f"Another SMB operation is in progress for this host ({exc})")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    pair_key = dict(zip(mapping.match_on, pair.key)) if mapping.match_on else {}
+    return {
+        "pair_index": body.pair_index,
+        "pairs_total": len(mapping.pairs),
+        "pair_key": pair_key,
+        "source_files": [f.file_name for f in pair.source.files],
+        "target_files": [f.file_name for f in pair.target.files],
+        "source_rows": comparison.source_rows,
+        "target_rows": comparison.target_rows,
+        "source_columns": [str(c) for c in source_df.columns],
+        "target_columns": [str(c) for c in target_df.columns],
+        "status": comparison.status,
+        "counts": {
+            "matched": comparison.matched_count,
+            "missing_in_source": comparison.missing_in_source_count,
+            "missing_in_target": comparison.missing_in_target_count,
+            "value_mismatch": comparison.value_mismatch_count,
+        },
+        "profile": comparison.outcome.to_summary(profile) if comparison.outcome is not None else None,
+        "samples": [
+            {"type": m.mismatch_type, "key": {k: str(v) for k, v in m.key_values.items()},
+             "column": m.column_name, "source": None if m.source_value is None else str(m.source_value),
+             "target": None if m.target_value is None else str(m.target_value)}
+            for m in comparison.mismatches[: body.max_samples]
+        ],
+    }
 
 
 @router.put("/{name}", response_model=JobDefinition)

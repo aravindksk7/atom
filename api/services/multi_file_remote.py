@@ -34,6 +34,7 @@ import pandas as pd
 from sqlalchemy.orm import Session
 
 from api.services.file_source import _read_tabular_bytes, read_tabular, resolve_allowed_path
+from etl_framework.reconciliation.tabular_read import ReadOptions, read_csv_with_options
 from etl_framework.reconciliation.file_mapping import (
     DiscoveredFile,
     FileSourceSpec,
@@ -610,28 +611,41 @@ class RemoteFileSourceSession:
             return discover_local_files(Path(spec.root), spec.pattern, recursive=recursive)
         raise ValueError(f"Unsupported multi_file source kind: {spec.kind}")
 
-    def read_file(self, file: DiscoveredFile, spec: FileSourceSpec) -> pd.DataFrame:
+    def read_file(
+        self, file: DiscoveredFile, spec: FileSourceSpec, options: ReadOptions | None = None,
+    ) -> pd.DataFrame:
+        suffix = Path(file.file_name).suffix.lower()
+        # Reader options apply to .csv only; other formats keep their existing readers.
+        use_options = options is not None and suffix == ".csv"
+
+        def parse(raw: bytes) -> pd.DataFrame:
+            if use_options:
+                return read_csv_with_options(raw, options)
+            return _read_tabular_bytes(raw, suffix)
+
         if spec.kind == "local":
+            if use_options:
+                return read_csv_with_options(resolve_allowed_path(file.path).read_bytes(), options)
             return read_tabular(path=file.path, file_name=file.file_name)
         if spec.kind == "s3":
             parsed = urlparse(file.path)
             obj = self._client_for(spec).get_object(Bucket=parsed.netloc, Key=unquote(parsed.path.lstrip("/")))
-            return _read_tabular_bytes(obj["Body"].read(), Path(file.file_name).suffix.lower())
+            return parse(obj["Body"].read())
         transport = self.transport_for(spec)
         if transport == "sftp":
             client = self._client_for(spec)
             with client.open(file.path, "rb") as fh:
                 raw = fh.read()
-            return _read_tabular_bytes(raw, Path(file.file_name).suffix.lower())
+            return parse(raw)
         if transport == "crushftp":
             with self._client_for(spec).open_read(file.path) as fh:
                 raw = fh.read()
-            return _read_tabular_bytes(raw, Path(file.file_name).suffix.lower())
+            return parse(raw)
         if spec.kind == "smb":
             self._client_for(spec)
             with open(file.path, "rb") as fh:
                 raw = fh.read()
-            return _read_tabular_bytes(raw, Path(file.file_name).suffix.lower())
+            return parse(raw)
         raise ValueError(f"Unsupported multi_file source kind: {spec.kind}")
 
     def read_text(self, file: DiscoveredFile, spec: FileSourceSpec) -> str:

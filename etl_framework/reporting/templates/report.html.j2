@@ -407,6 +407,23 @@
                       <div>Source: {{ pair.source_files | join(', ') }}</div>
                       <div>Target: {{ pair.target_files | join(', ') }}</div>
                       <div>Rows: {{ pair.source_row_count or 0 }} / {{ pair.target_row_count or 0 }}; mismatches: {{ pair.value_mismatch_count or 0 }}</div>
+                      {% if pair.profile %}
+                      {% if pair.profile.applied %}
+                      <div data-testid="pair-profile-applied">Matchers applied: {% for column, matcher in pair.profile.applied.items() %}{{ column }}: {{ matcher }}{% if not loop.last %} &middot; {% endif %}{% endfor %}</div>
+                      {% endif %}
+                      {% for warning in (pair.profile.warnings or []) %}
+                      <div style="color:#fbbf24;">{{ warning }}</div>
+                      {% endfor %}
+                      {% if pair.profile.info_differences and pair.profile.info_differences.total %}
+                      <div data-testid="pair-info-differences">
+                        <div>INFO columns differ in {{ pair.profile.info_differences.total }} cell(s); these do not fail the comparison.</div>
+                        {% for sample in pair.profile.info_differences.samples[:10] %}
+                        <div>{% for k, v in sample.key.items() %}{{ k }}={{ v }}{% if not loop.last %}, {% endif %}{% endfor %} &middot; {{ sample.column }}: {{ sample.source }} &rarr; {{ sample.target }}</div>
+                        {% endfor %}
+                        {% if pair.profile.info_differences.truncated or pair.profile.info_differences.samples|length > 10 %}<div>Only the first rows are listed.</div>{% endif %}
+                      </div>
+                      {% endif %}
+                      {% endif %}
                       {% if pair.error %}<div style="color:#fda4af;">Error: {{ pair.error }}</div>{% endif %}
                     </div>
                     {% endfor %}

@@ -46,7 +46,7 @@
     <div class="flex items-center justify-between mb-2">
       <div>
         <div class="font-semibold text-slate-700">Custom Variables</div>
-        <div class="text-xs text-muted">Reference as <code>{{name}}</code> in a job's query or params. Edit the value here once instead of per job.</div>
+        <div class="text-xs text-muted">Reference as <code>{{name}}</code> in a job's query or params. Edit the value here once instead of per job. A date variable can be formatted, for example <code>{{name:%Y%m%d}}</code> gives 20261130.</div>
       </div>
       <button @click="openNewVariableModal()" type="button" class="btn-primary btn-sm" data-testid="variable-new-btn">+ Add variable</button>
     </div>

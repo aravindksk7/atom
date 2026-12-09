@@ -355,3 +355,20 @@ def test_template_parses_and_matches_columns():
     rows = bulk.read_sheet("t.csv", bulk.TEMPLATE_CSV.encode())
     assert len(rows) == 2
     assert list(rows[0]) == list(bulk.ALL_COLUMNS)
+
+
+def test_read_table_applies_aliases_and_whitespace_normalisation():
+    content = b"Report  Name , Primary Keys\nTRADE,a;b\n"
+    rows = bulk.read_table(
+        "inv.csv", content,
+        allowed=("report_name", "key_columns"), required=("report_name",),
+        aliases={"report name": "report_name", "primary keys": "key_columns"},
+    )
+    assert rows == [{"report_name": "TRADE", "key_columns": "a;b"}]
+
+
+def test_read_table_reports_unknown_and_missing_columns():
+    with pytest.raises(bulk.SheetError, match="Unknown column"):
+        bulk.read_table("x.csv", b"colour\nred\n", allowed=("a",), required=())
+    with pytest.raises(bulk.SheetError, match="Missing required column"):
+        bulk.read_table("x.csv", b"a\n1\n", allowed=("a", "b"), required=("b",))

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from datetime import date
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -9,7 +10,9 @@ from api.schemas import JobDefinition
 from api.services.variable_types import resolve_date_expression
 from etl_framework.repository.repository import ConfigRepository, CustomVariableRepository
 
-_PLACEHOLDER_RE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
+_PLACEHOLDER_RE = re.compile(
+    r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*([^{}]+?)\s*)?\}\}"
+)
 
 
 def resolve_variables(
@@ -56,7 +59,16 @@ def resolve_variables(
 
 def _substitute_text(text: str, variables: dict[str, str]) -> str:
     def _replace(match: re.Match) -> str:
-        return variables.get(match.group(1), match.group(0))
+        value = variables.get(match.group(1))
+        if value is None:
+            return match.group(0)
+        fmt = match.group(2)
+        if fmt is None:
+            return value
+        try:
+            return date.fromisoformat(value).strftime(fmt)
+        except ValueError:
+            return match.group(0)
     return _PLACEHOLDER_RE.sub(_replace, text)
 
 
@@ -81,3 +93,11 @@ def substitute_in_job(job: JobDefinition, variables: dict[str, str]) -> JobDefin
         "query": _substitute_text(job.query, variables),
         "params": _substitute_value(job.params, variables),
     })
+
+
+def substitute_in_params(params: dict, variables: dict[str, str]) -> dict:
+    """Return ``params`` with every ``{{name}}`` / ``{{name:fmt}}`` replaced (nested values
+    included). Used where a route has params but no JobDefinition (e.g. file-mapping preview)."""
+    if not variables:
+        return params
+    return _substitute_value(params, variables)

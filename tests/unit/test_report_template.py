@@ -698,3 +698,51 @@ class TestNullValues:
 
         assert "data-src-null" not in row
         assert "data-tgt-null" not in row
+
+
+def test_file_pair_profile_and_info_differences_are_rendered(tmp_path):
+    suite = _make_suite()
+    result = suite.reconciliation_results[0]
+    result.source_file_name = result.target_file_name = "1 file(s) across 1 pair(s)"   # the template shows pairs only for file-backed results
+    result.mismatch_summary = {
+        "pairs_total": 1, "pairs_passed": 1, "pairs_failed": 0, "pairs_errored": 0,
+        "info_difference_total": 2,
+        "file_pairs": [{
+            "key": {"date": "20261130"}, "status": "PASSED",
+            "source_files": ["R_20261130.csv"], "target_files": ["R_20261130.csv"],
+            "source_row_count": 2, "target_row_count": 2, "value_mismatch_count": 0,
+            "profile": {
+                "applied": {"PV01": "same(3)", "Clearing Date": "substring(0,10)"},
+                "warnings": ["INFO column 'Ghost' not found in both files"],
+                "info_differences": {
+                    "total": 2, "by_column": {"Trade Id": 2}, "truncated": False,
+                    "samples": [{"key": {"Book": "A"}, "column": "Trade Id", "source": "1", "target": "<b>9</b>"}],
+                },
+            },
+        }],
+        "unmatched_sources": [], "unmatched_targets": [],
+    }
+
+    html = _render(suite, tmp_path)
+
+    assert 'data-testid="pair-profile-applied"' in html
+    assert "PV01: same(3)" in html and "Clearing Date: substring(0,10)" in html
+    assert "INFO column &#39;Ghost&#39; not found in both files" in html
+    assert 'data-testid="pair-info-differences"' in html
+    assert "INFO columns differ in 2 cell(s)" in html
+    assert "Book=A" in html
+    assert "Trade Id: 1 &rarr; &lt;b&gt;9&lt;/b&gt;" in html   # file content is escaped
+
+
+def test_pairs_without_a_profile_render_as_before(tmp_path):
+    suite = _make_suite()
+    result = suite.reconciliation_results[0]
+    result.source_file_name = result.target_file_name = "1 file(s) across 1 pair(s)"
+    result.mismatch_summary = {
+        "pairs_total": 1, "pairs_passed": 1, "pairs_failed": 0, "pairs_errored": 0,
+        "file_pairs": [{"key": {"k": "a"}, "status": "PASSED", "source_files": ["a.csv"], "target_files": ["a.csv"]}],
+        "unmatched_sources": [], "unmatched_targets": [],
+    }
+    html = _render(suite, tmp_path)
+    assert "a.csv" in html
+    assert "pair-profile-applied" not in html and "pair-info-differences" not in html

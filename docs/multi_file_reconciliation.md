@@ -363,3 +363,11 @@ themselves and never exercised the real imports.
 
 See `docs/superpowers/plans/2026-07-22-multi-file-reconciliation-architecture.md`
 §7 for the full phased roadmap.
+
+## Options added later
+
+See [comparison-profiles.md](comparison-profiles.md) for details.
+
+- `source.recursive` / `target.recursive`: search sub-folders of the root on that side.
+- `filters`: keep only files whose filename token equals a value, e.g. `{"date": "{{business_date:%Y%m%d}}"}`.
+- `params.comparison_profile`: header-row handling, read-as-text, per-column matchers (`equals`, `same(N)`, `substring`) and INFO columns.

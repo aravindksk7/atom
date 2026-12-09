@@ -219,7 +219,7 @@
     <div class="flex items-center justify-between mb-2">
       <div>
         <div class="font-semibold text-slate-700">Custom Variables</div>
-        <div class="text-xs text-muted">Reference as <code>{{name}}</code> in a job's query or params. Edit the value here once instead of per job.</div>
+        <div class="text-xs text-muted">Reference as <code>{{name}}</code> in a job's query or params. Edit the value here once instead of per job. A date variable can be formatted, for example <code>{{name:%Y%m%d}}</code> gives 20261130.</div>
       </div>
       <button @click="openNewVariableModal()" type="button" class="btn-primary btn-sm" data-testid="variable-new-btn">+ Add variable</button>
     </div>
@@ -1473,6 +1473,7 @@
       <div class="font-semibold text-slate-700">Job Catalog</div>
       <div class="flex items-center gap-3">
         <span class="text-muted" x-text="jobCatalogCountLabel"></span>
+        <button @click="openLegacyImportModal()" class="btn-secondary btn-sm" data-testid="legacy-import-open-btn">Import legacy results</button>
         <button @click="openBulkCompareModal()" class="btn-secondary btn-sm" data-testid="bulk-compare-open-btn">Bulk import compares</button>
         <button @click="openNewJobModal()" class="btn-primary btn-sm" data-testid="job-new-btn">+ New Job</button>
       </div>
@@ -1609,6 +1610,171 @@
         <button @click="commitBulkCompare()" :disabled="!bulkCompareCanImport()" class="btn-primary disabled:opacity-40" data-testid="bulk-compare-import-btn">
           <span x-show="!bulkCompare.committing">Import</span>
           <span x-show="bulkCompare.committing">Importing…</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Legacy result import modal -->
+  <div x-show="legacyImport.open" x-cloak class="modal-backdrop" @click.self="closeLegacyImportModal()" data-testid="legacy-import-modal">
+    <div class="modal-box w-full max-w-4xl" role="dialog" aria-modal="true" aria-labelledby="legacyImportTitle">
+      <div class="flex items-center mb-3">
+        <h2 id="legacyImportTitle" class="text-lg font-bold">Import legacy comparison results</h2>
+        <button @click="closeLegacyImportModal()" class="ml-auto text-slate-400" aria-label="close legacy import">✕</button>
+      </div>
+      <p class="text-sm text-slate-600 mb-3">
+        Upload result HTML files from the legacy comparison tool. Atom reads each file's keys, matchers and INFO columns and the
+        locations of the compared files, and creates one job per report file. Nothing is saved until you press Import.
+      </p>
+
+      <div class="grid-2 mb-3">
+        <div>
+          <label class="field-label" for="legacy-import-files">Result files (.html)</label>
+          <input id="legacy-import-files" type="file" multiple accept=".html,.htm" @change="chooseLegacyFiles($event)"
+                 class="field-input" data-testid="legacy-import-files-input" />
+          <p class="text-xs text-muted mt-1" x-text="legacyImport.files.length ? legacyImport.files.length + ' file(s) chosen' : 'No files chosen'"></p>
+        </div>
+        <div>
+          <label class="field-label" for="legacy-import-inventory">Inventory sheet (.csv or .xlsx, optional)</label>
+          <input id="legacy-import-inventory" type="file" accept=".csv,.xlsx" @change="chooseLegacyInventory($event)"
+                 class="field-input" data-testid="legacy-import-inventory-input" />
+          <p class="text-xs text-muted mt-1">Used to flag differences from the result files and reports without a result file.</p>
+        </div>
+      </div>
+
+      <div class="grid-2 mb-3">
+        <div>
+          <label class="field-label" for="legacy-import-expected-root">Expected files folder (server path)</label>
+          <input id="legacy-import-expected-root" x-model="legacyImport.expectedRoot" class="field-input"
+                 placeholder="/data/expected/REPORTS" data-testid="legacy-import-expected-root" />
+        </div>
+        <div>
+          <label class="field-label" for="legacy-import-candidate-root">Candidate files folder (server path)</label>
+          <input id="legacy-import-candidate-root" x-model="legacyImport.candidateRoot" class="field-input"
+                 placeholder="/data/candidate/REPORTS" data-testid="legacy-import-candidate-root" />
+        </div>
+        <div>
+          <label class="field-label" for="legacy-import-expected-prefix">Legacy expected folder to replace</label>
+          <input id="legacy-import-expected-prefix" x-model="legacyImport.expectedPrefix" class="field-input"
+                 placeholder="/legacy/.../EXPECTED/REPORTS" data-testid="legacy-import-expected-prefix" />
+        </div>
+        <div>
+          <label class="field-label" for="legacy-import-candidate-prefix">Legacy candidate folder to replace</label>
+          <input id="legacy-import-candidate-prefix" x-model="legacyImport.candidatePrefix" class="field-input"
+                 placeholder="/legacy/.../CANDIDATE/REPORTS" data-testid="legacy-import-candidate-prefix" />
+        </div>
+      </div>
+
+      <div class="grid-2 mb-3">
+        <div>
+          <label class="field-label" for="legacy-import-date-variable">Pin runs to a date variable (optional)</label>
+          <select id="legacy-import-date-variable" x-model="legacyImport.dateVariable" class="field-input field-select"
+                  data-testid="legacy-import-date-variable">
+            <option value="">No pin: compare every date found</option>
+            <template x-for="v in dateCustomVariables()" :key="v.name">
+              <option :value="v.name" x-text="v.name"></option>
+            </template>
+          </select>
+        </div>
+        <div class="flex items-end gap-2">
+          <div>
+            <label class="field-label" for="legacy-import-default-matcher">Matcher for columns the result does not list</label>
+            <select id="legacy-import-default-matcher" x-model="legacyImport.defaultMatcher" class="field-input field-select"
+                    data-testid="legacy-import-default-matcher">
+              <option value="same">Same (numbers rounded)</option>
+              <option value="equals">Equals (exact text)</option>
+              <option value="none">None (compare as read)</option>
+            </select>
+          </div>
+          <input x-show="legacyImport.defaultMatcher === 'same'" x-model="legacyImport.defaultDigits" type="number" min="0" max="10"
+                 class="field-input" style="max-width: 5rem" aria-label="default matcher decimals" data-testid="legacy-import-default-digits" />
+          <label class="flex items-center gap-1 text-xs pb-2">
+            <input type="checkbox" x-model="legacyImport.readAsText" class="rounded" aria-label="read every column as text"
+                   data-testid="legacy-import-read-as-text" /> read as text
+          </label>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 mb-2">
+        <button @click="runLegacyPreview()" :disabled="!legacyCanPreview()" class="btn-primary btn-sm disabled:opacity-40"
+                data-testid="legacy-import-preview-btn">
+          <span x-show="!legacyImport.loading">Preview</span>
+          <span x-show="legacyImport.loading">Reading…</span>
+        </button>
+        <button x-show="legacyImport.preview?.suggested?.expected_prefix || legacyImport.preview?.suggested?.candidate_prefix"
+                @click="applyLegacySuggestions()" class="btn-secondary btn-sm" data-testid="legacy-import-use-suggested">Use suggested folders</button>
+      </div>
+      <p x-show="legacyImport.error" x-text="legacyImport.error" class="text-sm text-red-600 mb-2" data-testid="legacy-import-error"></p>
+      <p x-show="legacyPreviewStale()" class="text-sm text-amber-600 mb-2" data-testid="legacy-import-stale">
+        Settings changed since the preview. Press Preview again before importing.
+      </p>
+
+      <template x-if="legacyImport.preview">
+        <div>
+          <p class="text-sm mb-2" data-testid="legacy-import-summary"
+             x-text="`${legacyImport.preview.valid_count} valid, ${legacyImport.preview.invalid_count} invalid, ${legacyImport.preview.skipped_count} skipped` + (legacyImport.preview.pinned_date ? ` · pinned to ${legacyImport.preview.pinned_date}` : '')"></p>
+          <p class="text-xs text-muted mb-2" x-show="legacyImport.preview.inventory"
+             x-text="legacyImport.preview.inventory ? `Inventory: ${legacyImport.preview.inventory.rows} report(s), ${legacyImport.preview.inventory.uncovered.length} without a result file in this upload.` : ''"
+             data-testid="legacy-import-inventory-summary"></p>
+          <div class="overflow-auto border border-slate-200 rounded" style="max-height: 45vh">
+            <table class="w-full text-xs">
+              <thead class="bg-slate-50 text-left">
+                <tr><th class="px-2 py-1">#</th><th class="px-2 py-1">Job</th><th class="px-2 py-1">Legacy configuration</th>
+                    <th class="px-2 py-1">Files (source / target)</th><th class="px-2 py-1">Status</th><th class="px-2 py-1"></th></tr>
+              </thead>
+              <tbody>
+                <template x-for="row in legacyImport.preview.rows" :key="row.row_number">
+                  <tr class="border-t border-slate-100" style="vertical-align: top" :data-testid="`legacy-import-row-${row.row_number}`">
+                    <td class="px-2 py-1" x-text="row.row_number"></td>
+                    <td class="px-2 py-1 font-mono" x-text="row.job_name || row.filename"></td>
+                    <td class="px-2 py-1" x-text="row.external_reference"></td>
+                    <td class="px-2 py-1" x-text="row.files ? `${row.files.source.total} / ${row.files.target.total}` + (row.files.source.pinned !== null && row.files.source.pinned !== undefined ? ` (date: ${row.files.source.pinned} / ${row.files.target.pinned})` : '') : ''"></td>
+                    <td class="px-2 py-1">
+                      <span class="compare-chip" :class="row.status === 'valid' ? 'chip-improved' : (row.status === 'skipped' ? '' : 'chip-regressed')" x-text="row.status"></span>
+                      <span x-show="row.will_update" class="compare-chip" data-testid="legacy-import-will-update">will update</span>
+                      <span x-show="row.drift && row.drift.length" class="compare-chip" x-text="row.drift.length + ' drift'"></span>
+                      <div x-show="legacyImport.expanded[row.row_number]" class="mt-1 space-y-1">
+                        <template x-for="err in row.errors" :key="err"><p class="text-red-600" x-text="err"></p></template>
+                        <template x-for="w in row.warnings" :key="w"><p class="text-amber-600" x-text="w"></p></template>
+                        <template x-for="d in (row.drift || [])" :key="d"><p class="text-amber-600" x-text="'inventory: ' + d"></p></template>
+                        <p x-show="row.summary" class="text-slate-600"
+                           x-text="row.summary ? `keys: ${row.summary.keys.join(', ')} · ${row.summary.matchers} matcher(s) · ${row.summary.info_columns} INFO column(s)` : ''"></p>
+                        <p x-show="row.files" class="font-mono text-slate-600" x-text="row.files ? `${row.files.source.root}/${row.files.source.pattern}` : ''"></p>
+                        <p x-show="row.files" class="font-mono text-slate-600" x-text="row.files ? `${row.files.target.root}/${row.files.target.pattern}` : ''"></p>
+                      </div>
+                    </td>
+                    <td class="px-2 py-1">
+                      <button @click="toggleLegacyRow(row.row_number)" class="text-indigo-600"
+                              x-text="legacyImport.expanded[row.row_number] ? 'Hide' : 'Details'"></button>
+                    </td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+          <div class="flex flex-wrap items-center gap-3 mt-3">
+            <label class="flex items-center gap-2 text-sm" x-show="legacyOverwriteCount() > 0">
+              <input type="checkbox" x-model="legacyImport.confirmOverwrite" data-testid="legacy-import-confirm-overwrite"
+                     aria-label="overwrite existing jobs" />
+              <span x-text="'Overwrite ' + legacyOverwriteCount() + ' existing job(s)'"></span>
+            </label>
+            <label class="flex items-center gap-2 text-sm">
+              <input type="checkbox" id="legacy-import-create-selection" x-model="legacyImport.createSelection"
+                     data-testid="legacy-import-create-selection" />
+              Create a job selection with these jobs
+            </label>
+            <input x-show="legacyImport.createSelection" x-model="legacyImport.selectionName" class="field-input" style="width:260px"
+                   placeholder="Selection name" aria-label="selection name" data-testid="legacy-import-selection-name" />
+          </div>
+        </div>
+      </template>
+
+      <div class="flex justify-end gap-2 mt-4">
+        <button @click="closeLegacyImportModal()" class="btn-secondary">Cancel</button>
+        <button @click="commitLegacyImport()" :disabled="!legacyCanImport()" class="btn-primary disabled:opacity-40"
+                data-testid="legacy-import-import-btn">
+          <span x-show="!legacyImport.committing">Import</span>
+          <span x-show="legacyImport.committing">Importing…</span>
         </button>
       </div>
     </div>
@@ -1949,6 +2115,156 @@
                   </template>
                 </select>
               </div>
+            </div>
+          </div>
+          <div class="border-t border-slate-200 pt-3" data-testid="job-modal-mf-discovery">
+            <p class="text-xs font-medium text-slate-500 mb-2">Discovery options</p>
+            <div class="flex items-center gap-4 mb-2">
+              <label class="flex items-center gap-1 text-xs">
+                <input type="checkbox" x-model="jobModal.mf_source_recursive" class="rounded"
+                       data-testid="job-modal-mf-source-recursive" aria-label="search source sub-folders" /> search source sub-folders
+              </label>
+              <label class="flex items-center gap-1 text-xs">
+                <input type="checkbox" x-model="jobModal.mf_target_recursive" class="rounded"
+                       data-testid="job-modal-mf-target-recursive" aria-label="search target sub-folders" /> search target sub-folders
+              </label>
+            </div>
+            <label class="field-label" for="a11y-launch-mf-filters">Token filters (one <code>token=value</code> per line)</label>
+            <textarea x-model="jobModal.mf_filters_raw" rows="2" class="field-input font-mono text-xs"
+                      id="a11y-launch-mf-filters" data-testid="job-modal-mf-filters-input"
+                      placeholder="date={{business_date:%Y%m%d}}"></textarea>
+            <p class="text-xs text-muted mt-1">Keep only files whose filename token equals the value. A date variable can be formatted, for example <code>{{business_date:%Y%m%d}}</code>.</p>
+          </div>
+          <div class="border-t border-slate-200 pt-3" data-testid="job-modal-cp">
+            <label class="flex items-center gap-2 text-xs font-medium text-slate-500 mb-2">
+              <input type="checkbox" x-model="jobModal.cp_enabled" class="rounded"
+                     data-testid="job-modal-cp-enabled" aria-label="use a comparison profile" /> Use a comparison profile
+            </label>
+            <div x-show="jobModal.cp_enabled" class="space-y-3">
+              <div class="grid-2">
+                <div>
+                  <label class="field-label" for="a11y-launch-cp-header-row">Header row</label>
+                  <select x-model="jobModal.cp_header_row" class="field-input field-select"
+                          id="a11y-launch-cp-header-row" data-testid="job-modal-cp-header-row">
+                    <option value="auto">Detect (skip banner lines)</option>
+                    <option value="none">First line of the file</option>
+                    <option value="skip">Skip a number of lines</option>
+                  </select>
+                </div>
+                <div x-show="jobModal.cp_header_row === 'skip'">
+                  <label class="field-label" for="a11y-launch-cp-header-skip">Lines to skip</label>
+                  <input x-model="jobModal.cp_header_skip" type="number" min="0" class="field-input"
+                         id="a11y-launch-cp-header-skip" data-testid="job-modal-cp-header-skip" />
+                </div>
+              </div>
+              <label class="flex items-center gap-2 text-xs">
+                <input type="checkbox" x-model="jobModal.cp_read_as_text" class="rounded"
+                       data-testid="job-modal-cp-read-as-text" aria-label="read every column as text" />
+                Read every column as text (keeps leading zeros and values such as NA)
+              </label>
+              <div class="grid-2">
+                <div>
+                  <label class="field-label" for="a11y-launch-cp-default-type">Default matcher for other columns</label>
+                  <select x-model="jobModal.cp_default_type" class="field-input field-select"
+                          id="a11y-launch-cp-default-type" data-testid="job-modal-cp-default-type">
+                    <option value="none">None (compare as read)</option>
+                    <option value="same">Same: numbers rounded to N decimals</option>
+                    <option value="equals">Equals: exact text</option>
+                  </select>
+                </div>
+                <div x-show="jobModal.cp_default_type === 'same'">
+                  <label class="field-label" for="a11y-launch-cp-default-digits">Decimals</label>
+                  <input x-model="jobModal.cp_default_digits" type="number" min="0" max="10" class="field-input"
+                         id="a11y-launch-cp-default-digits" data-testid="job-modal-cp-default-digits" />
+                </div>
+              </div>
+              <div>
+                <div class="flex items-center justify-between mb-1">
+                  <p class="text-xs font-medium text-slate-500">Column matchers</p>
+                  <button type="button" @click="addProfileMatcher()" class="btn-secondary btn-sm text-xs"
+                          data-testid="job-modal-cp-add-matcher">+ Add matcher</button>
+                </div>
+                <p class="text-xs text-muted" x-show="!jobModal.cp_matchers.length">No column-specific matchers.</p>
+                <template x-for="(row, idx) in jobModal.cp_matchers" :key="idx">
+                  <div class="flex items-center gap-2 mb-1" data-testid="job-modal-cp-matcher-row">
+                    <input x-model="row.column" class="field-input" placeholder="Column name"
+                           :aria-label="'matcher column ' + (idx + 1)" data-testid="job-modal-cp-matcher-column" />
+                    <select x-model="row.type" class="field-input field-select" style="max-width: 9rem"
+                            :aria-label="'matcher type ' + (idx + 1)" data-testid="job-modal-cp-matcher-type">
+                      <option value="equals">equals</option>
+                      <option value="same">same</option>
+                      <option value="substring">substring</option>
+                    </select>
+                    <input x-show="row.type === 'same'" x-model="row.digits" type="number" min="0" max="10"
+                           class="field-input" style="max-width: 5rem" placeholder="digits"
+                           :aria-label="'matcher decimals ' + (idx + 1)" />
+                    <template x-if="row.type === 'substring'">
+                      <span class="flex items-center gap-1">
+                        <input x-model="row.start" type="number" min="0" class="field-input" style="max-width: 5rem"
+                               placeholder="start" :aria-label="'substring start ' + (idx + 1)" />
+                        <input x-model="row.end" type="number" min="1" class="field-input" style="max-width: 5rem"
+                               placeholder="end" :aria-label="'substring end ' + (idx + 1)" />
+                      </span>
+                    </template>
+                    <button type="button" @click="removeProfileMatcher(idx)" class="text-slate-400"
+                            :aria-label="'remove matcher ' + (idx + 1)">✕</button>
+                  </div>
+                </template>
+              </div>
+              <div>
+                <label class="field-label" for="a11y-launch-cp-info">INFO columns (shown in results, never fail a row)</label>
+                <textarea x-model="jobModal.cp_info_raw" rows="2" class="field-input font-mono text-xs"
+                          id="a11y-launch-cp-info" data-testid="job-modal-cp-info-input"
+                          placeholder="Trade ID, USI/UTI Value"></textarea>
+              </div>
+            </div>
+          </div>
+          <div class="border-t border-slate-200 pt-3" data-testid="job-modal-cp-dry-run">
+            <div class="flex items-center gap-2">
+              <label class="text-xs text-slate-500" for="a11y-launch-cp-pair">Pair</label>
+              <input x-model="jobModal.cpPreviewPair" type="number" min="1" class="field-input" style="max-width: 5rem"
+                     id="a11y-launch-cp-pair" data-testid="job-modal-cp-pair" />
+              <button type="button" @click="previewComparison()" :disabled="jobModal.cpPreviewLoading"
+                      class="btn-sm btn-secondary text-xs px-3 py-1 disabled:opacity-40"
+                      data-testid="job-modal-cp-preview-btn">
+                <span x-show="!jobModal.cpPreviewLoading">Dry run on this pair</span>
+                <span x-show="jobModal.cpPreviewLoading">Running…</span>
+              </button>
+              <span class="text-xs text-muted">Compares the chosen file pair with the settings above. Nothing is saved.</span>
+            </div>
+            <p x-show="jobModal.cpPreviewError" x-text="jobModal.cpPreviewError" class="text-xs text-red-600 mt-2"
+               data-testid="job-modal-cp-preview-error"></p>
+            <div x-show="jobModal.cpPreviewResult" class="mt-2 text-xs space-y-1" data-testid="job-modal-cp-preview-result">
+              <p>
+                <span class="compare-chip"
+                      :class="jobModal.cpPreviewResult?.status === 'PASSED' ? 'chip-improved' : 'chip-regressed'"
+                      x-text="jobModal.cpPreviewResult?.status"></span>
+                <span x-text="`pair ${(jobModal.cpPreviewResult?.pair_index ?? 0) + 1} of ${jobModal.cpPreviewResult?.pairs_total ?? 0}: ${(jobModal.cpPreviewResult?.source_files || []).join(', ')} → ${(jobModal.cpPreviewResult?.target_files || []).join(', ')}`"></span>
+              </p>
+              <p x-text="`rows ${jobModal.cpPreviewResult?.source_rows ?? 0} / ${jobModal.cpPreviewResult?.target_rows ?? 0} · matched ${jobModal.cpPreviewResult?.counts?.matched ?? 0} · only in source ${jobModal.cpPreviewResult?.counts?.missing_in_target ?? 0} · only in target ${jobModal.cpPreviewResult?.counts?.missing_in_source ?? 0} · value differences ${jobModal.cpPreviewResult?.counts?.value_mismatch ?? 0}`"
+                 data-testid="job-modal-cp-preview-counts"></p>
+              <template x-for="w in (jobModal.cpPreviewResult?.profile?.warnings || [])" :key="w">
+                <p class="text-amber-600" x-text="w"></p>
+              </template>
+              <p x-show="(jobModal.cpPreviewResult?.profile?.info_differences?.total || 0) > 0"
+                 x-text="`INFO columns differ in ${jobModal.cpPreviewResult?.profile?.info_differences?.total} cell(s); these do not fail the comparison.`"></p>
+              <details x-show="Object.keys(jobModal.cpPreviewResult?.profile?.applied || {}).length">
+                <summary class="cursor-pointer text-indigo-600">Matchers applied</summary>
+                <template x-for="(matcher, column) in (jobModal.cpPreviewResult?.profile?.applied || {})" :key="column">
+                  <div class="font-mono" x-text="column + ': ' + matcher"></div>
+                </template>
+              </details>
+              <details x-show="(jobModal.cpPreviewResult?.samples || []).length" open>
+                <summary class="cursor-pointer text-indigo-600">Differences (first rows)</summary>
+                <template x-for="(s, i) in (jobModal.cpPreviewResult?.samples || [])" :key="i">
+                  <div class="font-mono" x-text="`${s.type} ${JSON.stringify(s.key)} ${s.column}: ${s.source} → ${s.target}`"></div>
+                </template>
+              </details>
+              <details>
+                <summary class="cursor-pointer text-indigo-600">Columns read</summary>
+                <div class="font-mono" x-text="'source: ' + (jobModal.cpPreviewResult?.source_columns || []).join(', ')"></div>
+                <div class="font-mono" x-text="'target: ' + (jobModal.cpPreviewResult?.target_columns || []).join(', ')"></div>
+              </details>
             </div>
           </div>
           <div class="border-t border-slate-200 pt-3">
@@ -4314,6 +4630,39 @@ ATOM_API_TOKEN = &lt;paste token, mark Masked+Protected&gt;</pre>
                   <tr>
                     <td colspan="9" class="text-xs text-slate-600 px-4 py-2" data-testid="run-result-file-transfer-summary"
                         x-text="'Copied ' + (r.mismatch_summary.copied ?? 0) + ' · Skipped ' + (r.mismatch_summary.skipped ?? 0) + ' · ' + (r.mismatch_summary.bytes ?? 0) + ' bytes → ' + r.mismatch_summary.destination_root + (r.mismatch_summary.failed_file ? ' · Failed on ' + r.mismatch_summary.failed_file : '') + (r.mismatch_summary.files_truncated ? ' (first 100 files listed)' : '')"></td>
+                  </tr>
+                </template>
+                <!-- File pairs, applied profile and INFO differences (multi-file results) -->
+                <template x-if="r.mismatch_summary?.file_pairs?.length">
+                  <tr>
+                    <td colspan="9" class="px-4 py-2 text-xs text-slate-600" :data-testid="'run-result-file-pairs-' + r.query_name">
+                      <details>
+                        <summary class="cursor-pointer text-indigo-600"
+                                 x-text="`${r.mismatch_summary.pairs_passed ?? 0} of ${r.mismatch_summary.pairs_total ?? r.mismatch_summary.file_pairs.length} file pair(s) passed` + (infoDifferenceTotal(r) ? ` · ${infoDifferenceTotal(r)} INFO difference(s)` : '')"></summary>
+                        <div class="mt-2 space-y-2">
+                          <template x-for="(pair, pidx) in r.mismatch_summary.file_pairs" :key="pidx">
+                            <div class="border border-slate-200 rounded p-2" data-testid="run-result-file-pair">
+                              <div>
+                                <span class="compare-chip" :class="pair.status === 'PASSED' ? 'chip-improved' : 'chip-regressed'" x-text="pair.status"></span>
+                                <span x-text="Object.entries(pair.key || {}).map(([k, v]) => k + '=' + v).join(', ')"></span>
+                                <span class="font-mono" x-text="(pair.source_files || []).join(', ') + ' → ' + (pair.target_files || []).join(', ')"></span>
+                              </div>
+                              <div x-text="`rows ${pair.source_row_count ?? 0} / ${pair.target_row_count ?? 0} · only in source ${pair.missing_in_target_count ?? 0} · only in target ${pair.missing_in_source_count ?? 0} · value differences ${pair.value_mismatch_count ?? 0}`"></div>
+                              <div x-show="pair.error" class="text-red-600" x-text="pair.error"></div>
+                              <div x-show="filePairProfileLine(pair)" class="text-slate-500">
+                                Matchers applied: <span class="font-mono" x-text="filePairProfileLine(pair)"></span>
+                              </div>
+                              <template x-for="w in (pair.profile?.warnings || [])" :key="w"><div class="text-amber-600" x-text="w"></div></template>
+                              <div x-show="pairInfoSamples(pair).length" data-testid="run-result-info-differences">
+                                <div class="text-slate-500" x-text="`INFO columns differ in ${pair.profile?.info_differences?.total} cell(s); these do not fail the comparison.`"></div>
+                                <template x-for="(line, lidx) in pairInfoSamples(pair)" :key="lidx"><div class="font-mono" x-text="line"></div></template>
+                                <div x-show="pair.profile?.info_differences?.truncated" class="text-muted">Only the first rows are listed.</div>
+                              </div>
+                            </div>
+                          </template>
+                        </div>
+                      </details>
+                    </td>
                   </tr>
                 </template>
                 <!-- Inline mismatch diff rows -->
@@ -10081,6 +10430,7 @@ ATOM_API_TOKEN = &lt;paste token, mark Masked+Protected&gt;</pre>
     <script src="features/file-servers.js"></script>
     <script src="features/import-export.js"></script>
     <script src="features/bulk-compare.js"></script>
+    <script src="features/legacy-import.js"></script>
     <script src="features/aws.js"></script>
     <script src="features/reports.js"></script>
     <script src="features/differences.js"></script>

@@ -18,10 +18,10 @@ import os
 import re
 import stat
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Sequence
+from typing import Any, Callable, Mapping, Sequence
 from urllib.parse import quote, urlparse
 
 import pandas as pd
@@ -444,6 +444,7 @@ class FileSourceSpec:
     pattern: str
     readiness: "ReadinessSpec | None" = None
     credentials_ref: str | None = None
+    recursive: bool = False
 
 
 @dataclass(frozen=True)
@@ -454,6 +455,7 @@ class FileMappingSpec:
     target: FileSourceSpec
     unmatched_policy: str = "fail"
     automated: "AutomatedMappingSpec | None" = None
+    filters: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def from_params(cls, params: dict[str, Any]) -> "FileMappingSpec":
@@ -503,6 +505,21 @@ class FileMappingSpec:
                     "every file collapses into a single pair. Available on "
                     f"both sides: {', '.join(shared_tokens)}"
                 )
+        raw_filters = raw.get("filters") or {}
+        if not isinstance(raw_filters, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in raw_filters.items()
+        ):
+            raise ValueError("file_mapping.filters must be an object of token name -> text value")
+        if raw_filters:
+            declared = set(compile_token_pattern(source.pattern).groupindex) & set(
+                compile_token_pattern(target.pattern).groupindex
+            )
+            unknown = sorted(set(raw_filters) - declared)
+            if unknown:
+                raise ValueError(
+                    "file_mapping.filters names token(s) not declared in both patterns: "
+                    + ", ".join(unknown)
+                )
         return cls(
             strategy=strategy,
             match_on=match_on,
@@ -510,6 +527,7 @@ class FileMappingSpec:
             target=target,
             unmatched_policy=unmatched_policy,
             automated=automated,
+            filters=dict(raw_filters),
         )
 
 
@@ -556,13 +574,30 @@ def _parse_file_source(raw: Any, side: str) -> FileSourceSpec:
         raise ValueError(f"file_mapping.{side} requires both 'root' and 'pattern'")
     readiness = _parse_readiness(raw.get("readiness"), side)
     credentials_ref = raw.get("credentials_ref")
+    recursive = raw.get("recursive", False)
+    if not isinstance(recursive, bool):
+        raise ValueError(f"file_mapping.{side}.recursive must be true or false")
     return FileSourceSpec(
         kind=kind,
         root=root,
         pattern=pattern,
         readiness=readiness,
         credentials_ref=str(credentials_ref) if credentials_ref else None,
+        recursive=recursive,
     )
+
+
+def apply_filters(files: list[DiscoveredFile], filters: Mapping[str, str]) -> list[DiscoveredFile]:
+    """Keep files whose captured token equals the filter value. Called at run time, after
+    ``{{variable}}`` placeholders in the job params were substituted."""
+    if not filters:
+        return files
+    for name, value in filters.items():
+        if "{{" in value:
+            raise ValueError(
+                f"file_mapping.filters['{name}'] still contains an unresolved variable: {value}"
+            )
+    return [f for f in files if all(f.tokens.get(name) == value for name, value in filters.items())]
 
 
 def _group_summary(group: FileGroup, match_on: tuple[str, ...]) -> dict[str, Any]:
@@ -599,8 +634,11 @@ def aggregate_reconciliation_results(
     # result: column stats, the report charts and the Differences column filter.
     by_column: dict[str, int] = {}
     compared_rows_by_column: dict[str, int] = {}
+    info_difference_total = 0
     for pair, result in zip(mapping.pairs, pair_results):
         pair_summary = result.mismatch_summary if isinstance(result.mismatch_summary, dict) else {}
+        pair_profile = pair_summary.get("profile")
+        info_difference_total += int(((pair_profile or {}).get("info_differences") or {}).get("total", 0) or 0)
         for totals, summary_key in (
             (by_column, "by_column"),
             (compared_rows_by_column, "compared_rows_by_column"),
@@ -650,6 +688,7 @@ def aggregate_reconciliation_results(
                 if isinstance(result.mismatch_summary, dict)
                 else None
             ),
+            "profile": pair_profile,
         })
 
     total_pairs = len(mapping.pairs)
@@ -687,6 +726,7 @@ def aggregate_reconciliation_results(
             "pairs_errored": pairs_errored,
             "by_column": by_column,
             "compared_rows_by_column": compared_rows_by_column,
+            "info_difference_total": info_difference_total,
         },
         source_file_name=f"{total_source_files} file(s) across {total_pairs} pair(s)",
         target_file_name=f"{total_target_files} file(s) across {total_pairs} pair(s)",
