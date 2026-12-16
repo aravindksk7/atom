@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 import csv
+import io
 import json
 import logging
 import math
+import re
+import shutil
 import uuid
+import zipfile
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -201,10 +206,227 @@ class DifferenceWriter:
         return False
 
 
+GROUPED_FORMATS = {"csv_grouped": "grouped", "csv_split": "split"}
+SUMMARY_COUNT_FIELDS = [
+    "source_rows",
+    "target_rows",
+    "difference_count",
+    "value_mismatches",
+    "missing_in_target",
+    "missing_in_source",
+]
+GROUPED_FIELDS = [
+    "job_seq",
+    "job_name",
+    "job_status",
+    "row_type",
+    *SUMMARY_COUNT_FIELDS,
+    *[field for field in DIFFERENCE_FIELDS if field != "test_name"],
+]
+SUMMARY_FIELDS = ["job_seq", "job_name", "job_status", *SUMMARY_COUNT_FIELDS, "file"]
+_VALUE_MISMATCH_TYPES = frozenset({"value_diff", "stat_diff"})
+_MEMBER_NAME_MAX = 80
+
+
+@dataclass(frozen=True)
+class JobInfo:
+    """One job of a run, as its grouped export's summary shows it."""
+
+    name: str
+    status: str
+    source_rows: int | None
+    target_rows: int | None
+
+
+def jobs_for_run(run: Any) -> list[JobInfo]:
+    """The run's jobs in the order they ran (result id order)."""
+    return [
+        JobInfo(
+            name=str(result.query_name or ""),
+            status=str(getattr(result, "effective_status", None) or result.status or ""),
+            source_rows=result.source_row_count,
+            target_rows=result.target_row_count,
+        )
+        for result in sorted(run.results, key=lambda result: result.id or 0)
+    ]
+
+
+@dataclass
+class _JobBucket:
+    info: JobInfo
+    part: Path
+    writer: "DifferenceWriter | None" = None
+    differences: int = 0
+    value_mismatches: int = 0
+    missing_in_target: int = 0
+    missing_in_source: int = 0
+
+    def count(self, mismatch_type: str | None) -> None:
+        if mismatch_type in JOB_NOTE_TYPES:
+            return
+        self.differences += 1
+        if mismatch_type in _VALUE_MISMATCH_TYPES:
+            self.value_mismatches += 1
+        elif mismatch_type == "missing_in_target":
+            self.missing_in_target += 1
+        elif mismatch_type == "missing_in_source":
+            self.missing_in_source += 1
+
+    def summary(self, seq: int) -> dict[str, Any]:
+        return {
+            "job_seq": seq,
+            "job_name": self.info.name,
+            "job_status": self.info.status,
+            "source_rows": "" if self.info.source_rows is None else self.info.source_rows,
+            "target_rows": "" if self.info.target_rows is None else self.info.target_rows,
+            "difference_count": self.differences,
+            "value_mismatches": self.value_mismatches,
+            "missing_in_target": self.missing_in_target,
+            "missing_in_source": self.missing_in_source,
+        }
+
+
+def _member_stem(name: str) -> str:
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", name)[:_MEMBER_NAME_MAX]
+    return safe or "job"
+
+
+class GroupedDifferenceWriter:
+    """Writes a run's differences grouped by job, either as one CSV (each job's
+    SUMMARY row, then its DIFF and NOTE rows) or as a zip (a summary plus one flat
+    CSV per job).
+
+    Rows arrive in whatever order the export produces them, and a job's counts are
+    only known once all of its rows are in, so each job's rows go to a flat part
+    file first and the output is assembled on close. Counts then always match the
+    rows in the file.
+    """
+
+    def __init__(self, path: Path, layout: str, jobs: list[JobInfo]) -> None:
+        if layout not in ("grouped", "split"):
+            raise ValueError(f"Unsupported layout: {layout}")
+        self.path = path
+        self.layout = layout
+        self.row_count = 0
+        self._parts_dir = path.parent / f".{path.name}.parts"
+        self._parts_dir.mkdir(parents=True, exist_ok=True)
+        self._buckets: dict[str, _JobBucket] = {}
+        self._single_job = len(jobs) == 1
+        for info in jobs:
+            if info.name not in self._buckets:
+                self._new_bucket(info)
+
+    def _new_bucket(self, info: JobInfo) -> _JobBucket:
+        bucket = _JobBucket(info=info, part=self._parts_dir / f"{len(self._buckets)}.csv")
+        self._buckets[info.name] = bucket
+        return bucket
+
+    def _bucket_for(self, test_name: str) -> _JobBucket:
+        if self._single_job:
+            return next(iter(self._buckets.values()))
+        bucket = self._buckets.get(test_name)
+        if bucket is None:
+            bucket = self._new_bucket(JobInfo(name=test_name, status="", source_rows=None, target_rows=None))
+        return bucket
+
+    def write(self, row: dict[str, Any]) -> None:
+        bucket = self._bucket_for(str(row.get("test_name") or ""))
+        if bucket.writer is None:
+            bucket.writer = DifferenceWriter(bucket.part, "csv")
+        bucket.writer.write({**row, "test_name": bucket.info.name})
+        bucket.count(row.get("mismatch_type"))
+        self.row_count += 1
+
+    def _close_parts(self) -> None:
+        for bucket in self._buckets.values():
+            if bucket.writer is not None:
+                bucket.writer.close()
+
+    def _part_rows(self, bucket: _JobBucket):
+        if bucket.writer is None:
+            return
+        with bucket.part.open(encoding="utf-8", newline="") as handle:
+            yield from csv.DictReader(handle)
+
+    def _write_grouped(self) -> None:
+        with self.path.open("w", encoding="utf-8", newline="") as handle:
+            out = csv.DictWriter(handle, fieldnames=GROUPED_FIELDS)
+            out.writeheader()
+            for seq, bucket in enumerate(self._buckets.values(), start=1):
+                group = {"job_seq": seq, "job_name": bucket.info.name, "job_status": bucket.info.status}
+                out.writerow({**bucket.summary(seq), "row_type": "SUMMARY"})
+                for row in self._part_rows(bucket):
+                    row_type = "NOTE" if row.get("mismatch_type") in JOB_NOTE_TYPES else "DIFF"
+                    row.pop("test_name", None)
+                    out.writerow({**row, **group, "row_type": row_type})
+
+    def _write_split(self) -> None:
+        # The sequence prefix keeps member names unique even when two job names
+        # sanitise to the same text.
+        width = max(2, len(str(len(self._buckets))))
+        members: list[tuple[str, _JobBucket]] = []
+        for seq, bucket in enumerate(self._buckets.values(), start=1):
+            stem = f"{seq:0{width}d}_{_member_stem(bucket.info.name)}"
+            if bucket.info.status:
+                stem += f"_{_member_stem(bucket.info.status)}"
+            members.append((f"{stem}.csv", bucket))
+
+        summary = io.StringIO()
+        out = csv.DictWriter(summary, fieldnames=SUMMARY_FIELDS)
+        out.writeheader()
+        for seq, (name, bucket) in enumerate(members, start=1):
+            out.writerow({**bucket.summary(seq), "file": name})
+
+        header = ",".join(DIFFERENCE_FIELDS) + "\r\n"
+        with zipfile.ZipFile(self.path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("00_summary.csv", summary.getvalue())
+            for name, bucket in members:
+                if bucket.writer is None:
+                    archive.writestr(name, header)
+                else:
+                    archive.write(bucket.part, arcname=name)
+
+    def close(self) -> None:
+        try:
+            self._close_parts()
+            if self.layout == "grouped":
+                self._write_grouped()
+            else:
+                self._write_split()
+        finally:
+            shutil.rmtree(self._parts_dir, ignore_errors=True)
+
+    def abort(self) -> None:
+        self._close_parts()
+        shutil.rmtree(self._parts_dir, ignore_errors=True)
+        self.path.unlink(missing_ok=True)
+
+    def __enter__(self) -> "GroupedDifferenceWriter":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> bool:
+        if exc_type is not None:
+            self.abort()
+        else:
+            self.close()
+        return False
+
+
+def open_difference_writer(path: Path, fmt: str, run: Any) -> "DifferenceWriter | GroupedDifferenceWriter":
+    """The writer for an export format: grouped formats need the run's jobs."""
+    layout = GROUPED_FORMATS.get(fmt)
+    if layout is not None:
+        return GroupedDifferenceWriter(path, layout, jobs_for_run(run))
+    return DifferenceWriter(path, fmt)
+
+
 def validate_difference_format(fmt: str) -> str:
     normalized = fmt.lower().strip()
-    if normalized not in {"csv", "parquet", "json"}:
-        raise HTTPException(status_code=422, detail="format must be csv, parquet, or json")
+    if normalized not in {"csv", "parquet", "json", *GROUPED_FORMATS}:
+        raise HTTPException(
+            status_code=422,
+            detail="format must be csv, csv_grouped, csv_split, parquet, or json",
+        )
     return normalized
 
 
@@ -259,6 +481,8 @@ def media_type_for(fmt: str) -> str:
         return "application/x-ndjson"
     if fmt == "html":
         return "text/html"
+    if fmt == "csv_split":
+        return "application/zip"
     return "text/csv"
 
 
@@ -269,6 +493,8 @@ def export_filename(run: Any, fmt: str, export_id: str | None = None) -> str:
         suffix = "jsonl"
     elif fmt == "html":
         suffix = "html"
+    elif fmt == "csv_split":
+        suffix = "zip"
     else:
         suffix = "csv"
     stem = f"{report_name_base_for(run)}_{short_run_id(run.run_id)}"
@@ -279,7 +505,7 @@ def export_filename(run: Any, fmt: str, export_id: str | None = None) -> str:
 
 def write_stored_differences(db: Session, run: TestRun, fmt: str) -> tuple[Path, int]:
     path = export_dir(run.run_id) / export_filename(run, fmt, f"stored_{uuid.uuid4().hex[:8]}")
-    with DifferenceWriter(path, fmt) as writer:
+    with open_difference_writer(path, fmt, run) as writer:
         for result in run.results:
             _write_stored_result_rows(db, result, writer)
             if result.status == "ERROR":
@@ -504,7 +730,7 @@ def write_recomputed_differences(
     snapshot = run.config_snapshot or {}
     request_type = snapshot.get("compare_request_type")
     payload = snapshot.get("request") if isinstance(snapshot.get("request"), dict) else None
-    with DifferenceWriter(path, fmt) as writer:
+    with open_difference_writer(path, fmt, run) as writer:
         if request_type == "sql":
             _write_sql_compare(db, payload or {}, writer)
         elif request_type == "bo_report":

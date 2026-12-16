@@ -113,7 +113,7 @@ key_values,column_name,source_value,target_value,mismatch_type,delta,relative_de
 - Per-job file: today's flat `DIFFERENCE_FIELDS` columns, header always present.
 - File name: `NN_` (zero-padded to the job count's width, min 2) + job name made
   filesystem-safe (`[^A-Za-z0-9._-]` → `_`, max 80 chars) + `_STATUS` (omitted when
-  blank). Collisions after sanitising get `_2`, `_3`.
+  blank). The `NN_` prefix keeps names unique after sanitising.
 
 ### Writer
 
