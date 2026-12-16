@@ -1625,7 +1625,7 @@
         // can't compute the full report-name convention client-side (it doesn't
         // have the run's config_snapshot/started_at loaded here), so it just
         // avoids the old, now-inconsistent "all_differences_" prefix.
-        const fallback = `report_${runId}.${format === 'parquet' ? 'parquet' : 'csv'}`;
+        const fallback = `report_${runId}.${this.differenceExportSuffix(format)}`;
         const filename = disposition.match(/filename="?([^"]+)"?/)?.[1] || fallback;
         triggerDownload(blob, filename);
         this.differenceExports = { ...this.differenceExports, [key]: { status: 'DOWNLOADED' } };
@@ -1681,7 +1681,7 @@
           this.differenceExports = { ...this.differenceExports, [key]: status };
           if (status.status === 'COMPLETED') {
             const { blob, disposition } = await apiBlob(`/api/runs/${runId}/exports/${exportId}/download`);
-            const ext = format === 'parquet' ? 'parquet' : format === 'html' ? 'html' : 'csv';
+            const ext = this.differenceExportSuffix(format);
             // Rarely hit -- the server always sets Content-Disposition now (see
             // export_filename in api/services/difference_export.py). This fallback
             // can't compute the full report-name convention client-side (it doesn't
@@ -1703,8 +1703,13 @@
       }
     },
 
+    differenceExportSuffix(format) {
+      if (format === 'parquet' || format === 'html') return format;
+      return format === 'csv_split' ? 'zip' : 'csv';
+    },
+
     exportPanels(runId) {
-      return ['csv', 'parquet', 'html']
+      return ['csv', 'csv_grouped', 'csv_split', 'parquet', 'html']
         .map(format => ({ format, state: this.differenceExportState(runId, format) }))
         .filter(panel => panel.state.export_id);
     },
@@ -1723,7 +1728,12 @@
     },
 
     exportPanelTitle(panel) {
-      const name = panel.format === 'html' ? 'Full HTML report' : `All differences ${panel.format.toUpperCase()}`;
+      const names = {
+        html: 'Full HTML report',
+        csv_grouped: 'All differences CSV (grouped by job)',
+        csv_split: 'All differences CSV (one file per job, .zip)',
+      };
+      const name = names[panel.format] || `All differences ${panel.format.toUpperCase()}`;
       const total = this.exportJobs(panel.state).length;
       if (this.isDifferenceExportBusy(panel.state.run_id, panel.format)) {
         if (total) return `${name}: rebuilt ${this.exportFinishedCount(panel.state)} of ${total} jobs`;

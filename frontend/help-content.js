@@ -933,6 +933,23 @@
             ],
           },
         },
+        {
+          title: 'Download every difference, grouped or split by job',
+          text: 'All differences CSV on a run of several jobs asks for a layout. "One file, grouped by job" puts each job\'s SUMMARY row (status, source/target rows, difference counts) before its DIFF rows; filter row_type = SUMMARY to triage, then a job_name to drill in. "One file per job + summary (.zip)" holds 00_summary.csv and one CSV per job. A run of one job downloads the grouped file directly. Export CSV has a matching job_seq column.',
+          where: 'History -> run detail -> All differences CSV',
+          when: 'Reviewing a multi-job run job by job.',
+          uiMockup: { title: 'All differences CSV', elements: [
+            { type: 'select', label: 'Layout', value: 'One file, grouped by job' },
+            { type: 'button', label: 'Download', highlight: true },
+          ] },
+          cli: {
+            command: 'curl -X POST "$ATOM_API_URL/api/runs/run-104/exports" -H "Authorization: Bearer $ATOM_API_TOKEN" -H "Content-Type: application/json" -d \'{"format":"csv_split"}\'',
+            description: 'Starts an export job; poll /api/runs/run-104/exports/{export_id} and download from .../download. format csv_grouped gives one grouped CSV, csv_split a zip; csv stays the flat file.',
+            params: [
+              { flag: 'format', desc: 'csv, csv_grouped, csv_split, parquet, json, or html.' },
+            ],
+          },
+        },
       ],
     },
     {
