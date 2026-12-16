@@ -66,10 +66,34 @@
             <button @click="navigateToRunArtifact(selectedRun.run_id, 'metrics')" class="text-indigo-500 hover:underline text-xs">Metrics</button>
             <button @click="navigateToRunArtifact(selectedRun.run_id, 'logs')" class="text-indigo-500 hover:underline text-xs">Logs</button>
             <button @click="downloadRunCsv(selectedRun.run_id)" class="text-indigo-500 hover:underline text-xs">Export CSV</button>
-            <button @click="downloadAllDifferences(selectedRun.run_id, 'csv')"
-                    :disabled="isDifferenceExportBusy(selectedRun.run_id, 'csv')"
-                    class="text-indigo-500 hover:underline text-xs disabled:text-slate-400"
-                    x-text="'All differences ' + differenceExportLabel(selectedRun.run_id, 'csv')"></button>
+            <div class="relative" @keydown.escape="diffCsvMenu.open = false">
+              <button @click="allDifferencesCsvClick(selectedRun)"
+                      :disabled="isAllDifferencesCsvBusy(selectedRun.run_id)"
+                      :aria-expanded="diffCsvMenu.open ? 'true' : 'false'"
+                      class="text-indigo-500 hover:underline text-xs disabled:text-slate-400"
+                      data-testid="history-all-differences-csv-btn"
+                      x-text="allDifferencesCsvLabel(selectedRun.run_id)"></button>
+              <div x-show="diffCsvMenu.open" x-cloak @click.outside="diffCsvMenu.open = false"
+                   class="absolute z-20 mt-1 w-72 card p-3 space-y-2 text-xs shadow-lg"
+                   role="dialog" aria-label="All differences CSV layout"
+                   data-testid="history-diff-csv-menu">
+                <label class="flex items-start gap-2 cursor-pointer">
+                  <input type="radio" name="diff-csv-layout" value="csv_grouped" x-model="diffCsvMenu.format"
+                         data-testid="history-diff-layout-grouped" />
+                  <span>One file, grouped by job<br><span class="text-muted">Each job's summary row, then its differences</span></span>
+                </label>
+                <label class="flex items-start gap-2 cursor-pointer">
+                  <input type="radio" name="diff-csv-layout" value="csv_split" x-model="diffCsvMenu.format"
+                         data-testid="history-diff-layout-split" />
+                  <span>One file per job + summary (.zip)</span>
+                </label>
+                <div class="text-muted" x-text="allDifferencesCsvMenuSummary(selectedRun)"></div>
+                <div class="flex justify-end">
+                  <button @click="downloadChosenDifferencesCsv(selectedRun)" class="btn-primary btn-sm text-xs"
+                          data-testid="history-diff-download-btn">Download</button>
+                </div>
+              </div>
+            </div>
             <button @click="downloadAllDifferences(selectedRun.run_id, 'parquet')"
                     :disabled="isDifferenceExportBusy(selectedRun.run_id, 'parquet')"
                     class="text-indigo-500 hover:underline text-xs disabled:text-slate-400"

@@ -1710,9 +1710,12 @@ def export_run_csv(run_id: str, db: Session = Depends(get_session)):
         "overridden_by", "override_at", "duration_seconds",
         "source_row_count", "target_row_count",
         "value_mismatch_count", "missing_in_target_count", "missing_in_source_count",
-        "executed_at",
+        "executed_at", "job_seq",
     ])
-    for r in run.results:
+    # job_seq lines this file up with the grouped differences export's job_seq. It is
+    # the last column so files read by column position (atom report --format csv)
+    # keep every earlier column where it was.
+    for seq, r in enumerate(sorted(run.results, key=lambda result: result.id or 0), start=1):
         writer.writerow([
             run_id, r.query_name, r.status, r.effective_status, r.override_reason,
             r.override_by, r.override_at,
@@ -1721,6 +1724,7 @@ def export_run_csv(run_id: str, db: Session = Depends(get_session)):
             r.missing_in_target_count or 0,
             r.missing_in_source_count or 0,
             r.executed_at,
+            seq,
         ])
     buf.seek(0)
     filename = f"run_{run_id[:8]}_results.csv"

@@ -13,6 +13,7 @@
     runs: [],
     selectedRun: null,
     restartRerunDownstream: false,   // applies to the run on screen; reset when another is viewed
+    diffCsvMenu: { open: false, format: 'csv_grouped' },   // All differences CSV layout choice
     markPassedModal: { show: false, busy: false, runId: '', stepId: '', jobName: '', status: '', releasedBy: '', note: '' },
     chartInstance: null,
     historyFilterStatus: '',
@@ -188,6 +189,7 @@
     async viewRunDetail(runId) {
       try {
         if (runId !== this.selectedRun?.run_id) this.restartRerunDownstream = false;
+        if (runId !== this.selectedRun?.run_id) this.diffCsvMenu = { ...this.diffCsvMenu, open: false };
         // Not awaited: it handles its own failure, and the rest of the detail
         // doesn't wait for it. Forced because Monitor's last poll may be older.
         this.loadRunTiming(runId, { force: true });
@@ -275,6 +277,40 @@
       } catch (e) {
         this.toast('error', 'Export failed', e.message);
       }
+    },
+
+    // All differences CSV: a run of several jobs asks for grouped (one file) or
+    // split (.zip, one file per job); a run of one job downloads grouped directly.
+    allDifferencesCsvClick(run) {
+      if (!run) return;
+      if ((run.total_tests || 0) <= 1) {
+        this.diffCsvMenu = { ...this.diffCsvMenu, open: false };
+        this.downloadAllDifferences(run.run_id, 'csv_grouped');
+        return;
+      }
+      this.diffCsvMenu = { ...this.diffCsvMenu, open: !this.diffCsvMenu.open };
+    },
+
+    downloadChosenDifferencesCsv(run) {
+      const format = this.diffCsvMenu.format;
+      this.diffCsvMenu = { ...this.diffCsvMenu, open: false };
+      this.downloadAllDifferences(run.run_id, format);
+    },
+
+    isAllDifferencesCsvBusy(runId) {
+      return this.isDifferenceExportBusy(runId, 'csv_grouped') || this.isDifferenceExportBusy(runId, 'csv_split');
+    },
+
+    allDifferencesCsvLabel(runId) {
+      if (this.isAllDifferencesCsvBusy(runId)) return 'All differences CSV Preparing...';
+      const failed = ['csv_grouped', 'csv_split'].some(f => this.differenceExportState(runId, f).status === 'FAILED');
+      return failed ? 'All differences CSV Retry' : 'All differences CSV';
+    },
+
+    allDifferencesCsvMenuSummary(run) {
+      const total = run?.total_tests || 0;
+      const failed = (run?.failed || 0) + (run?.error || 0);
+      return `${total} jobs · ${failed} failed or errored`;
     },
 
     async deleteRun(runId) {

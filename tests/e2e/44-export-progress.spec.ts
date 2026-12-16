@@ -21,7 +21,7 @@ test.describe('Difference export progress', () => {
 
   function exportBody(status: string, metadata: Record<string, unknown>) {
     return {
-      export_id: 'exp-1', run_id: runId, format: 'csv', status, row_count: 0,
+      export_id: 'exp-1', run_id: runId, format: 'csv_grouped', status, row_count: 0,
       error_message: null, artifact_path: null, created_at: NOW, started_at: NOW,
       completed_at: null, recomputed_at: null, metadata,
     };
@@ -80,7 +80,7 @@ test.describe('Difference export progress', () => {
 
     await authedPage.getByRole('button', { name: /All differences CSV/ }).click();
 
-    const panel = authedPage.locator('[data-testid="export-panel-csv"]');
+    const panel = authedPage.locator('[data-testid="export-panel-csv_grouped"]');
     await expect(panel).toBeVisible();
     await expect(panel.locator('[data-testid="export-progress-bar"]')).toHaveAttribute('aria-valuenow', '50');
     const rows = panel.locator('[data-testid="export-job-row"]');
@@ -112,7 +112,7 @@ test.describe('Difference export progress', () => {
       await expect.poll(polls).toBeGreaterThanOrEqual(done);
       await authedPage.clock.fastForward(2000);
     }
-    await expect(authedPage.locator('[data-testid="export-panel-csv"]')).toBeVisible();
+    await expect(authedPage.locator('[data-testid="export-panel-csv_grouped"]')).toBeVisible();
     await expect(authedPage.getByText('Export job timed out')).toHaveCount(0);
 
     const downloadPromise = authedPage.waitForEvent('download');
@@ -138,5 +138,98 @@ test.describe('Difference export progress', () => {
     await downloadPromise;
 
     await expect(authedPage.getByText('Full export failed')).toHaveCount(0);
+  });
+});
+
+test.describe('All differences CSV layout choice', () => {
+  const jobNames: string[] = [];
+  let runId = '';
+
+  test.beforeEach(async ({ adminToken }) => {
+    const ctx = await authedContext(adminToken);
+    jobNames.length = 0;
+    for (const suffix of ['a', 'b']) {
+      const name = `e2e-export-layout-${suffix}-${Date.now()}`;
+      await createFileJob(ctx, name);
+      jobNames.push(name);
+    }
+    ({ run_id: runId } = await triggerRun(ctx, jobNames));
+    await waitForTerminal(ctx, runId);
+    await ctx.dispose();
+  });
+
+  test.afterEach(async ({ adminToken }) => {
+    const ctx = await authedContext(adminToken);
+    for (const name of jobNames) await deleteJob(ctx, name);
+    await ctx.dispose();
+  });
+
+  async function mockLayoutExport(page: Page, requested: string[]) {
+    await page.route(`**/api/runs/${runId}/differences/download*`, (route) =>
+      route.fulfill({ status: 202, json: { requires_export_job: true } }));
+    await page.route(`**/api/runs/${runId}/exports`, (route) => {
+      const format = route.request().postDataJSON().format;
+      requested.push(format);
+      return route.fulfill({ status: 202, json: {
+        export_id: 'exp-1', run_id: runId, format, status: 'COMPLETED', row_count: 0,
+        error_message: null, artifact_path: null, created_at: NOW, started_at: NOW,
+        completed_at: NOW, recomputed_at: null, metadata: {},
+      } });
+    });
+    await page.route(`**/api/runs/${runId}/exports/exp-1`, (route) => route.fulfill({ json: {
+      export_id: 'exp-1', run_id: runId, format: requested.at(-1), status: 'COMPLETED', row_count: 0,
+      error_message: null, artifact_path: null, created_at: NOW, started_at: NOW,
+      completed_at: NOW, recomputed_at: null, metadata: {},
+    } }));
+    await page.route(`**/api/runs/${runId}/exports/exp-1/download`, (route) => {
+      const split = requested.at(-1) === 'csv_split';
+      return route.fulfill({
+        contentType: split ? 'application/zip' : 'text/csv',
+        headers: { 'Content-Disposition': `attachment; filename="run_${runId.slice(0, 8)}.${split ? 'zip' : 'csv'}"` },
+        body: split ? 'PK' : 'job_seq,job_name\n',
+      });
+    });
+  }
+
+  async function openRun(page: Page) {
+    await page.goto('/');
+    await page.locator('[data-testid="nav-tab-history"]').click();
+    await page.locator('[data-testid="history-subtab-runs"]').click();
+    await page.locator(`[data-testid="history-run-row-${runId}"]`).click();
+  }
+
+  test('asks for a layout and downloads a zip split by job', async ({ authedPage }) => {
+    const requested: string[] = [];
+    await mockLayoutExport(authedPage, requested);
+    await openRun(authedPage);
+
+    await authedPage.locator('[data-testid="history-all-differences-csv-btn"]').click();
+    const menu = authedPage.locator('[data-testid="history-diff-csv-menu"]');
+    await expect(menu).toBeVisible();
+    await expect(menu).toContainText('2 jobs');
+    await expect(authedPage.locator('[data-testid="history-diff-layout-grouped"]')).toBeChecked();
+
+    await authedPage.locator('[data-testid="history-diff-layout-split"]').check();
+    const downloadPromise = authedPage.waitForEvent('download');
+    await authedPage.locator('[data-testid="history-diff-download-btn"]').click();
+    const download = await downloadPromise;
+
+    expect(requested).toEqual(['csv_split']);
+    expect(download.suggestedFilename()).toMatch(/\.zip$/);
+    await expect(menu).toBeHidden();
+  });
+
+  test('downloads one grouped file by default', async ({ authedPage }) => {
+    const requested: string[] = [];
+    await mockLayoutExport(authedPage, requested);
+    await openRun(authedPage);
+
+    await authedPage.locator('[data-testid="history-all-differences-csv-btn"]').click();
+    const downloadPromise = authedPage.waitForEvent('download');
+    await authedPage.locator('[data-testid="history-diff-download-btn"]').click();
+    const download = await downloadPromise;
+
+    expect(requested).toEqual(['csv_grouped']);
+    expect(download.suggestedFilename()).toMatch(/\.csv$/);
   });
 });

@@ -1806,13 +1806,13 @@ MismatchAcceptOut = MismatchDecisionOut
 
 
 class DifferenceExportRequest(BaseModel):
-    format: Literal["csv", "parquet", "json", "html"] = "csv"
+    format: Literal["csv", "csv_grouped", "csv_split", "parquet", "json", "html"] = "csv"
 
 
 class DifferenceExportStatusOut(BaseModel):
     export_id: str
     run_id: str
-    format: Literal["csv", "parquet", "json", "html"]
+    format: Literal["csv", "csv_grouped", "csv_split", "parquet", "json", "html"]
     status: Literal["PENDING", "RUNNING", "COMPLETED", "FAILED"]
     row_count: int = 0
     error_message: str | None = None
