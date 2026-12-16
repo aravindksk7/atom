@@ -238,17 +238,41 @@ class JobInfo:
     target_rows: int | None
 
 
+# Worst first: a job that ran more than once in a run shows its worst outcome.
+_STATUS_RANK = {"ERROR": 5, "FAILED": 4, "CANCELLED": 3, "SLOW": 2, "PASSED": 1}
+
+
+def _add_rows(a: int | None, b: int | None) -> int | None:
+    if a is None and b is None:
+        return None
+    return int(a or 0) + int(b or 0)
+
+
 def jobs_for_run(run: Any) -> list[JobInfo]:
-    """The run's jobs in the order they ran (result id order)."""
-    return [
-        JobInfo(
+    """The run's jobs in the order they ran (result id order).
+
+    Rows name their job only by test_name, so results sharing a query_name (a job
+    that ran twice in one run) are one job here: rows summed, worst status kept.
+    """
+    jobs: dict[str, JobInfo] = {}
+    for result in sorted(run.results, key=lambda result: result.id or 0):
+        info = JobInfo(
             name=str(result.query_name or ""),
             status=str(getattr(result, "effective_status", None) or result.status or ""),
             source_rows=result.source_row_count,
             target_rows=result.target_row_count,
         )
-        for result in sorted(run.results, key=lambda result: result.id or 0)
-    ]
+        seen = jobs.get(info.name)
+        if seen is not None:
+            worst = max(seen.status, info.status, key=lambda status: _STATUS_RANK.get(status, 0))
+            info = JobInfo(
+                name=info.name,
+                status=worst,
+                source_rows=_add_rows(seen.source_rows, info.source_rows),
+                target_rows=_add_rows(seen.target_rows, info.target_rows),
+            )
+        jobs[info.name] = info
+    return list(jobs.values())
 
 
 @dataclass

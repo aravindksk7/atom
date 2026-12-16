@@ -210,6 +210,22 @@ def test_jobs_for_run_uses_result_order_and_effective_status():
     ]
 
 
+def test_jobs_for_run_merges_results_sharing_a_name_keeping_the_worst_status():
+    results = [
+        types.SimpleNamespace(id=1, query_name="a", effective_status="PASSED",
+                              source_row_count=1, target_row_count=2),
+        types.SimpleNamespace(id=2, query_name="b", effective_status="PASSED",
+                              source_row_count=0, target_row_count=0),
+        types.SimpleNamespace(id=3, query_name="a", effective_status="FAILED",
+                              source_row_count=10, target_row_count=20),
+    ]
+    jobs = de.jobs_for_run(types.SimpleNamespace(results=results))
+    assert jobs == [
+        JobInfo(name="a", status="FAILED", source_rows=11, target_rows=22),
+        JobInfo(name="b", status="PASSED", source_rows=0, target_rows=0),
+    ]
+
+
 # ── format plumbing ────────────────────────────────────────────────────────
 
 
@@ -322,5 +338,30 @@ def test_run_export_csv_leads_with_job_seq(session, monkeypatch):
 
         body = asyncio.run(_collect())
     rows = _read_csv(body)
-    assert body.splitlines()[0].startswith("job_seq,run_id,query_name,")
+    assert body.splitlines()[0].startswith("run_id,query_name,")
+    assert body.splitlines()[0].endswith(",executed_at,job_seq")
     assert [(r["job_seq"], r["query_name"]) for r in rows] == [("1", "orders"), ("2", "gl")]
+
+
+def test_export_job_writes_a_split_zip_and_serves_it_as_a_zip(session, monkeypatch, tmp_path):
+    from api.routes import runs as runs_route
+    from etl_framework.repository.models import DifferenceExportJob
+
+    run = _seed_run(session)
+    monkeypatch.setattr(de, "SessionLocal", sessionmaker(bind=session.get_bind()))
+    # Both jobs fall back to stored rows (neither is a saved job), so the export
+    # needs no live source.
+    job, created = de.create_or_reuse_export_job(session, run.run_id, "csv_split")
+    assert created
+    de.run_difference_export_job(job.export_id)
+    session.expire_all()
+    job = session.query(DifferenceExportJob).filter_by(export_id=job.export_id).one()
+    assert job.status == "COMPLETED", job.error_message
+
+    response = runs_route.download_difference_export(run.run_id, job.export_id, db=session)
+    assert response.media_type == "application/zip"
+    assert response.headers["content-disposition"].endswith('.zip"')
+    with zipfile.ZipFile(response.path) as archive:
+        assert archive.namelist() == ["00_summary.csv", "01_orders_FAILED.csv", "02_gl_ERROR.csv"]
+        summary = _read_csv(archive.read("00_summary.csv").decode("utf-8"))
+    assert summary[0]["difference_count"] == "2"

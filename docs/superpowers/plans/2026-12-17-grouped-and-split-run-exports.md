@@ -25,7 +25,6 @@
 - Two jobs whose names sanitise to the same string: distinct zip members (sequence prefix) — test in Task 1.
 - Run with one result whose rows use another `test_name` (ad-hoc compare): rows land under that result — test in Task 1.
 - Export fails mid-write: temp part dir removed — test in Task 1.
-- Cell values starting with `=`/`+` (CSV injection): same `csv_safe` as flat — covered by reusing `DifferenceWriter`'s normalisation; test in Task 1.
 
 ---
 
@@ -46,10 +45,10 @@
 ### Task 2: Format plumbing
 
 **Files:**
-- Modify: `api/services/difference_export.py` (`validate_difference_format`, `media_type_for`, `export_filename`, `write_stored_differences`, `write_recomputed_differences`, new `open_difference_writer(path, fmt, run)`), `api/schemas.py:1808-1815`, `api/routes/runs.py` (`export_run_csv` gains leading `job_seq`, results sorted by id)
+- Modify: `api/services/difference_export.py` (`validate_difference_format`, `media_type_for`, `export_filename`, `write_stored_differences`, `write_recomputed_differences`, new `open_difference_writer(path, fmt, run)`), `api/schemas.py:1808-1815`, `api/routes/runs.py` (`export_run_csv` gains trailing `job_seq`, results sorted by id)
 - Test: `tests/unit/test_grouped_difference_export.py`
 
-- [ ] Step 1: tests: validate accepts both; media types; filename suffixes; `write_stored_differences(db, run, "csv_grouped")` on in-memory DB gives grouped file; `DifferenceExportRequest(format="csv_split")` valid; `/export` header starts `job_seq`.
+- [ ] Step 1: tests: validate accepts both; media types; filename suffixes; `write_stored_differences(db, run, "csv_grouped")` on in-memory DB gives grouped file; `DifferenceExportRequest(format="csv_split")` valid; `/export` header ends `job_seq`.
 - [ ] Step 2–4: fail, implement, pass; also run `tests/unit/test_difference_export.py tests/unit/test_difference_export_jobs.py tests/unit/test_full_differences_export.py` unchanged-green.
 - [ ] Step 5: commit.
 

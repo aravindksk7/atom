@@ -74,8 +74,9 @@ both values fit.)
   `test_name` (ad-hoc compare runs label rows with `label_a`, not `query_name`).
 - A `test_name` matching no result becomes an extra job appended after the known
   ones, status blank. (Builder's call; keeps rows from vanishing.)
-- Known limit: two results with the same `query_name` in one run cannot be told
-  apart from rows; their rows go to the first.
+- Results sharing a `query_name` (a job that ran twice in one run) cannot be told
+  apart from rows, so they are one job: source/target rows summed, worst status
+  kept (ERROR > FAILED > CANCELLED > SLOW > PASSED).
 - Jobs with zero rows still appear (SUMMARY row / header-only file).
 
 ### Grouped CSV columns
@@ -131,7 +132,7 @@ formats.
 
 ### Export CSV
 
-`GET /api/runs/{id}/export` gains a leading `job_seq` column (results in `id` order).
+`GET /api/runs/{id}/export` gains a trailing `job_seq` column (results in `id` order). Last, not first, so consumers reading by column position (`atom report --format csv`) keep working.
 No other change.
 
 ### UI (History run detail)
