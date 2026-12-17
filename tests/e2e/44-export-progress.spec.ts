@@ -73,12 +73,23 @@ test.describe('Difference export progress', () => {
     await page.locator(`[data-testid="history-run-row-${runId}"]`).click();
   }
 
+  test('a run of one job still offers both CSV layouts', async ({ authedPage }) => {
+    await openRun(authedPage);
+    await authedPage.getByRole('button', { name: /All differences CSV/ }).click();
+    const menu = authedPage.locator('[data-testid="history-diff-csv-menu"]');
+    await expect(menu).toBeVisible();
+    await expect(menu).toContainText('1 job ·');
+    await expect(authedPage.locator('[data-testid="history-diff-layout-grouped"]')).toBeVisible();
+    await expect(authedPage.locator('[data-testid="history-diff-layout-split"]')).toBeVisible();
+  });
+
   test('shows each job while running, then collapses to a summary with its gaps', async ({ authedPage }) => {
     let finished = false;
     await mockExport(authedPage, () => finished);
     await openRun(authedPage);
 
     await authedPage.getByRole('button', { name: /All differences CSV/ }).click();
+    await authedPage.locator('[data-testid="history-diff-download-btn"]').click();
 
     const panel = authedPage.locator('[data-testid="export-panel-csv_grouped"]');
     await expect(panel).toBeVisible();
@@ -107,6 +118,7 @@ test.describe('Difference export progress', () => {
     await openRun(authedPage);
 
     await authedPage.getByRole('button', { name: /All differences CSV/ }).click();
+    await authedPage.locator('[data-testid="history-diff-download-btn"]').click();
 
     for (let done = 1; done <= 245; done += 1) {
       await expect.poll(polls).toBeGreaterThanOrEqual(done);
@@ -135,6 +147,7 @@ test.describe('Difference export progress', () => {
 
     const downloadPromise = authedPage.waitForEvent('download');
     await authedPage.getByRole('button', { name: /All differences CSV/ }).click();
+    await authedPage.locator('[data-testid="history-diff-download-btn"]').click();
     await downloadPromise;
 
     await expect(authedPage.getByText('Full export failed')).toHaveCount(0);

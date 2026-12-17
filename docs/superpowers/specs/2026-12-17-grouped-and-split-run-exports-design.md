@@ -18,8 +18,8 @@ Goal: let the reviewer assess each job at a glance, by either
 ## Goals / non-goals / anti-goals
 
 Goals
-- History run detail: "All differences CSV" lets the user choose grouped (default)
-  or split (.zip). A run with one job skips the choice and downloads grouped.
+- History run detail: "All differences CSV" always lets the user choose grouped (default)
+  or split (.zip), also for a run of one job (most runs have one).
 - "Export CSV" (one row per job already) gets a `job_seq` column so it lines up
   with the grouped differences file.
 - Summary counts always match the rows actually in the file (export recomputes
@@ -147,8 +147,8 @@ No other change.
 ```
 
 Download calls the existing `downloadAllDifferences(runId, format)` with
-`csv_grouped` or `csv_split`. With one job, clicking downloads `csv_grouped`
-directly. Busy/Retry labelling keeps working per format. Fallback file suffix in
+`csv_grouped` or `csv_split`. The menu shows for every run, one job included.
+Busy/Retry labelling keeps working per format. Fallback file suffix in
 the poller learns `.zip`. Help content (`frontend/help-content.js`) mentions the
 choice. `frontend/index.html` carries a copy of the History partial and is
 updated the same way.
