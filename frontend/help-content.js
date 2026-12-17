@@ -935,7 +935,7 @@
         },
         {
           title: 'Download every difference, grouped or split by job',
-          text: 'All differences CSV on a run of several jobs asks for a layout. "One file, grouped by job" puts each job\'s SUMMARY row (status, source/target rows, difference counts) before its DIFF rows; filter row_type = SUMMARY to triage, then a job_name to drill in. "One file per job + summary (.zip)" holds 00_summary.csv and one CSV per job. A run of one job downloads the grouped file directly. Export CSV has a matching job_seq column.',
+          text: 'All differences CSV asks for a layout. "One file, grouped by job" puts each job\'s SUMMARY row (status, source/target rows, difference counts) before its DIFF rows; filter row_type = SUMMARY to triage, then a job_name to drill in. "One file per job + summary (.zip)" holds 00_summary.csv and one CSV per job. Export CSV has a matching job_seq column.',
           where: 'History -> run detail -> All differences CSV',
           when: 'Reviewing a multi-job run job by job.',
           uiMockup: { title: 'All differences CSV', elements: [

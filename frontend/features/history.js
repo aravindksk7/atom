@@ -279,15 +279,10 @@
       }
     },
 
-    // All differences CSV: a run of several jobs asks for grouped (one file) or
-    // split (.zip, one file per job); a run of one job downloads grouped directly.
+    // All differences CSV always asks for grouped (one file) or split (.zip, one
+    // file per job plus a summary) -- also for a run of one job, which is most runs.
     allDifferencesCsvClick(run) {
       if (!run) return;
-      if ((run.total_tests || 0) <= 1) {
-        this.diffCsvMenu = { ...this.diffCsvMenu, open: false };
-        this.downloadAllDifferences(run.run_id, 'csv_grouped');
-        return;
-      }
       this.diffCsvMenu = { ...this.diffCsvMenu, open: !this.diffCsvMenu.open };
     },
 
@@ -310,7 +305,7 @@
     allDifferencesCsvMenuSummary(run) {
       const total = run?.total_tests || 0;
       const failed = (run?.failed || 0) + (run?.error || 0);
-      return `${total} jobs · ${failed} failed or errored`;
+      return `${total} ${total === 1 ? 'job' : 'jobs'} · ${failed} failed or errored`;
     },
 
     async deleteRun(runId) {
