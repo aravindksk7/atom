@@ -119,7 +119,21 @@ def on_shutdown():
     _sched.stop()
 
 
+class _RevalidatedStaticFiles(StaticFiles):
+    """Frontend files whose browser copy is checked on every load.
+
+    The page loads its scripts by unversioned URLs, so without this a browser may
+    keep running an old copy after an upgrade until its own cache guess expires.
+    "no-cache" still lets it reuse the copy when the ETag matches (a 304).
+    """
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 # Serve frontend static files if the folder exists
 _frontend_dir = os.path.join(os.path.dirname(__file__), "..", "frontend")
 if os.path.isdir(_frontend_dir):
-    app.mount("/", StaticFiles(directory=_frontend_dir, html=True), name="static")
+    app.mount("/", _RevalidatedStaticFiles(directory=_frontend_dir, html=True), name="static")

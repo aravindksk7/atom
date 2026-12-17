@@ -75,7 +75,13 @@ test.describe('Difference export progress', () => {
 
   test('a run of one job still offers both CSV layouts', async ({ authedPage }) => {
     await openRun(authedPage);
+    const parquet = authedPage.getByRole('button', { name: /All differences PARQUET/ });
+    const before = await parquet.boundingBox();
     await authedPage.getByRole('button', { name: /All differences CSV/ }).click();
+    // The menu floats over the page: opening it must not push the other links.
+    await expect(authedPage.locator('[data-testid="history-diff-csv-menu"]')).toHaveCSS('position', 'absolute');
+    await expect(authedPage.locator('[data-testid="history-diff-csv-menu"]')).toHaveCSS('z-index', '50');
+    expect(await parquet.boundingBox()).toEqual(before);
     const menu = authedPage.locator('[data-testid="history-diff-csv-menu"]');
     await expect(menu).toBeVisible();
     await expect(menu).toContainText('1 job ·');

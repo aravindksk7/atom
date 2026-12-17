@@ -4358,7 +4358,8 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
                       data-testid="history-all-differences-csv-btn"
                       x-text="allDifferencesCsvLabel(selectedRun.run_id)"></button>
               <div x-show="diffCsvMenu.open" x-cloak @click.outside="diffCsvMenu.open = false"
-                   class="absolute z-20 mt-1 w-72 card p-3 space-y-2 text-xs shadow-lg"
+                   class="card p-3 space-y-2 text-xs shadow-lg"
+                   style="position: absolute; left: 0; top: 100%; margin-top: 0.25rem; z-index: 50; width: 18rem;"
                    role="dialog" aria-label="All differences CSV layout"
                    data-testid="history-diff-csv-menu">
                 <label class="flex items-start gap-2 cursor-pointer">
