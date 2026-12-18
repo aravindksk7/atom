@@ -1231,6 +1231,12 @@
               <option value="pandas">pandas</option>
               <option value="polars">polars</option>
             </select>
+            <p class="text-slate-500 mt-1" data-testid="compare-sql-backend-note"
+               x-text="sqlStrategy !== 'in_memory'
+                 ? 'Not used: this strategy compares with DuckDB.'
+                 : sqlBackend === 'polars'
+                   ? 'Always compares in memory, whatever the size. Choose pandas to let large results move to disk.'
+                   : 'With key columns and no sampling, large results are compared on disk with DuckDB.'"></p>
           </div>
           <div>
             <label  class="field-label" for="a11y-compare-float-tolerance-3">Float Tolerance</label>
