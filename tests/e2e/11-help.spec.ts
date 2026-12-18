@@ -1,21 +1,21 @@
 import { test, expect } from './fixtures';
 
 test.describe('11 help', () => {
-  test('sidebar and content list all 15 sections from window.ETL_HELP', async ({ authedPage }) => {
+  test('sidebar and content list all 16 sections from window.ETL_HELP', async ({ authedPage }) => {
     await authedPage.goto('/');
     await authedPage.locator('[data-testid="nav-tab-help"]').click();
-    await expect.poll(() => authedPage.evaluate(() => (window as any).ETL_HELP?.sections?.length)).toBe(15);
+    await expect.poll(() => authedPage.evaluate(() => (window as any).ETL_HELP?.sections?.length)).toBe(16);
 
     const titles = await authedPage.evaluate(() => (window as any).ETL_HELP.sections.map((section: any) => section.title));
-    await expect(authedPage.locator('.help-nav-item')).toHaveCount(15);
-    await expect(authedPage.locator('.help-section')).toHaveCount(15);
+    await expect(authedPage.locator('.help-nav-item')).toHaveCount(16);
+    await expect(authedPage.locator('.help-section')).toHaveCount(16);
     for (const title of titles) {
       await expect(authedPage.locator('.help-nav-item', { hasText: title })).toBeVisible();
       await expect(authedPage.locator('.help-section-title', { hasText: title })).toBeVisible();
     }
   });
 
-  test('covers all 15 functional domains with UI and executable equivalents', async ({ authedPage }) => {
+  test('covers all 16 functional domains with UI and executable equivalents', async ({ authedPage }) => {
     await authedPage.goto('/?tab=help');
     await expect.poll(() => authedPage.evaluate(() => Boolean((window as any).ETL_HELP?.sections?.length))).toBe(true);
     const coverage = await authedPage.evaluate(() => {
@@ -39,7 +39,7 @@ test.describe('11 help', () => {
 
     expect(coverage.ids).toEqual([
       'primer', 'config-security', 'launch-jobs', 'sequences', 'compare', 'differences',
-      'monitor', 'history', 'contracts', 'aws', 'file-servers', 'adapters',
+      'monitor', 'history', 'contracts', 'aws', 'file-servers', 'pass-rules', 'adapters',
       'reports-scheduler', 'cicd-logs', 'comparison-profiles',
     ]);
     expect(coverage.complete).toBe(true);
@@ -221,6 +221,31 @@ test.describe('11 help', () => {
     expect(coverage.every((domain: any) => domain.count >= 2 && domain.complete >= 2)).toBe(true);
     expect(coverage.find((domain: any) => domain.id === 'launch-jobs')?.count).toBeGreaterThanOrEqual(7);
     expect(coverage.find((domain: any) => domain.id === 'compare')?.count).toBeGreaterThanOrEqual(7);
+  });
+
+  test('every screen and feature added to Help is found by search and shown', async ({ authedPage }) => {
+    await authedPage.goto('/?tab=help');
+    const search = authedPage.locator('[data-testid="help-search-input"]');
+    const cases = [
+      ['Connected Environments', 'Find your way around: Home and the menu groups'],
+      ['IBM Netezza', 'Choose a database type, SSL mode and named connections'],
+      ['Support Bundle', 'Collect diagnostics for support'],
+      ['Export Selected', 'Move work between servers with Import/Export'],
+      ['cross_job_assertion', 'Watch data over time: freshness, profile, schema_snapshot and cross_job_assertion'],
+      ['Bulk import compares', 'Create many compare jobs from a sheet'],
+      ['Preconditions', 'Limit when a sequence may run'],
+      ['Release Held Step', 'Approve, skip or cancel a held step'],
+      ['Agreed actions', 'Pass a failed test with agreed actions'],
+      ['Flaky tests', 'Read trends, coverage and flaky tests'],
+      ['Accept & Pin', 'Sign in to SFTP, SMB and CrushFTP servers'],
+      ['percent above or below', 'Choose the right check'],
+      ['passed_by_rules', 'Find rules in reports and downloads'],
+      ['Total CI Runs', 'Review pipeline runs in CI Runs'],
+    ];
+    for (const [query, title] of cases) {
+      await search.fill(query);
+      await expect(authedPage.getByText(title, { exact: true })).toBeVisible();
+    }
   });
 
   test('negative: search matching no topic shows the no-match message', async ({ authedPage }) => {
