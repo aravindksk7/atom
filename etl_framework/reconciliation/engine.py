@@ -101,11 +101,15 @@ class ReconciliationEngine:
         self._auto_stream_rows = max(0, int(auto_stream_rows))
         self._on_source_staged = on_source_staged
         self.last_source_frame: pd.DataFrame | None = None
-        # Polars and sampling are explicit choices with their own results. Two
-        # sources that are already loaded would only use more memory on disk.
+        from etl_framework.reconciliation.backends.sampling_backend import SamplingBackend
+
+        # Polars (without pass rules) and sampling are explicit choices with their
+        # own results. Pass rules replace Polars with DuckDB anyway, so they may
+        # switch to disk too. Two already-loaded sources stay in memory.
         self._may_switch = bool(
             self._auto_stream_rows and key_columns and strategy == "in_memory"
-            and (backend is None or isinstance(backend, PandasBackend))
+            and not isinstance(backend, SamplingBackend)
+            and (backend is None or isinstance(backend, PandasBackend) or bool(self._pass_rules))
             and any(hasattr(e, "iter_query_batches") for e in (source_engine, target_engine))
         )
         if self._pass_rules:

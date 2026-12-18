@@ -258,6 +258,7 @@ test.describe('61 large-table reconciliation strategy', () => {
     await authedPage.locator('[data-testid="launch-comparison-backend-help"]').click();
     await expect(content).toContainText('Polars');
     await expect(content).toContainText('In-memory');
+    await expect(content).toContainText('pass rules');
   });
 
   test('Help Center documents the strategies and is searchable', async ({ authedPage }) => {

@@ -1079,7 +1079,13 @@ class CompareService:
         Both are None when the switch does not apply: without key columns the
         rows must be loaded to find the keys."""
         adv = req.advanced
-        if not (req.key_columns and adv.auto_stream_rows and adv.comparison_backend == "pandas" and adv.sample_frac is None):
+        from etl_framework.reconciliation.pass_rules import current_pass_rules
+
+        if not (
+            req.key_columns and adv.auto_stream_rows
+            and (adv.comparison_backend == "pandas" or bool(current_pass_rules()))
+            and adv.sample_frac is None
+        ):
             return None, None
         keys = list(req.key_columns)
         engine_a, engine_b = self._sql_engines(req)

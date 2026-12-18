@@ -600,3 +600,25 @@ def test_setting_is_checked():
         assert model().auto_stream_rows == 1_000_000
         with pytest.raises(ValidationError):
             model(auto_stream_rows=-1)
+
+
+def test_polars_with_pass_rules_switches_to_disk(session, sql_request):
+    from etl_framework.reconciliation.pass_rules import use_pass_rules
+
+    source, target = wide()
+    rules = ActiveRules((ActiveRule("IgnoreName", PassRuleDefinition.model_validate({
+        "scope": "value", "columns": ["name"], "check": {"type": "always"},
+    })),))
+
+    in_memory = run(source, target, limit=0, backend=PolarsBackend(["id"]), pass_rules=rules)
+    switched = run(source, target, limit=10, backend=PolarsBackend(["id"]), pass_rules=rules)
+    assert switched.mismatch_summary["execution"]["automatic"] is True
+    assert outcome(switched)[:8] == outcome(in_memory)[:8]
+
+    with use_pass_rules(rules):
+        sql_mem = sql_compare(session, sql_request(comparison_backend="polars", auto_stream_rows=0))
+        sql_disk = sql_compare(session, sql_request(comparison_backend="polars", auto_stream_rows=10))
+    assert "execution" not in sql_mem.mismatch_summary
+    assert sql_disk.mismatch_summary["execution"]["automatic"] is True
+    assert outcome(sql_disk)[:8] == outcome(sql_mem)[:8]
+
