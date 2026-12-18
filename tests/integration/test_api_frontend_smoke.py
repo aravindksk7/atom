@@ -2,9 +2,7 @@ import time
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy.pool import StaticPool
 
 from api.main import app
 from api.dependencies import get_session
@@ -16,14 +14,13 @@ from etl_framework.repository.repository import TokenRepository
 
 
 @pytest.fixture
-def client(monkeypatch):
+def client(monkeypatch, tmp_path):
     previous_overrides = dict(app.dependency_overrides)
     app.dependency_overrides.clear()
-    engine = create_engine(
-        "sqlite:///:memory:",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
+    # A file, not :memory:, so each thread has its own connection as in the app.
+    # On one shared connection, a request that ends rolls back whatever a
+    # background thread has written but not yet committed.
+    engine = _db_module._create_repository_engine(f"sqlite:///{(tmp_path / 'smoke.db').as_posix()}")
     Base.metadata.create_all(engine)
 
     # Point the auth middleware's SessionLocal at the test DB
@@ -61,6 +58,7 @@ def client(monkeypatch):
         yield test_client
     app.dependency_overrides.clear()
     app.dependency_overrides.update(previous_overrides)
+    engine.dispose()
 
 
 def test_frontend_api_run_lifecycle_smoke(client):
