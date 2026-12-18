@@ -12,6 +12,7 @@ SECRET_FIELDS = frozenset({
     "api_key", "bearer_token", "basic_password", "sap_bo_logon_token",
     "secret_access_key", "session_token",
     "aws_secret_access_key", "aws_session_token",
+    "airflow_password", "airflow_token", "gcp_credentials_json",
 })
 
 DbType = Literal["mssql", "netezza", "oracle", "postgresql", "aurora_postgresql"]
@@ -78,6 +79,22 @@ class EnvironmentConfig(BaseModel):
     aws_session_token: str = ""
     aws_endpoint_url: str = ""
     aws_verify_ssl: bool = True
+    airflow_auth: Literal["", "basic", "bearer", "jwt", "google", "mwaa"] = ""
+    airflow_url: str = ""
+    airflow_username: str = ""
+    airflow_password: str = ""
+    airflow_token: str = ""
+    airflow_api_version: Literal["", "v1", "v2"] = ""
+    mwaa_environment: str = ""
+    composer_environment: str = ""
+    gcp_auth: Literal["adc", "credentials_json", "anonymous"] = "adc"
+    gcp_project: str = ""
+    gcp_location: str = ""
+    gcp_credentials_json: str = ""
+    gcp_impersonate_service_account: str = ""
+    gcp_storage_endpoint_url: str = ""
+    gcp_bigquery_endpoint_url: str = ""
+    gcp_max_bytes_billed: int = 10737418240
 
     @model_validator(mode="before")
     @classmethod
@@ -186,6 +203,13 @@ class EnvironmentConfig(BaseModel):
     def validate_pool_recycle(cls, v: int) -> int:
         if v < 0:
             raise ValueError(f"must be >= 0, got {v}")
+        return v
+
+    @field_validator("gcp_max_bytes_billed")
+    @classmethod
+    def validate_gcp_max_bytes_billed(cls, v: int) -> int:
+        if v <= 0:
+            raise ValueError(f"must be > 0, got {v}")
         return v
 
 

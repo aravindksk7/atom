@@ -302,7 +302,7 @@ def update_config(config_id: int, body: ConfigUpdate, request: Request, db: Sess
         before_data = {
             "name": before.name,
             "env_name": before.env_name,
-            "config_data": before.config_json,
+            "config_data": _mask(before.config_json or {}),
         }
     kwargs = {}
     if body.config_data is not None:
