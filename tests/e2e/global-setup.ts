@@ -181,25 +181,53 @@ print("seeded")
 }
 
 function waitForAirflow() {
-  // `docker compose up -d --wait` already blocks on the airflow service's own
-  // Docker healthcheck (docker-compose.integration.yml), so this is a belt-and-
-  // suspenders check that the seeded DAG is actually visible through the REST
-  // API (not just that the process is listening) before any spec tries to use it.
+  // `docker compose up -d --wait` already blocks on the airflow/airflow3
+  // services' Docker healthchecks (docker-compose.integration.yml), so this is
+  // a belt-and-suspenders check that the seeded DAG is actually visible through
+  // both REST APIs (Airflow 2 v1 + Basic auth on 18085; Airflow 3 v2 + JWT on
+  // 18086) before any spec tries to use them.
   const script = `
 import time
 import requests
 
+v1_ready = False
+v2_ready = False
+
 for attempt in range(30):
-    try:
-        resp = requests.get("http://127.0.0.1:18085/api/v1/dags", auth=("admin", "admin"), timeout=3)
-        if resp.status_code == 200 and any(d["dag_id"] == "etl_orders_daily" for d in resp.json().get("dags", [])):
-            break
-    except Exception:
-        pass
+    if not v1_ready:
+        try:
+            resp = requests.get("http://127.0.0.1:18085/api/v1/dags", auth=("admin", "admin"), timeout=3)
+            if resp.status_code == 200 and any(d["dag_id"] == "etl_orders_daily" for d in resp.json().get("dags", [])):
+                v1_ready = True
+        except Exception:
+            pass
+    if not v2_ready:
+        try:
+            tok = requests.post(
+                "http://127.0.0.1:18086/auth/token",
+                json={"username": "admin", "password": "admin"},
+                timeout=3,
+            )
+            if tok.status_code in (200, 201):
+                token = tok.json().get("access_token")
+                if token:
+                    resp = requests.get(
+                        "http://127.0.0.1:18086/api/v2/dags",
+                        headers={"Authorization": f"Bearer {token}"},
+                        timeout=3,
+                    )
+                    if resp.status_code == 200 and any(d["dag_id"] == "etl_orders_daily" for d in resp.json().get("dags", [])):
+                        v2_ready = True
+        except Exception:
+            pass
+    if v1_ready and v2_ready:
+        break
     time.sleep(2)
 else:
-    raise RuntimeError("Airflow did not report the seeded etl_orders_daily DAG within 60s")
-print("airflow ready")
+    raise RuntimeError(
+        f"Airflow readiness check timed out (airflow2_ready={v1_ready}, airflow3_ready={v2_ready})"
+    )
+print("airflow ready (v1 + v2)")
 `;
   const result = spawnSync('python', ['-c', script], { encoding: 'utf-8' });
   if (result.status !== 0) {
