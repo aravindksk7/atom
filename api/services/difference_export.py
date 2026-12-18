@@ -889,14 +889,34 @@ def write_full_html_report(
 
 def _write_sql_compare(db: Session, payload: dict[str, Any], writer: DifferenceWriter) -> None:
     req = SQLCompareRequest(**payload)
-    df_a, df_b = CompareService(db, ConfigRepository(db))._load_sql_frames(req)
+    svc = CompareService(db, ConfigRepository(db))
+    test_name = req.label_a or "file_a"
+    adv = req.advanced
+    if req.key_columns and (
+        adv.reconciliation_strategy != "in_memory"
+        or (adv.auto_stream_rows and (adv.comparison_backend == "pandas" or bool(current_pass_rules())) and adv.sample_frac is None)
+    ):
+        engine_a, engine_b = svc._sql_engines(req)
+        try:
+            handled = _write_streaming_differences(
+                engine_a, engine_b,
+                query=req.query_a, target_query=req.query_b, params=None,
+                key_columns=list(req.key_columns), exclude_columns=req.exclude_columns or [],
+                options=adv, test_name=test_name, writer=writer, match_case=True, force_disk=False,
+            )
+            if handled:
+                return
+        finally:
+            engine_a.dispose()
+            engine_b.dispose()
+    df_a, df_b = svc._load_sql_frames(req)
     _write_tabular_differences(
         df_a,
         df_b,
         key_columns=req.key_columns or [],
         exclude_columns=req.exclude_columns or [],
         options=req.advanced,
-        test_name=req.label_a or "file_a",
+        test_name=test_name,
         writer=writer,
     )
 
@@ -1120,6 +1140,23 @@ def _write_compare_job(
         req = SQLCompareRequest(**payload)
         if not use_live:
             raise ValueError("compare jobs with SQL sources require live connections to be enabled")
+        adv = req.advanced
+        if req.key_columns and (
+            adv.reconciliation_strategy != "in_memory"
+            or (adv.auto_stream_rows and (adv.comparison_backend == "pandas" or bool(current_pass_rules())) and adv.sample_frac is None)
+        ):
+            engine_a, engine_b = svc._sql_engines(req)
+            try:
+                if _write_streaming_differences(
+                    engine_a, engine_b,
+                    query=req.query_a, target_query=req.query_b, params=None,
+                    key_columns=list(req.key_columns), exclude_columns=req.exclude_columns or [],
+                    options=adv, test_name=job.name, writer=writer, match_case=True, force_disk=False,
+                ):
+                    return True
+            finally:
+                engine_a.dispose()
+                engine_b.dispose()
         df_a, df_b = svc._load_sql_frames(req)
         options = req.advanced
     else:
@@ -1231,13 +1268,31 @@ def _rebuild_job_rows(
         _write_multi_file_reconciliation_job(db, job, settings, writer, snapshot)
         return
     src_engine, tgt_engine = executor._build_engines(job)
+    key_columns = job.key_columns or settings.key_columns
+    exclude_columns = job.exclude_columns or settings.exclude_columns
+    force_disk = bool(
+        result is not None
+        and ((result.mismatch_summary or {}).get("execution") or {}).get("automatic")
+    )
+    if key_columns and (
+        force_disk
+        or settings.reconciliation_strategy != "in_memory"
+        or (settings.auto_stream_rows and (settings.comparison_backend == "pandas" or bool(current_pass_rules())))
+    ):
+        if _write_streaming_differences(
+            src_engine, tgt_engine,
+            query=job.query, target_query=job.query, params=job.params,
+            key_columns=list(key_columns), exclude_columns=list(exclude_columns or []),
+            options=settings, test_name=job.name, writer=writer, match_case=False, force_disk=force_disk,
+        ):
+            return
     df_a = src_engine.execute_query(job.query, job.params)
     df_b = tgt_engine.execute_query(job.query, job.params)
     _write_tabular_differences(
         df_a,
         df_b,
-        key_columns=job.key_columns or settings.key_columns,
-        exclude_columns=job.exclude_columns or settings.exclude_columns,
+        key_columns=key_columns,
+        exclude_columns=exclude_columns,
         options=settings,
         test_name=job.name,
         writer=writer,
@@ -1372,6 +1427,97 @@ class _PairKeyDifferenceWriter:
 
 def _read_file_path(path: str) -> pd.DataFrame:
     return read_tabular(path=path)
+
+
+def _write_streaming_differences(
+    src_engine,
+    tgt_engine,
+    *,
+    query: str,
+    target_query: str | None,
+    params: dict[str, Any] | None,
+    key_columns: list[str],
+    exclude_columns: list[str],
+    options: Any,
+    test_name: str,
+    writer: DifferenceWriter,
+    match_case: bool,
+    force_disk: bool,
+) -> bool:
+    """Stream uncapped mismatches through LargeTableReconciler when the job ran
+    on disk or exceeds ``auto_stream_rows`` / byte limit. Returns False when the
+    caller should fall back to in-memory loading."""
+    from etl_framework.reconciliation.engine import ReconciliationEngine
+    from etl_framework.reconciliation.large_table import LargeTableReconciler
+
+    if not key_columns:
+        return False
+
+    strategy = getattr(options, "reconciliation_strategy", "in_memory") or "in_memory"
+    auto_stream_rows = int(getattr(options, "auto_stream_rows", 0) or 0)
+    reconciler = ReconciliationEngine(
+        src_engine, tgt_engine,
+        key_columns=list(key_columns),
+        exclude_columns=list(exclude_columns or []),
+        float_tolerance=float(getattr(options, "float_tolerance", 1e-9) or 1e-9),
+        null_equals_null=bool(getattr(options, "null_equals_null", True)),
+        mismatch_row_limit=sys.maxsize,
+        column_tolerances=getattr(options, "column_tolerances", None) or None,
+        datetime_tolerance_seconds=float(getattr(options, "datetime_tolerance_seconds", 0.0) or 0.0),
+        case_insensitive_columns=getattr(options, "case_insensitive_columns", None) or None,
+        whitespace_normalize_columns=getattr(options, "whitespace_normalize_columns", None) or None,
+        strategy=strategy,
+        pushdown_buckets=int(getattr(options, "pushdown_buckets", 16384) or 16384),
+        stream_batch_size=int(getattr(options, "stream_batch_size", 100_000) or 100_000),
+        duckdb_memory_limit=getattr(options, "duckdb_memory_limit", None) or None,
+        pass_rules=current_pass_rules(),
+        auto_stream_rows=auto_stream_rows,
+    )
+
+    def _emit(mismatch) -> None:
+        writer.write({
+            "test_name": test_name,
+            "key_values": mismatch.key_values,
+            "column_name": mismatch.column_name,
+            "source_value": mismatch.source_value,
+            "target_value": mismatch.target_value,
+            "mismatch_type": mismatch.mismatch_type,
+            "delta": mismatch.delta,
+            "relative_delta": mismatch.relative_delta,
+        })
+
+    if force_disk or strategy != "in_memory":
+        for mismatch in LargeTableReconciler(reconciler, match_case=match_case).stream_mismatches(
+            query, test_name, params, target_query=target_query,
+        ):
+            _emit(mismatch)
+        return True
+
+    if not any(hasattr(e, "iter_query_batches") for e in (src_engine, tgt_engine)):
+        return False
+
+    with reconciler.read_ahead(src_engine, query, params) as side_a, \
+            reconciler.read_ahead(tgt_engine, target_query or query, params) as side_b:
+        reason = side_a.why_large() or side_b.why_large()
+        if reason is not None:
+            for mismatch in LargeTableReconciler(
+                reconciler, sides=(side_a, side_b), match_case=match_case,
+            ).stream_mismatches(query, test_name, params, target_query=target_query):
+                _emit(mismatch)
+            return True
+        df_a, df_b = side_a.frame(), side_b.frame()
+        if match_case:
+            from api.services.compare_service import _align_frames
+            df_a, df_b = _align_frames(df_a, df_b, key_columns)
+    _write_tabular_differences(
+        df_a, df_b,
+        key_columns=key_columns,
+        exclude_columns=exclude_columns,
+        options=options,
+        test_name=test_name,
+        writer=writer,
+    )
+    return True
 
 
 def _write_tabular_differences(

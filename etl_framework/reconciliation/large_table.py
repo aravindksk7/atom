@@ -39,7 +39,7 @@ from etl_framework.reconciliation.backends.duckdb_backend import (
     HUGE_INTEGERS, DuckDBBackend, duckdb_type_kind, physical_names, register_frame,
 )
 from etl_framework.reconciliation.compare_memory import (
-    SMALLEST_UNIT, processors_available, run_with_memory, set_limits, spill_root, total_memory,
+    SMALLEST_UNIT, processors_available, reserve, run_with_memory, set_limits, spill_root, total_memory,
 )
 from etl_framework.reconciliation.compare_utils import build_mismatch_summary
 from etl_framework.reconciliation.models import MismatchRecord, ReconciliationResult
@@ -502,8 +502,149 @@ class LargeTableReconciler:
         literal = since_utc.astimezone(timezone.utc).isoformat()
         return f" WHERE {self._col(col)} IS NULL OR CAST({self._col(col)} AS TIMESTAMPTZ) >= TIMESTAMPTZ '{literal}'"
 
-    def _compare(self, con, src: _Side, tgt: _Side, common: list[str]):
-        self._warn_duplicates(con)
+    def stream_mismatches(
+        self,
+        query: str,
+        query_name: str,
+        params: dict | None,
+        target_query: str | None = None,
+    ):
+        """Stream all mismatches (uncapped) for full difference exports without
+        loading either table into pandas memory."""
+        self._params = params
+        workdir = tempfile.mkdtemp(prefix="atom-recon-", dir=self._e._spill_dir or spill_root())
+        con = duckdb.connect(os.path.join(workdir, "recon.duckdb"))
+        try:
+            self._configure(con, workdir)
+            src_engine, tgt_engine = self._sides or (self._e._source_engine, self._e._target_engine)
+            src = _Side("source", src_engine, SRC_REL, SRC_MARKER, query=query)
+            tgt = _Side("target", tgt_engine, TGT_REL, TGT_MARKER, query=target_query or query)
+
+            strategy = "streaming" if self._sides else self._e._strategy
+            if strategy != "streaming" and self._e._pass_rules.needs_every_row:
+                strategy = "streaming"
+
+            common: list[str] | None = None
+            if strategy in ("pushdown", "auto"):
+                try:
+                    prepared = self._prepare_pushdown(con, src, tgt, query_name, params)
+                except PushdownUnavailable as exc:
+                    log = logger.warning if strategy == "pushdown" else logger.info
+                    log("Reconciliation '%s' export: pushdown unavailable (%s); streaming instead.", query_name, exc)
+                else:
+                    if prepared is None:
+                        return
+                    common, fetch_for = prepared
+                    self._load_sides(con, workdir, src, tgt, fetch_for)
+            if common is None:
+                self._load_sides(con, workdir, src, tgt, lambda side: (side.query, None))
+                _, common = self._schema(src, tgt, query_name)
+
+            self._create_views(con, src, tgt, common)
+            backend, kinds = self._build_backend_and_kinds(con, common)
+            with reserve(self._e._duckdb_memory_limit) as share:
+                set_limits(con, share.memory, share.threads)
+                yield from backend.stream_relation_mismatches(
+                    con, SRC_REL, TGT_REL,
+                    source_columns=common, target_columns=common,
+                    src_marker=SRC_MARKER, tgt_marker=TGT_MARKER,
+                    kinds=kinds, names=self._names,
+                )
+        finally:
+            con.close()
+            shutil.rmtree(workdir, ignore_errors=True)
+
+    def _prepare_pushdown(self, con, src, tgt, query_name, params):
+        dialects = {side.label: pd_sql.engine_dialect(side.engine) for side in (src, tgt)}
+        unsupported = {k: v for k, v in dialects.items() if v not in pd_sql.SUPPORTED_DIALECTS}
+        if unsupported:
+            raise PushdownUnavailable(f"unsupported database dialect(s): {unsupported}")
+
+        try:
+            described = _parallel(
+                lambda side: self._describe(side, dialects[side.label], side.query, params), [src, tgt],
+            )
+        except Exception as exc:
+            raise PushdownUnavailable(f"could not read the query's columns: {exc}") from exc
+        src_cols = {c.name: c for c in described[0] if not self._e._is_excluded_column(c.name)}
+        tgt.rename = _case_alignment(list(src_cols), [c.name for c in described[1]])
+        tgt_cols = {}
+        for c in described[1]:
+            if self._e._is_excluded_column(c.name):
+                continue
+            aligned = tgt.rename.get(c.name, c.name)
+            tgt_cols[aligned] = pd_sql.ColumnInfo(aligned, c.db_name, c.kind)
+        self._e._validate_schemas(
+            pd.DataFrame(columns=list(src_cols)), pd.DataFrame(columns=list(tgt_cols)), query_name,
+        )
+        common = [name for name in src_cols if name in tgt_cols]
+        keys = list(self._e._key_columns)
+        missing_keys = [k for k in keys if k not in common]
+        if missing_keys:
+            raise KeyError(f"key column(s) {missing_keys} not in both sides of '{query_name}'")
+        for name in common:
+            src_cols[name], tgt_cols[name] = pd_sql.align_kinds(src_cols[name], tgt_cols[name])
+            for side_cols, label in ((src_cols, "source"), (tgt_cols, "target")):
+                if side_cols[name].kind == pd_sql.UNSUPPORTED:
+                    raise PushdownUnavailable(f"{label} column {name!r} has a type pushdown cannot hash")
+        text_options = self._e._case_insensitive_columns | self._e._whitespace_normalize_columns | {
+            name for name in common if self._e._pass_rules.uses_column(name)
+        }
+        hashed = frozenset(
+            name for name in common
+            if name not in keys
+            and (src_cols[name].kind == pd_sql.BINARY or tgt_cols[name].kind == pd_sql.BINARY
+                 or (name not in text_options
+                     and src_cols[name].kind in pd_sql.HASHED_KINDS
+                     and tgt_cols[name].kind in pd_sql.HASHED_KINDS))
+        )
+        values = [name for name in common if name not in keys]
+        scale = pd_sql.numeric_scale_for_tolerance(self._smallest_tolerance())
+        buckets = self._e._pushdown_buckets
+        layout = {
+            "source": ([src_cols[k] for k in keys], [src_cols[v] for v in values], [src_cols[c] for c in common]),
+            "target": ([tgt_cols[k] for k in keys], [tgt_cols[v] for v in values], [tgt_cols[c] for c in common]),
+        }
+
+        def summarise(side: _Side) -> _Summary:
+            key_info, value_info, _ = layout[side.label]
+            dialect = dialects[side.label]
+            sql = pd_sql.summary_query(dialect, side.query, key_info, value_info, buckets, scale)
+            frame = _execute(side.engine, sql, params)
+            frame.columns = [str(c).lower() for c in frame.columns]
+            return _Summary({
+                int(row.bucket): (int(row.row_count), int(row.hash_a or 0), int(row.hash_b or 0))
+                for row in frame.itertuples(index=False)
+            })
+
+        try:
+            src_summary, tgt_summary = _parallel(summarise, [src, tgt])
+        except Exception as exc:
+            hint = ""
+            if "DBMS_CRYPTO" in str(exc).upper():
+                hint = (" (hashing BLOB/CLOB columns on Oracle needs "
+                        "GRANT EXECUTE ON SYS.DBMS_CRYPTO to the connecting user)")
+            raise PushdownUnavailable(f"bucket summary query failed{hint}: {exc}") from exc
+
+        all_buckets = set(src_summary.buckets) | set(tgt_summary.buckets)
+        differing = sorted(
+            b for b in all_buckets if src_summary.buckets.get(b) != tgt_summary.buckets.get(b)
+        )
+        if not differing:
+            return None
+        only = differing if len(differing) <= MAX_SERVER_SIDE_BUCKETS else None
+        wanted = set(differing)
+
+        def fetch_for(side: _Side) -> tuple[str, set[int] | None]:
+            key_info, _, all_info = layout[side.label]
+            sql = pd_sql.fetch_query(
+                dialects[side.label], side.query, all_info, key_info, buckets, scale, only, hashed,
+            )
+            return sql, (None if only else wanted)
+
+        return common, fetch_for
+
+    def _build_backend_and_kinds(self, con, common: list[str]):
         types = {row[0]: row[1] for row in con.execute(f"DESCRIBE {SRC_REL}").fetchall()}
         types = {c: types.get(self._names[c], "") for c in common}
         kinds = {c: duckdb_type_kind(types[c]) for c in common}
@@ -521,6 +662,11 @@ class LargeTableReconciler:
             )
         else:
             backend = DuckDBBackend(key_columns=list(self._e._key_columns), **options)
+        return backend, kinds
+
+    def _compare(self, con, src: _Side, tgt: _Side, common: list[str]):
+        self._warn_duplicates(con)
+        backend, kinds = self._build_backend_and_kinds(con, common)
         result = backend.compare_relations(
             con, SRC_REL, TGT_REL,
             source_columns=common, target_columns=common,

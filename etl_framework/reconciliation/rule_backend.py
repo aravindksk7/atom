@@ -11,7 +11,9 @@ samples are read together and never with one statement per rule.
 """
 from __future__ import annotations
 
+from collections.abc import Iterator
 import dataclasses
+import sys
 from typing import Any
 
 import duckdb
@@ -71,11 +73,7 @@ class RuleBackend(DuckDBBackend):
         finally:
             con.close()
 
-    def compare_relations(
-        self, con, src_rel, tgt_rel, *, source_columns, target_columns, src_marker, tgt_marker, kinds, names=None,
-    ) -> BackendCompareResult:
-        """As in the base class. The kind ``integer`` stands for whole numbers
-        that pandas would turn into floats when a row is missing in source."""
+    def _prepare_relations(self, con, src_rel, tgt_rel, *, source_columns, target_columns, src_marker, tgt_marker, kinds, names=None):
         self._names = names or {}
         _keep_shared_conversions(con)
         summary = self._rules.empty_summary()
@@ -100,7 +98,6 @@ class RuleBackend(DuckDBBackend):
             if c not in self._key_columns and c in target_set and c not in (src_marker, tgt_marker)
         ]
         self._value_names = {str(c) for c in value_columns}
-        # The caller looks segments up by key, which fails for a cleaned key.
         self._segment_cells = {}
         if cleaned["source"]:
             positions = {**{str(k): f"__key_{{}}_{i}" for i, k in enumerate(self._key_columns)},
@@ -112,8 +109,6 @@ class RuleBackend(DuckDBBackend):
         row_status = self._row_status(columns, warnings)
         checked, shared, statuses = [], [], []
         self._can_violate: set[int] = set()
-        # pandas turns whole numbers with a blank among them into 5.0, so
-        # samples read them as text.
         self._sample_cells = [
             ", ".join(
                 f"CAST(__{side}_{i} AS VARCHAR)" if "INT" in types.get(str(c), "").upper() else f"__{side}_{i}"
@@ -139,7 +134,86 @@ class RuleBackend(DuckDBBackend):
             f"converted AS (SELECT {', '.join(['*', *shared])} FROM checked), "
             f"flagged AS (SELECT {', '.join(['*', f'{row_status} AS {_ROW_STATUS}', *statuses])} FROM converted) "
         )
+        return flagged, value_columns, summary
+
+    def compare_relations(
+        self, con, src_rel, tgt_rel, *, source_columns, target_columns, src_marker, tgt_marker, kinds, names=None,
+    ) -> BackendCompareResult:
+        """As in the base class. The kind ``integer`` stands for whole numbers
+        that pandas would turn into floats when a row is missing in source."""
+        flagged, value_columns, summary = self._prepare_relations(
+            con, src_rel, tgt_rel, source_columns=source_columns, target_columns=target_columns,
+            src_marker=src_marker, tgt_marker=tgt_marker, kinds=kinds, names=names,
+        )
         return self._collect(con, flagged, value_columns, summary)
+
+    def stream_relation_mismatches(
+        self, con, src_rel, tgt_rel, *, source_columns, target_columns, src_marker, tgt_marker, kinds, names=None,
+        vectors_per_chunk: int = 4,
+    ) -> Iterator[MismatchRecord]:
+        """Stream all un-passed mismatches (including rule violations) in bounded chunks."""
+        old_limit = self._mismatch_row_limit
+        self._mismatch_row_limit = sys.maxsize
+        try:
+            flagged, value_columns, summary = self._prepare_relations(
+                con, src_rel, tgt_rel, source_columns=source_columns, target_columns=target_columns,
+                src_marker=src_marker, tgt_marker=tgt_marker, kinds=kinds, names=names,
+            )
+            missing_tgt, missing_src, left, _ = self._read_counts(con, flagged, value_columns, summary)
+            value_counts_by_col = {str(value_columns[i]): n for i, n in left.items()}
+            materialize = self._should_materialize(missing_tgt, missing_src, value_counts_by_col)
+            if materialize:
+                predicates: list[str] = []
+                if missing_tgt > 0 or missing_src > 0:
+                    predicates.append(f"({_ROW_STATUS} = -1)")
+                for idx in range(len(value_columns)):
+                    if left.get(idx, 0) > 0:
+                        predicates.append(f"__status_{idx} = -1")
+                if predicates:
+                    con.execute(
+                        f"CREATE OR REPLACE TEMP TABLE {_DIFF_TABLE} AS "
+                        f"{flagged} SELECT * FROM flagged WHERE {' OR '.join(predicates)}"
+                    )
+                else:
+                    materialize = False
+            try:
+                prefix = "" if materialize else flagged
+                rel = _DIFF_TABLE if materialize else "flagged"
+                keys = ", ".join(f"__key_{i}" for i in range(len(self._key_columns)))
+                segments = "".join(
+                    f", {cell.format(side)}" for cell in self._segment_cells.values() for side in ("src", "tgt")
+                )
+                for count, side, kind, shown in (
+                    (missing_tgt, "NOT __in_tgt__", "missing_in_target", ("present", "missing")),
+                    (missing_src, "NOT __in_src__", "missing_in_source", ("missing", "present")),
+                ):
+                    if not count:
+                        continue
+                    sql = f"{prefix} SELECT {keys}{segments} FROM {rel} WHERE {side} AND {_ROW_STATUS} = -1"
+                    for row in self._iter_rows(con, sql, vectors_per_chunk=vectors_per_chunk):
+                        yield MismatchRecord(
+                            dict(zip(self._key_columns, row)), "<row>", shown[0], shown[1], kind,
+                            segment_values=self._segments(row, kind != "missing_in_source"),
+                        )
+                for idx, column in enumerate(value_columns):
+                    if not left.get(idx):
+                        continue
+                    sql = (f"{prefix} SELECT {keys}{segments}, __src_{idx}, __tgt_{idx}, __differs_{idx} FROM {rel} "
+                           f"WHERE __status_{idx} = -1")
+                    for row in self._iter_rows(con, sql, vectors_per_chunk=vectors_per_chunk):
+                        source, target, differs = row[-3:]
+                        delta, relative = _deltas(source, target)
+                        yield MismatchRecord(
+                            key_values=dict(zip(self._key_columns, row)), column_name=column,
+                            source_value=source, target_value=target,
+                            mismatch_type="value_diff" if differs else RULE_VIOLATION,
+                            delta=delta, relative_delta=relative, segment_values=self._segments(row, True),
+                        )
+            finally:
+                if materialize:
+                    con.execute(f"DROP TABLE IF EXISTS {_DIFF_TABLE}")
+        finally:
+            self._mismatch_row_limit = old_limit
 
     # ------------------------------------------------------------------
     # Building the query
@@ -338,7 +412,7 @@ class RuleBackend(DuckDBBackend):
     # Reading the result
     # ------------------------------------------------------------------
 
-    def _collect(self, con, flagged: str, value_columns, summary) -> BackendCompareResult:
+    def _read_counts(self, con, flagged: str, value_columns, summary) -> tuple[int, int, dict[int, int], int]:
         rules = self._rules.rules
         selects = [
             "COUNT(*) FILTER (WHERE __in_src__ AND __in_tgt__)",
@@ -383,6 +457,10 @@ class RuleBackend(DuckDBBackend):
                     entry["passed_values"] += count
                     entry["by_column"][str(column)] = count
         summary["violations"] += sum(int(v or 0) for v in values)
+        return missing_tgt, missing_src, left, matched
+
+    def _collect(self, con, flagged: str, value_columns, summary) -> BackendCompareResult:
+        missing_tgt, missing_src, left, matched = self._read_counts(con, flagged, value_columns, summary)
 
         value_count = sum(left.values())
         total_passed = summary["total_passed"]

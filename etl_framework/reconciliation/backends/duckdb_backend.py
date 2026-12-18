@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import timedelta
+import sys
 
 import pandas as pd
 
@@ -447,6 +449,124 @@ class DuckDBBackend:
 
         null_match = both_null if self._null_equals_null else "FALSE"
         return f"NOT ({null_match} OR ({neither_null} AND ({equal})))"
+
+    def stream_relation_mismatches(
+        self,
+        con,
+        src_rel: str,
+        tgt_rel: str,
+        *,
+        source_columns: list,
+        target_columns: list,
+        src_marker: str,
+        tgt_marker: str,
+        kinds: dict[str, str],
+        names: dict[str, str] | None = None,
+        vectors_per_chunk: int = 4,
+    ) -> Iterator[MismatchRecord]:
+        """Stream all mismatches from two relations in bounded chunks without
+        capping at ``mismatch_row_limit`` or buffering a full Python list."""
+        self._names = names or {}
+        old_limit = self._mismatch_row_limit
+        self._mismatch_row_limit = sys.maxsize
+        try:
+            join_sql, key_aliases, value_specs = self._build_join_query(
+                source_columns,
+                target_columns,
+                src_marker,
+                tgt_marker,
+                src_rel,
+                tgt_rel,
+            )
+            _, mit_count, mis_count, value_count, value_counts_by_column = self._fetch_counts(
+                con, join_sql, value_specs, kinds,
+            )
+            if mit_count == 0 and mis_count == 0 and value_count == 0:
+                return
+            materialize = self._should_materialize(mit_count, mis_count, value_counts_by_column)
+            source_rel = _DIFF_TABLE if materialize else None
+            if materialize:
+                predicates: list[str] = []
+                if mit_count > 0 or mis_count > 0:
+                    predicates.append("NOT (__in_src__ AND __in_tgt__)")
+                for col, src_alias, tgt_alias in value_specs:
+                    if value_counts_by_column.get(str(col), 0) > 0:
+                        cond = self._mismatch_condition(src_alias, tgt_alias, kinds.get(str(col), "other"), col)
+                        predicates.append(f"(__in_src__ AND __in_tgt__ AND {cond})")
+                con.execute(
+                    f"CREATE OR REPLACE TEMP TABLE {_DIFF_TABLE} AS "
+                    f"WITH joined AS ({join_sql}) SELECT * FROM joined WHERE {' OR '.join(predicates)}"
+                )
+            try:
+                key_select = ", ".join(self._q(alias) for alias in key_aliases)
+                key_count = len(key_aliases)
+                for count, cond, mtype, sv, tv in (
+                    (mit_count, "__in_src__ AND NOT __in_tgt__", "missing_in_target", "present", "missing"),
+                    (mis_count, "NOT __in_src__ AND __in_tgt__", "missing_in_source", "missing", "present"),
+                ):
+                    if count <= 0:
+                        continue
+                    sql = (
+                        f"SELECT {key_select} FROM {source_rel} WHERE {cond}"
+                        if source_rel
+                        else f"WITH joined AS ({join_sql}) SELECT {key_select} FROM joined WHERE {cond}"
+                    )
+                    for row in self._iter_rows(con, sql, vectors_per_chunk=vectors_per_chunk):
+                        yield MismatchRecord(
+                            key_values=dict(zip(self._key_columns, row)),
+                            column_name="<row>",
+                            source_value=sv,
+                            target_value=tv,
+                            mismatch_type=mtype,
+                        )
+                for col, src_alias, tgt_alias in value_specs:
+                    if not value_counts_by_column.get(str(col), 0):
+                        continue
+                    condition = self._mismatch_condition(src_alias, tgt_alias, kinds.get(str(col), "other"), col)
+                    sql = (
+                        f"SELECT {key_select}, {self._q(src_alias)}, {self._q(tgt_alias)} "
+                        f"FROM {source_rel} WHERE __in_src__ AND __in_tgt__ AND {condition}"
+                        if source_rel
+                        else f"WITH joined AS ({join_sql}) SELECT {key_select}, {self._q(src_alias)}, {self._q(tgt_alias)} "
+                        f"FROM joined WHERE __in_src__ AND __in_tgt__ AND {condition}"
+                    )
+                    for row in self._iter_rows(con, sql, vectors_per_chunk=vectors_per_chunk):
+                        source_value, target_value = row[key_count], row[key_count + 1]
+                        delta, relative_delta = _deltas(source_value, target_value)
+                        yield MismatchRecord(
+                            key_values=dict(zip(self._key_columns, row[:key_count])),
+                            column_name=col,
+                            source_value=source_value,
+                            target_value=target_value,
+                            mismatch_type="value_diff",
+                            delta=delta,
+                            relative_delta=relative_delta,
+                        )
+            finally:
+                if materialize:
+                    con.execute(f"DROP TABLE IF EXISTS {_DIFF_TABLE}")
+        finally:
+            self._mismatch_row_limit = old_limit
+
+    @staticmethod
+    def _iter_rows(con, sql: str, *, vectors_per_chunk: int = 4) -> Iterator[tuple]:
+        """Yield rows in bounded pandas chunks without calling ``fetchall``
+        (which requires pytz for TIMESTAMPTZ). Preserves >64-bit integers."""
+        result = con.execute(sql)
+        huge = [i for i, column in enumerate(result.description) if str(column[1]) in HUGE_INTEGERS]
+        if huge:
+            result.close()
+            aliases = [f"c{i}" for i in range(len(result.description))]
+            cells = ", ".join(f"CAST({a} AS VARCHAR) AS {a}" if i in huge else a for i, a in enumerate(aliases))
+            result = con.execute(f"SELECT {cells} FROM ({sql}) AS r({', '.join(aliases)})")
+        while True:
+            frame = result.fetch_df_chunk(vectors_per_chunk)
+            if frame is None or frame.empty:
+                break
+            frame = frame.astype(object).where(frame.notna(), None)
+            for i in huge:
+                frame[f"c{i}"] = pd.Series([None if v is None else int(v) for v in frame[f"c{i}"]], dtype=object)
+            yield from frame.itertuples(index=False, name=None)
 
     @staticmethod
     def _rows(con, sql: str) -> list[tuple]:
