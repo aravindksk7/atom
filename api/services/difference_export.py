@@ -1496,9 +1496,11 @@ def _write_streaming_differences(
     if not any(hasattr(e, "iter_query_batches") for e in (src_engine, tgt_engine)):
         return False
 
+    from etl_framework.reconciliation.read_ahead import can_read_in_parallel, probe_pair
+
     with reconciler.read_ahead(src_engine, query, params) as side_a, \
             reconciler.read_ahead(tgt_engine, target_query or query, params) as side_b:
-        reason = side_a.why_large() or side_b.why_large()
+        reason = probe_pair(side_a, side_b, allow_parallel=can_read_in_parallel(src_engine, tgt_engine))
         if reason is not None:
             for mismatch in LargeTableReconciler(
                 reconciler, sides=(side_a, side_b), match_case=match_case,

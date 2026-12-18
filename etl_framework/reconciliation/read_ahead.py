@@ -7,13 +7,71 @@ so nothing is read twice and the whole result is never in memory.
 from __future__ import annotations
 
 from collections import deque
-from typing import Any, Iterator
+from concurrent.futures import ThreadPoolExecutor
+import threading
+from typing import Any, Callable, Iterator, TypeVar
 
 import pandas as pd
 
 from etl_framework.reconciliation.compare_memory import MB, memory_available
 
 _SAMPLE_ROWS = 1000
+_T = TypeVar("_T")
+
+
+def can_read_in_parallel(engine_a: Any, engine_b: Any) -> bool:
+    """Return False when both engines share a SQLAlchemy pool that cannot lend
+    two connections concurrently (e.g., ``StaticPool`` or ``pool_size=1, max_overflow=0``)."""
+    sa_a = getattr(engine_a, "_engine", None)
+    sa_b = getattr(engine_b, "_engine", None)
+    if sa_a is not None and sa_b is not None:
+        pool_a = getattr(sa_a, "pool", None)
+        pool_b = getattr(sa_b, "pool", None)
+        if pool_a is not None and pool_a is pool_b:
+            if type(pool_a).__name__ == "StaticPool":
+                return False
+            size_attr = getattr(pool_a, "size", None)
+            size = int(size_attr()) if callable(size_attr) else 0
+            overflow = int(getattr(pool_a, "_max_overflow", 0))
+            if overflow >= 0 and size + overflow < 2:
+                return False
+    return True
+
+
+def read_pair(
+    fn_a: Callable[[], _T],
+    fn_b: Callable[[], _T],
+    *,
+    allow_parallel: bool = True,
+) -> tuple[_T, _T]:
+    """Run two independent reads concurrently when allowed; re-raise the first failure."""
+    if not allow_parallel:
+        return fn_a(), fn_b()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fut_a = pool.submit(fn_a)
+        fut_b = pool.submit(fn_b)
+        return fut_a.result(), fut_b.result()
+
+
+def probe_pair(side_a: "ReadAhead", side_b: "ReadAhead", *, allow_parallel: bool = True) -> str | None:
+    """Probe both ReadAhead sides (concurrently when safe). As soon as either
+    side exceeds its row or byte limit (or raises), ``stop_event`` signals the
+    sibling to stop buffering and keep its cursor open for on-disk streaming."""
+    if not allow_parallel:
+        return side_a.why_large() or side_b.why_large()
+    stop = threading.Event()
+    side_a._stop_event = stop
+    side_b._stop_event = stop
+
+    def _run(side: "ReadAhead") -> str | None:
+        try:
+            return side.why_large()
+        except Exception:
+            stop.set()
+            raise
+
+    res_a, res_b = read_pair(lambda: _run(side_a), lambda: _run(side_b), allow_parallel=True)
+    return res_a or res_b
 
 
 def default_byte_limit() -> int:
@@ -32,13 +90,24 @@ class ReadAhead:
     """One side of a comparison. ``iter_query_batches`` makes it usable as the
     engine of the on-disk comparison."""
 
-    def __init__(self, engine, query: str, params: dict | None, *, batch_rows: int, max_rows: int, max_bytes: int):
+    def __init__(
+        self,
+        engine,
+        query: str,
+        params: dict | None,
+        *,
+        batch_rows: int,
+        max_rows: int,
+        max_bytes: int,
+        stop_event: threading.Event | None = None,
+    ):
         self._engine = engine
         self._query = query
         self._params = params
         self._batch_rows = batch_rows
         self._max_rows = max_rows
         self._max_bytes = max_bytes
+        self._stop_event = stop_event
         self._read: deque[pd.DataFrame] = deque()
         self._rest: Iterator[pd.DataFrame] | None = None
         self._env = getattr(engine, "_env", None)
@@ -60,9 +129,15 @@ class ReadAhead:
             rows += len(batch)
             size += _size(batch)
             if rows > self._max_rows:
+                if self._stop_event is not None:
+                    self._stop_event.set()
                 return f"more than {self._max_rows:,} rows"
             if size > self._max_bytes:
+                if self._stop_event is not None:
+                    self._stop_event.set()
                 return f"more than {self._max_bytes // MB:,} MB of data"
+            if self._stop_event is not None and self._stop_event.is_set():
+                return None
         return None
 
     def frame(self) -> pd.DataFrame:

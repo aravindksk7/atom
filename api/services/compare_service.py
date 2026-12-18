@@ -43,6 +43,7 @@ from etl_framework.bo_layout.align import align_column_case as _align_column_cas
 from etl_framework.reconciliation.chunker import load_in_chunks
 from etl_framework.reconciliation.data_sources import extract_data_source
 from etl_framework.reconciliation.engine import ReconciliationEngine
+from etl_framework.reconciliation.read_ahead import can_read_in_parallel, probe_pair, read_pair
 from etl_framework.repository.models import TestResult
 from etl_framework.repository.repository import ConfigRepository, RunRepository
 from etl_framework.reporting.metrics import MetricsWriter
@@ -1089,7 +1090,7 @@ class CompareService:
             )
             with reconciler.read_ahead(engine_a, req.query_a, None) as side_a, \
                     reconciler.read_ahead(engine_b, req.query_b, None) as side_b:
-                reason = side_a.why_large() or side_b.why_large()
+                reason = probe_pair(side_a, side_b, allow_parallel=can_read_in_parallel(engine_a, engine_b))
                 if reason is None:
                     return None, _align_frames(side_a.frame(), side_b.frame(), keys)
                 name = req.label_a or "sql_comparison"
@@ -1164,8 +1165,11 @@ class CompareService:
         engine_a, engine_b = self._sql_engines(req)
         key_cols = req.key_columns or []
         try:
-            df_a = _load_in_chunks(engine_a, req.query_a, key_cols, req.chunk_size)
-            df_b = _load_in_chunks(engine_b, req.query_b, key_cols, req.chunk_size)
+            df_a, df_b = read_pair(
+                lambda: _load_in_chunks(engine_a, req.query_a, key_cols, req.chunk_size),
+                lambda: _load_in_chunks(engine_b, req.query_b, key_cols, req.chunk_size),
+                allow_parallel=can_read_in_parallel(engine_a, engine_b),
+            )
         finally:
             engine_a.dispose()
             engine_b.dispose()
@@ -1219,8 +1223,11 @@ class CompareService:
         result. The endpoint keeps its own per-test persistence in
         run_recon_file_compare().
         """
-        stats_a = self._load_recon_source(req, "a")
-        stats_b = self._load_recon_source(req, "b")
+        stats_a, stats_b = read_pair(
+            lambda: self._load_recon_source(req, "a"),
+            lambda: self._load_recon_source(req, "b"),
+            allow_parallel=not (req.stored_run_id or req.stored_run_id_b),
+        )
         if self._require_matching_recon_kinds(stats_a, stats_b):
             return self._tabular_file_result(req, stats_a, stats_b)
         pairs = _compare_report_stats(stats_a, stats_b, req.label_a, req.label_b)
@@ -1787,11 +1794,12 @@ class CompareService:
     def _load_matrix_frames(self, req: MatrixCompareRequest) -> tuple["pd.DataFrame", "pd.DataFrame"]:
         spec_a = req.source_a.model_dump() if hasattr(req.source_a, "model_dump") else req.source_a
         spec_b = req.source_b.model_dump() if hasattr(req.source_b, "model_dump") else req.source_b
-        return _keep_long_decimals_exact(
-            extract_data_source(self._resolve_source_spec(spec_a)),
-            extract_data_source(self._resolve_source_spec(spec_b)),
-            req.numeric_tolerance,
+        df_a, df_b = read_pair(
+            lambda: extract_data_source(self._resolve_source_spec(spec_a)),
+            lambda: extract_data_source(self._resolve_source_spec(spec_b)),
+            allow_parallel=not (spec_a.get("config_id") is not None and spec_b.get("config_id") is not None),
         )
+        return _keep_long_decimals_exact(df_a, df_b, req.numeric_tolerance)
 
     def compare_matrix(self, req: MatrixCompareRequest) -> "ReconciliationResult":
         """Execute matrix comparison between source_a and source_b and return result."""

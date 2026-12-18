@@ -21,7 +21,9 @@ from etl_framework.reconciliation.models import MismatchRecord, ReconciliationRe
 from etl_framework.reconciliation.normalizer import TypeNormalizer
 from etl_framework.reconciliation.pass_rules import ActiveRules, current_pass_rules
 from etl_framework.reconciliation.pushdown_sql import engine_dialect
-from etl_framework.reconciliation.read_ahead import ReadAhead, default_batch_rows, default_byte_limit
+from etl_framework.reconciliation.read_ahead import (
+    ReadAhead, can_read_in_parallel, default_batch_rows, default_byte_limit, probe_pair, read_pair,
+)
 from etl_framework.runner.state import TestStatus
 from etl_framework.utils.tracing import span as _span
 
@@ -181,7 +183,10 @@ class ReconciliationEngine:
             if self._may_switch:
                 with self.read_ahead(self._source_engine, query, params) as source, \
                         self.read_ahead(self._target_engine, target_query, params) as target:
-                    reason = source.why_large() or target.why_large()
+                    reason = probe_pair(
+                        source, target,
+                        allow_parallel=can_read_in_parallel(self._source_engine, self._target_engine),
+                    )
                     if reason:
                         try:
                             result = self.reconcile_on_disk(source, target, query, query_name, params, reason)
@@ -197,11 +202,17 @@ class ReconciliationEngine:
                         df_target = self._normalizer.normalize(target.frame())
 
             if df_source is None:
-                df_source, df_target = (
-                    load_in_chunks(
-                        engine, side_query, self._key_columns, self._chunk_size, params, self._normalizer.normalize,
-                    ) if self._chunk_size > 0 else self._normalizer.normalize(engine.execute_query(side_query, params))
-                    for engine, side_query in ((self._source_engine, query), (self._target_engine, target_query))
+                def _load(engine, side_query):
+                    if self._chunk_size > 0:
+                        return load_in_chunks(
+                            engine, side_query, self._key_columns, self._chunk_size, params, self._normalizer.normalize,
+                        )
+                    return self._normalizer.normalize(engine.execute_query(side_query, params))
+
+                df_source, df_target = read_pair(
+                    lambda: _load(self._source_engine, query),
+                    lambda: _load(self._target_engine, target_query),
+                    allow_parallel=can_read_in_parallel(self._source_engine, self._target_engine),
                 )
 
             self.last_source_frame = df_source
