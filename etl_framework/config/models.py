@@ -12,6 +12,7 @@ SECRET_FIELDS = frozenset({
     "api_key", "bearer_token", "basic_password", "sap_bo_logon_token",
     "secret_access_key", "session_token",
     "aws_secret_access_key", "aws_session_token",
+    "airflow_password", "airflow_token", "gcp_credentials_json",
 })
 
 DbType = Literal["mssql", "netezza", "oracle", "postgresql", "aurora_postgresql"]
@@ -28,8 +29,16 @@ def _validate_sslmode(value: str) -> str:
     return value
 
 
+def _null_secrets_as_empty(data: Any) -> Any:
+    """A bundle export leaves secrets out as null; read that as "not set"."""
+    if not isinstance(data, dict):
+        return data
+    return {k: "" if v is None and k in SECRET_FIELDS else v for k, v in data.items()}
+
+
 class EnvironmentConfig(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    # Validation errors reach API responses and logs: never quote the settings.
+    model_config = ConfigDict(str_strip_whitespace=True, hide_input_in_errors=True)
 
     name: str = ""
     db_type: DbType = "mssql"
@@ -78,10 +87,27 @@ class EnvironmentConfig(BaseModel):
     aws_session_token: str = ""
     aws_endpoint_url: str = ""
     aws_verify_ssl: bool = True
+    airflow_auth: Literal["", "basic", "bearer", "jwt", "google", "mwaa"] = ""
+    airflow_url: str = ""
+    airflow_username: str = ""
+    airflow_password: str = ""
+    airflow_token: str = ""
+    airflow_api_version: Literal["", "v1", "v2"] = ""
+    mwaa_environment: str = ""
+    composer_environment: str = ""
+    gcp_auth: Literal["adc", "credentials_json", "anonymous"] = "adc"
+    gcp_project: str = ""
+    gcp_location: str = ""
+    gcp_credentials_json: str = ""
+    gcp_impersonate_service_account: str = ""
+    gcp_storage_endpoint_url: str = ""
+    gcp_bigquery_endpoint_url: str = ""
+    gcp_max_bytes_billed: int = 10737418240
 
     @model_validator(mode="before")
     @classmethod
     def set_db_type_defaults(cls, data: Any) -> Any:
+        data = _null_secrets_as_empty(data)
         if isinstance(data, dict):
             if data.get("db_type") == "netezza":
                 if "db_port" not in data or data.get("db_port") == 1433:
@@ -188,6 +214,13 @@ class EnvironmentConfig(BaseModel):
             raise ValueError(f"must be >= 0, got {v}")
         return v
 
+    @field_validator("gcp_max_bytes_billed")
+    @classmethod
+    def validate_gcp_max_bytes_billed(cls, v: int) -> int:
+        if v <= 0:
+            raise ValueError(f"must be > 0, got {v}")
+        return v
+
 
 class ConnectionEntry(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
@@ -232,7 +265,12 @@ def resolve_connection(
 
 
 class ApiEndpointEntry(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, hide_input_in_errors=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def accept_null_secrets(cls, data: Any) -> Any:
+        return _null_secrets_as_empty(data)
 
     name: str = ""
     base_url: str = ""

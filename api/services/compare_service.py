@@ -5,11 +5,13 @@ import base64
 import os
 import re
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from decimal import Context, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Sequence
 
 import duckdb
+import numpy as np
 import pandas as pd
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
@@ -59,6 +61,157 @@ logger = logging.getLogger("api.services.compare_service")
 
 _SENTINEL_QUERY = "__file_source__"
 _BARE_TABLE_NAME = re.compile(r"[A-Za-z_][\w$#]*(\.[A-Za-z_][\w$#]*)*")
+_BQ_BARE_TABLE_NAME = re.compile(r"[A-Za-z_][\w$-]*(?:\.[A-Za-z_][\w$-]*)*")
+MATRIX_MAX_ROWS = 1_000_000
+
+
+def _expand_bare_table_query(query_or_table: str, *, backtick_quote: bool = False) -> str:
+    """Convert a bare table name into ``SELECT * FROM ...`` while leaving SQL queries untouched."""
+    stripped = str(query_or_table).strip()
+    if stripped.upper() not in ("SELECT", "WITH"):
+        candidate = stripped.strip("`") if backtick_quote else stripped
+        pattern = _BQ_BARE_TABLE_NAME if backtick_quote else _BARE_TABLE_NAME
+        if candidate and pattern.fullmatch(candidate):
+            return f"SELECT * FROM `{candidate}`" if backtick_quote else f"SELECT * FROM {candidate}"
+    return stripped
+
+
+def _coerce_athena_cell(value: Any, raw_type: str | None) -> Any:
+    """Convert an Athena VarCharValue cell to a Python scalar using ColumnInfo.Type."""
+    if value is None or not isinstance(value, str):
+        return value
+    if not raw_type:
+        return value
+    base = raw_type.strip().lower().split("(", 1)[0].strip()
+    if base in ("", "varchar", "string", "char"):
+        return value
+    text_val = value.strip()
+    if text_val == "":
+        return None
+    try:
+        if base in ("integer", "int", "bigint", "smallint", "tinyint"):
+            return int(text_val)
+        if base in ("decimal", "numeric"):
+            return Decimal(text_val)
+        if base in ("double", "float", "real"):
+            return float(text_val)
+        if base == "date":
+            return date.fromisoformat(text_val)
+        if base in ("timestamp", "timestamp with time zone"):
+            return pd.Timestamp(text_val).to_pydatetime()
+        if base in ("boolean", "bool"):
+            lowered = text_val.lower()
+            if lowered in ("true", "1", "t"):
+                return True
+            if lowered in ("false", "0", "f"):
+                return False
+    except (ValueError, InvalidOperation):
+        return value
+    return value
+
+
+def _coerce_athena_rows(rows: list[dict[str, Any]], column_types: dict[str, str]) -> list[dict[str, Any]]:
+    if not column_types or not rows:
+        return rows
+    return [
+        {col: _coerce_athena_cell(val, column_types.get(col)) for col, val in row.items()}
+        for row in rows
+    ]
+
+
+def _coerce_bigquery_cell(value: Any, raw_type: str | None) -> Any:
+    """Restore DATE/DATETIME/TIMESTAMP/NUMERIC values serialized by BigQueryRunner.json_safe."""
+    if value is None or not raw_type:
+        return value
+    upper = raw_type.strip().upper()
+    try:
+        if upper == "DATE" and isinstance(value, str):
+            return date.fromisoformat(value.strip())
+        if upper in ("DATETIME", "TIMESTAMP") and isinstance(value, str):
+            return pd.Timestamp(value.strip()).to_pydatetime()
+        if upper in ("NUMERIC", "BIGNUMERIC", "DECIMAL", "BIGDECIMAL") and isinstance(value, (str, int, float)) and not isinstance(value, bool):
+            return Decimal(str(value))
+    except (ValueError, InvalidOperation):
+        return value
+    return value
+
+
+def _coerce_bigquery_rows(rows: list[dict[str, Any]], column_types: dict[str, str]) -> list[dict[str, Any]]:
+    if not column_types or not rows:
+        return rows
+    return [
+        {col: _coerce_bigquery_cell(val, column_types.get(col)) for col, val in row.items()}
+        for row in rows
+    ]
+
+
+def _rows_frame(rows: list[dict[str, Any]]) -> pd.DataFrame:
+    """``pd.DataFrame(rows)``, which turns whole numbers with a blank among them
+    into floats, without the rounding that does to long ones."""
+    df = pd.DataFrame(rows)
+    for col in df.columns:
+        if not (pd.api.types.is_float_dtype(df[col]) and (df[col].abs() >= 2**53).any()):
+            continue
+        values = [row.get(col) for row in rows]
+        if all(v is None or isinstance(v, int) for v in values):
+            df[col] = pd.array(values, dtype="Int64")
+    return df
+
+
+_MAX_DECIMAL = Context(prec=200)  # an Oracle NUMBER has up to 126 digits before its point
+
+
+def _is_exact_number(series: pd.Series) -> bool:
+    return pd.api.types.is_integer_dtype(series) or (
+        pd.api.types.is_object_dtype(series) and pd.api.types.infer_dtype(series, skipna=True) == "decimal"
+    )
+
+
+def _rounds_as_float(series: pd.Series, tolerance: float) -> bool:
+    """Would a float lose more of some value than ``tolerance`` forgives?"""
+    values = series.dropna()
+    floats = values.astype("float64").to_numpy()
+    risky = np.isfinite(floats) & (np.spacing(np.abs(floats)) > tolerance)
+    limit = Decimal(tolerance) / 2
+    return any(
+        abs(_MAX_DECIMAL.subtract(Decimal(repr(float(f))), v if isinstance(v, Decimal) else Decimal(int(v)))) > limit
+        for f, v in zip(floats[risky], values[risky])
+    )
+
+
+def _keep_long_decimals_exact(
+    df_a: pd.DataFrame, df_b: pd.DataFrame, numeric_tolerance: float,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Comparison reads decimals as floats, which hold about 16 digits. Where
+    that would hide a difference, give both sides the same exact text instead.
+
+    Not with a tolerance of the user's own: text cannot be nearly equal. The
+    built-in one is kept by rounding to its nine places.
+    """
+    if numeric_tolerance > 0 or not (df_a.columns.is_unique and df_b.columns.is_unique):
+        return df_a, df_b
+    step = Decimal("1e-9")
+
+    def text(value: Any) -> str | None:
+        if pd.isna(value):
+            return None
+        exact = value if isinstance(value, Decimal) else Decimal(int(value))
+        if not exact.is_finite():
+            return str(exact)
+        exact = _MAX_DECIMAL.normalize(_MAX_DECIMAL.quantize(exact, step))
+        return format(exact or Decimal(0), "f")  # "or": no "-0"
+
+    exact_a, exact_b = df_a.copy(deep=False), df_b.copy(deep=False)
+    for col in df_a.columns.intersection(df_b.columns):
+        a, b = df_a[col], df_b[col]
+        if not (_is_exact_number(a) and _is_exact_number(b)):
+            continue
+        if pd.api.types.is_integer_dtype(a) and pd.api.types.is_integer_dtype(b):
+            continue  # compared as whole numbers
+        if _rounds_as_float(a, float(step)) or _rounds_as_float(b, float(step)):
+            exact_a[col] = pd.Series([text(v) for v in a], index=a.index, dtype=object)
+            exact_b[col] = pd.Series([text(v) for v in b], index=b.index, dtype=object)
+    return exact_a, exact_b
 
 
 _DEFAULT_PDF_PREVIEW_TIMEOUT_S = 60
@@ -1464,8 +1617,8 @@ class CompareService:
         return df.to_dict(orient="records")
 
     def _resolve_source_spec(self, spec: dict[str, Any]) -> dict[str, Any]:
-        """Turn a config_id-bearing aws_athena/aws_glue DataSourceSpec dict into
-        the query_runner/rows shape etl_framework.reconciliation.data_sources
+        """Turn a config_id-bearing aws_athena/aws_glue/gcp_bigquery DataSourceSpec
+        dict into the query_runner/rows/df shape etl_framework.reconciliation.data_sources
         already knows how to consume. A spec that already carries a query_runner
         (or df/data/rows) is left untouched -- this only fills the gap for the
         real, config_id-driven path the Matrix UI actually sends.
@@ -1495,15 +1648,78 @@ class CompareService:
                     status_code=422,
                     detail="query_or_table is required on an aws_athena Matrix source using config_id",
                 )
+            expanded_query = _expand_bare_table_query(query, backtick_quote=False)
             service = AwsAthenaService(self._config_repo)
             database = spec.get("athena_database")
             workgroup = spec.get("athena_workgroup")
+            max_rows = MATRIX_MAX_ROWS
 
             class _Runner:
-                def run_query(_self, q: str) -> list[dict[str, Any]]:
-                    return service.run_query(config_id, database, q, output_location, workgroup).results.rows
+                def run_query(_self, q: str) -> pd.DataFrame:
+                    run_q = _expand_bare_table_query(q, backtick_quote=False)
+                    results = service.run_query(
+                        config_id,
+                        database,
+                        run_q,
+                        output_location,
+                        workgroup,
+                        poll_interval_seconds=1.0,
+                        max_attempts=600,
+                        max_rows=max_rows + 1,
+                    ).results
+                    if len(results.rows) > max_rows:
+                        raise HTTPException(
+                            status_code=422,
+                            detail=f"Athena Matrix source exceeded the {max_rows:,} row limit ({max_rows} rows max)",
+                        )
+                    coerced = _coerce_athena_rows(results.rows, results.column_types)
+                    if not coerced and results.columns:
+                        return pd.DataFrame([], columns=results.columns)
+                    return _rows_frame(coerced)
 
-            return {**spec, "query_runner": _Runner()}
+            return {**spec, "query_or_table": expanded_query, "query_runner": _Runner()}
+
+        if source_type == "gcp_bigquery" and not any(
+            k in spec for k in ("query_runner", "bigquery_service", "runner", "df", "data", "rows")
+        ):
+            from api.services.bigquery_service import BigQueryService
+
+            query = spec.get("query_or_table") or spec.get("query")
+            if not query or not str(query).strip():
+                raise HTTPException(
+                    status_code=422,
+                    detail="query_or_table is required on a gcp_bigquery Matrix source using config_id",
+                )
+            expanded_query = _expand_bare_table_query(query, backtick_quote=True)
+            max_bytes = spec.get("maximum_bytes_billed")
+            if max_bytes == "":
+                max_bytes = None
+            max_rows = MATRIX_MAX_ROWS
+            try:
+                res = BigQueryService(self._config_repo).run_query(
+                    config_id,
+                    expanded_query,
+                    max_rows=max_rows + 1,
+                    maximum_bytes_billed=max_bytes,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            if res.state != "SUCCEEDED":
+                raise HTTPException(
+                    status_code=422,
+                    detail=res.error or f"BigQuery query ended with {res.state}",
+                )
+            if len(res.rows) > max_rows or (res.total_rows is not None and res.total_rows > max_rows):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"BigQuery Matrix source exceeded the {max_rows:,} row limit ({max_rows} rows max)",
+                )
+            rows = _coerce_bigquery_rows(res.rows, getattr(res, "column_types", {}) or {})
+            if not rows and getattr(res, "columns", None):
+                df = pd.DataFrame([], columns=res.columns)
+            else:
+                df = _rows_frame(rows)
+            return {**spec, "query_or_table": expanded_query, "df": df}
 
         if source_type == "aws_glue" and not any(k in spec for k in ("df", "data", "rows")):
             database = spec.get("glue_database")
@@ -1571,9 +1787,10 @@ class CompareService:
     def _load_matrix_frames(self, req: MatrixCompareRequest) -> tuple["pd.DataFrame", "pd.DataFrame"]:
         spec_a = req.source_a.model_dump() if hasattr(req.source_a, "model_dump") else req.source_a
         spec_b = req.source_b.model_dump() if hasattr(req.source_b, "model_dump") else req.source_b
-        return (
+        return _keep_long_decimals_exact(
             extract_data_source(self._resolve_source_spec(spec_a)),
             extract_data_source(self._resolve_source_spec(spec_b)),
+            req.numeric_tolerance,
         )
 
     def compare_matrix(self, req: MatrixCompareRequest) -> "ReconciliationResult":

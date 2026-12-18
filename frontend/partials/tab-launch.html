@@ -639,6 +639,17 @@
             <option value="api_reconciliation">api_reconciliation</option>
             <option value="file_watcher">file_watcher</option>
             <option value="file_transfer">file_transfer</option>
+            <option value="gcs_row_count">gcs_row_count</option>
+            <option value="gcs_format_validation">gcs_format_validation</option>
+            <option value="gcs_partition_check">gcs_partition_check</option>
+            <option value="bigquery_query">bigquery_query</option>
+            <option value="s3_row_count">s3_row_count</option>
+            <option value="s3_format_validation">s3_format_validation</option>
+            <option value="s3_partition_check">s3_partition_check</option>
+            <option value="aws_glue_catalog_compare">aws_glue_catalog_compare</option>
+            <option value="aws_glue_job_run">aws_glue_job_run</option>
+            <option value="aws_athena_query">aws_athena_query</option>
+            <option value="airflow_dag_run">airflow_dag_run</option>
           </select>
         </div>
         <div x-show="['reconciliation','freshness','schema_snapshot','profile'].includes(jobModal.job_type)">
@@ -863,19 +874,20 @@
               <select x-model="jobModal.mf_source_kind" class="field-input field-select" data-testid="job-modal-mf-source-kind-select" aria-label="job modal mf source kind select">
                 <option value="local">local</option>
                 <option value="s3">s3</option>
+                <option value="gcs">gcs</option>
                 <option value="sftp">sftp</option>
                 <option value="smb">smb</option>
                 <option value="crushftp">crushftp</option>
               </select>
-              <input x-model="jobModal.mf_source_root" class="field-input" placeholder="/spool/exports or s3://bucket/prefix or \\server\share\path"
-                     data-testid="job-modal-mf-source-root-input" aria-label="spool exports or s3 bucket prefix" />
+              <input x-model="jobModal.mf_source_root" class="field-input" placeholder="/spool/exports or s3://bucket/prefix or gs://bucket/prefix or \\server\share\path"
+                     data-testid="job-modal-mf-source-root-input" aria-label="spool exports or s3 or gs bucket prefix" />
               <input x-model="jobModal.mf_source_pattern" class="field-input" placeholder="sales_{region}_{date:%Y%m%d}.csv"
                      data-testid="job-modal-mf-source-pattern-input" aria-label="sales region date y m d csv" />
               <div x-show="jobModal.mf_source_kind !== 'local'">
                 <select x-model="jobModal.mf_source_credentials_ref" class="field-input field-select"
                         data-testid="job-modal-mf-source-credentials-ref-select" aria-label="mf source file server">
                   <option value="">— select a file server —</option>
-                  <template x-for="fs in fileServers.filter(f => jobModal.mf_source_kind === 's3' ? f.kind === 's3' : jobModal.mf_source_kind === 'smb' ? f.kind === 'smb' : jobModal.mf_source_kind === 'crushftp' ? f.kind === 'crushftp' : (f.kind === 'sftp' || f.kind === 'scp'))" :key="fs.id">
+                  <template x-for="fs in fileServersForKind(jobModal.mf_source_kind)" :key="fs.id">
                     <option :value="fs.name" x-text="fs.name"></option>
                   </template>
                 </select>
@@ -888,19 +900,20 @@
               <select x-model="jobModal.mf_target_kind" class="field-input field-select" data-testid="job-modal-mf-target-kind-select" aria-label="job modal mf target kind select">
                 <option value="local">local</option>
                 <option value="s3">s3</option>
+                <option value="gcs">gcs</option>
                 <option value="sftp">sftp</option>
                 <option value="smb">smb</option>
                 <option value="crushftp">crushftp</option>
               </select>
-              <input x-model="jobModal.mf_target_root" class="field-input" placeholder="/exports/finance or s3://bucket/prefix or \\server\share\path"
-                     data-testid="job-modal-mf-target-root-input" aria-label="exports finance or s3 bucket prefix" />
+              <input x-model="jobModal.mf_target_root" class="field-input" placeholder="/exports/finance or s3://bucket/prefix or gs://bucket/prefix or \\server\share\path"
+                     data-testid="job-modal-mf-target-root-input" aria-label="exports finance or s3 or gs bucket prefix" />
               <input x-model="jobModal.mf_target_pattern" class="field-input" placeholder="financials_{region}_{date:%Y%m%d}.dat"
                      data-testid="job-modal-mf-target-pattern-input" aria-label="financials region date y m d dat" />
               <div x-show="jobModal.mf_target_kind !== 'local'">
                 <select x-model="jobModal.mf_target_credentials_ref" class="field-input field-select"
                         data-testid="job-modal-mf-target-credentials-ref-select" aria-label="mf target file server">
                   <option value="">— select a file server —</option>
-                  <template x-for="fs in fileServers.filter(f => jobModal.mf_target_kind === 's3' ? f.kind === 's3' : jobModal.mf_target_kind === 'smb' ? f.kind === 'smb' : jobModal.mf_target_kind === 'crushftp' ? f.kind === 'crushftp' : (f.kind === 'sftp' || f.kind === 'scp'))" :key="fs.id">
+                  <template x-for="fs in fileServersForKind(jobModal.mf_target_kind)" :key="fs.id">
                     <option :value="fs.name" x-text="fs.name"></option>
                   </template>
                 </select>
@@ -1175,6 +1188,7 @@
               <select x-model="jobModal.fw_location_kind" class="field-input field-select" data-testid="job-modal-fw-location-kind-select" id="a11y-launch-fw-location-kind">
                 <option value="local">local</option>
                 <option value="s3">s3</option>
+                <option value="gcs">gcs</option>
                 <option value="sftp">sftp</option>
                 <option value="scp">scp</option>
                 <option value="smb">smb</option>
@@ -1183,7 +1197,7 @@
             </div>
             <div>
               <label  class="field-label" for="a11y-launch-fw-root">Folder / Bucket Path</label>
-              <input x-model="jobModal.fw_location_root" class="field-input" placeholder="/data/inbound or s3://bucket/prefix or \\server\share\path"
+              <input x-model="jobModal.fw_location_root" class="field-input" placeholder="/data/inbound or s3://bucket/prefix or gs://bucket/prefix or \\server\share\path"
                      data-testid="job-modal-fw-root-input" id="a11y-launch-fw-root" />
             </div>
             <div>
@@ -1196,7 +1210,7 @@
               <select x-model="jobModal.fw_credentials_ref" class="field-input field-select"
                       data-testid="job-modal-fw-credentials-ref-select" id="a11y-launch-fw-credentials-ref">
                 <option value="">— select a file server —</option>
-                <template x-for="fs in fileServers.filter(f => jobModal.fw_location_kind === 's3' ? f.kind === 's3' : jobModal.fw_location_kind === 'smb' ? f.kind === 'smb' : jobModal.fw_location_kind === 'crushftp' ? f.kind === 'crushftp' : (f.kind === 'sftp' || f.kind === 'scp'))" :key="fs.id">
+                <template x-for="fs in fileServersForKind(jobModal.fw_location_kind)" :key="fs.id">
                   <option :value="fs.name" x-text="fs.name"></option>
                 </template>
               </select>
@@ -1245,6 +1259,7 @@
               <select x-model="jobModal.ft_source_kind" @change="jobModal.ft_source_credentials_ref = ''" class="field-input field-select" data-testid="job-modal-ft-source-kind-select" id="a11y-launch-ft-source-kind">
                 <option value="local">local</option>
                 <option value="s3">s3</option>
+                <option value="gcs">gcs</option>
                 <option value="sftp">sftp</option>
                 <option value="scp">scp</option>
                 <option value="smb">smb</option>
@@ -1253,7 +1268,7 @@
             </div>
             <div>
               <label class="field-label" for="a11y-launch-ft-source-root">Folder / Bucket Path</label>
-              <input x-model="jobModal.ft_source_root" class="field-input" placeholder="/data/inbound or s3://bucket/prefix or \\server\share\path"
+              <input x-model="jobModal.ft_source_root" class="field-input" placeholder="/data/inbound or s3://bucket/prefix or gs://bucket/prefix or \\server\share\path"
                      data-testid="job-modal-ft-source-root-input" id="a11y-launch-ft-source-root" />
             </div>
             <div>
@@ -1266,7 +1281,7 @@
               <select x-model="jobModal.ft_source_credentials_ref" class="field-input field-select"
                       data-testid="job-modal-ft-source-credentials-ref-select" id="a11y-launch-ft-source-credentials-ref">
                 <option value="">— select a file server —</option>
-                <template x-for="fs in fileServers.filter(f => jobModal.ft_source_kind === 's3' ? f.kind === 's3' : jobModal.ft_source_kind === 'smb' ? f.kind === 'smb' : jobModal.ft_source_kind === 'crushftp' ? f.kind === 'crushftp' : (f.kind === 'sftp' || f.kind === 'scp'))" :key="fs.id">
+                <template x-for="fs in fileServersForKind(jobModal.ft_source_kind)" :key="fs.id">
                   <option :value="fs.name" x-text="fs.name"></option>
                 </template>
               </select>
@@ -1280,6 +1295,7 @@
                 <select x-model="jobModal.ft_dest_kind" @change="jobModal.ft_dest_credentials_ref = ''" class="field-input field-select" data-testid="job-modal-ft-dest-kind-select" id="a11y-launch-ft-dest-kind">
                   <option value="local">local</option>
                   <option value="s3">s3</option>
+                  <option value="gcs">gcs</option>
                   <option value="sftp">sftp</option>
                   <option value="scp">scp</option>
                   <option value="smb">smb</option>
@@ -1288,7 +1304,7 @@
               </div>
               <div>
                 <label class="field-label" for="a11y-launch-ft-dest-root">Folder / Bucket Path</label>
-                <input x-model="jobModal.ft_dest_root" class="field-input" placeholder="/data/staged or s3://bucket/prefix or \\server\share\path"
+                <input x-model="jobModal.ft_dest_root" class="field-input" placeholder="/data/staged or s3://bucket/prefix or gs://bucket/prefix or \\server\share\path"
                        data-testid="job-modal-ft-dest-root-input" id="a11y-launch-ft-dest-root" />
               </div>
               <div x-show="jobModal.ft_dest_kind !== 'local'">
@@ -1296,7 +1312,7 @@
                 <select x-model="jobModal.ft_dest_credentials_ref" class="field-input field-select"
                         data-testid="job-modal-ft-dest-credentials-ref-select" id="a11y-launch-ft-dest-credentials-ref">
                   <option value="">— select a file server —</option>
-                  <template x-for="fs in fileServers.filter(f => jobModal.ft_dest_kind === 's3' ? f.kind === 's3' : jobModal.ft_dest_kind === 'smb' ? f.kind === 'smb' : jobModal.ft_dest_kind === 'crushftp' ? f.kind === 'crushftp' : (f.kind === 'sftp' || f.kind === 'scp'))" :key="fs.id">
+                  <template x-for="fs in fileServersForKind(jobModal.ft_dest_kind)" :key="fs.id">
                     <option :value="fs.name" x-text="fs.name"></option>
                   </template>
                 </select>
@@ -1324,6 +1340,13 @@
           <p class="text-xs text-slate-400">
             Copies every file under the source that matches the pattern. The destination file server needs write permission. "scp" targets are treated as SFTP under the hood. Use "skip" to make a restarted sequence resume without failing on files already copied. Point a downstream reconciliation job at the same destination.
           </p>
+        </div>
+        <!-- AWS / Google Cloud / Airflow params -->
+        <div x-show="isCloudJobType(jobModal.job_type)">
+          <label class="field-label" for="a11y-launch-cloud-params">Parameters (JSON)</label>
+          <textarea x-model="jobModal.cloud_params_raw" rows="12" class="field-input font-mono text-xs"
+                    data-testid="job-modal-cloud-params-input" id="a11y-launch-cloud-params"></textarea>
+          <p class="text-xs text-slate-500">To build this job with a form, use the AWS or Google Cloud tab. Change its parameters here.</p>
         </div>
         <!-- Freshness params -->
         <div x-show="jobModal.job_type === 'freshness'" class="space-y-3">

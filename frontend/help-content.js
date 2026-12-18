@@ -488,7 +488,7 @@
         },
         {
           title: 'Scenario 6: File Watcher Gating a Sequence on a Nightly Drop',
-          text: 'Create a file_watcher job with local, S3, SFTP, SCP, SMB, or CrushFTP location, folder or bucket path, file-name pattern such as SALES_*.csv, credentials_ref for remote storage, and a bounded max tries or window end. Put it first in a sequence and make processing depend on it so timeout blocks downstream work.',
+          text: 'Create a file_watcher job with local, S3, GCS, SFTP, SCP, SMB, or CrushFTP location, folder or bucket path, file-name pattern such as SALES_*.csv, credentials_ref for remote storage, and a bounded max tries or window end. Put it first in a sequence and make processing depend on it so timeout blocks downstream work.',
           where: 'Launch -> Job Editor -> file_watcher, then Sequences -> dependencies',
           when: 'A nightly workflow must wait for a bounded external file arrival.',
           uiMockup: { title: 'Nightly drop gate', elements: [
@@ -510,7 +510,7 @@
         },
         {
           title: 'Scenario 7: Staging Files with File Transfer Before a Reconciliation',
-          text: 'Create a file_transfer job with a source (local, S3, SFTP, SCP, or SMB folder plus a file-name pattern) and a destination (local, S3, SFTP, SCP, or SMB folder). Files stream from source to destination and are size-checked; a .part temp name means watchers never see half-written files. Point a multi_file reconciliation at the same destination. on_exists controls collisions: fail (default) stops before writing anything, skip resumes idempotently after a restart, overwrite replaces. Retries inside a run resume automatically whatever on_exists says: files this run already copied in an earlier attempt are not treated as collisions, so the original error still surfaces. A restart as a new run starts fresh, so choose skip if you expect to restart one. Include subfolders walks nested folders; Preserve subfolder structure keeps their relative paths. SCP is really SFTP, and the destination file server needs write permission.',
+          text: 'Create a file_transfer job with a source (local, S3, GCS, SFTP, SCP, SMB, or CrushFTP folder plus a file-name pattern) and a destination (local, S3, GCS, SFTP, SCP, SMB, or CrushFTP folder). Files stream from source to destination and are size-checked; a .part temp name means watchers never see half-written files. Point a multi_file reconciliation at the same destination. on_exists controls collisions: fail (default) stops before writing anything, skip resumes idempotently after a restart, overwrite replaces. Retries inside a run resume automatically whatever on_exists says: files this run already copied in an earlier attempt are not treated as collisions, so the original error still surfaces. A restart as a new run starts fresh, so choose skip if you expect to restart one. Include subfolders walks nested folders; Preserve subfolder structure keeps their relative paths. SCP is really SFTP, and the destination file server needs write permission.',
           where: 'Launch -> Job Editor -> file_transfer, then Sequences -> dependencies',
           when: 'Reconciliation or another job needs files copied from one server or bucket to another first.',
           uiMockup: { title: 'Stage vendor files to S3', elements: [
@@ -533,7 +533,7 @@
         },
         {
           title: 'Which Job Type When?',
-          text: 'Choose reconciliation for authoritative source-target SQL or file matching, with Input Source set to Multiple Files for folder or object batches; bo_report for SAP BO exports and prompts; compare for a comparison saved from the Compare tab; api_reconciliation for REST datasets; freshness, profile, schema_snapshot and cross_job_assertion to watch data over time; bo_job, ds_job, automic_job and dbt_artifact for work in other tools; file_watcher to gate on arrival; file_transfer to copy files between local, S3, SFTP/SCP, SMB, and CrushFTP locations; and the types created on the AWS tab: s3_row_count, s3_format_validation, s3_partition_check, aws_glue_catalog_compare, aws_glue_job_run, aws_athena_query and airflow_dag_run.',
+          text: 'Choose reconciliation for authoritative source-target SQL or file matching, with Input Source set to Multiple Files for folder or object batches; bo_report for SAP BO exports and prompts; compare for a comparison saved from the Compare tab; api_reconciliation for REST datasets; freshness, profile, schema_snapshot and cross_job_assertion to watch data over time; bo_job, ds_job, automic_job and dbt_artifact for work in other tools; file_watcher to gate on arrival; file_transfer to copy files between local, S3, GCS, SFTP/SCP, SMB, and CrushFTP locations; the types created on the AWS tab: s3_row_count, s3_format_validation, s3_partition_check, aws_glue_catalog_compare, aws_glue_job_run, aws_athena_query and airflow_dag_run; and the GCP job types: gcs_row_count, gcs_format_validation, gcs_partition_check and bigquery_query.',
           where: 'Launch -> Job Editor -> Job Type',
           when: 'Choosing the execution engine and required fields for a new job.',
           uiMockup: { title: 'Job type decision matrix', elements: [
@@ -988,7 +988,7 @@
         },
         {
           title: 'Compare two sources of different kinds with Matrix',
-          text: 'The Matrix sub-tab compares any two of database, file, API, SAP BO, AWS Glue Catalog and Athena. Choose Source A and Source B and enter the key columns. Ignore Case and Trim Whitespace clean text before the comparison, and Numeric Tolerance allows small number differences.',
+          text: 'The Matrix sub-tab compares any two of database, file, API, SAP BO, AWS Glue Catalog, Athena and BigQuery. Choose Source A and Source B and enter the key columns. Ignore Case and Trim Whitespace clean text before the comparison, and Numeric Tolerance allows small number differences.',
           where: 'Compare -> Matrix',
           when: 'The two sides live in different systems, for example a report and a database.',
           uiMockup: { title: 'Matrix', elements: [
@@ -1562,14 +1562,114 @@
       ],
     },
     {
+      id: 'gcp',
+      category: 'Cloud',
+      title: 'Google Cloud Tab: Cloud Storage, BigQuery & Composer Reference',
+      intro: 'Use the Google Cloud tab with one saved GCP config for Cloud Storage object checks, BigQuery cost estimation and read-only queries, and Cloud Composer DAG orchestration.',
+      steps: [
+        {
+          title: 'Google Cloud sign-in, keyless AWS federation, and IAM roles',
+          text: 'Configure GCP credentials in Config -> Google Cloud. Sign-in modes: adc (Application Default Credentials, for GCE/GKE/Cloud Run/Composer or local gcloud auth application-default login without static keys), credentials_json (pasted service_account key JSON or Workload Identity Federation external_account JSON for keyless sign-in from AWS EC2/ECS/Lambda using environment_id aws1 and IMDSv2/AWS STS), and anonymous (local GCS/BigQuery emulators only; requires an explicit endpoint URL and cannot combine with impersonation). Optionally set gcp_impersonate_service_account to impersonate a target service account. Grant the least-privilege IAM roles needed: roles/storage.objectViewer (read GCS objects/partitions/format checks), roles/storage.objectAdmin (when writing/deleting GCS objects in file_transfer), roles/bigquery.jobUser and roles/bigquery.dataViewer (BigQuery dry-run, query, and Matrix Compare), roles/composer.user (Cloud Composer metadata and Airflow REST API), and roles/iam.serviceAccountTokenCreator (when impersonating a service account).',
+          where: 'Config -> Google Cloud -> Sign-in, then Google Cloud tab',
+          when: 'Connecting a Google Cloud project, federating from AWS without static keys, or pointing at local emulators.',
+          uiMockup: { title: 'Google Cloud config', badge: 'Encrypted', elements: [
+            { type: 'select', label: 'Sign-in', value: 'adc / credentials_json / anonymous' },
+            { type: 'input', label: 'Project', value: 'my-gcp-project' },
+            { type: 'input', label: 'Impersonate SA', value: 'atom-runner@proj.iam.gserviceaccount.com' },
+            { type: 'input', label: 'Max bytes billed', value: '10737418240 (10 GiB)' },
+          ] },
+          cli: {
+            command: 'curl -s -H "Authorization: Bearer $ATOM_API_TOKEN" "$ATOM_API_URL/api/configs"',
+            description: 'Lists saved configurations (secret fields such as gcp_credentials_json are masked as ******** and encrypted at rest).',
+            params: [
+              { flag: 'gcp_auth', desc: 'adc, credentials_json, or anonymous.' },
+              { flag: 'gcp_impersonate_service_account', desc: 'Optional service account email (requires roles/iam.serviceAccountTokenCreator).' },
+              { flag: 'gcp_max_bytes_billed', desc: 'Default BigQuery billing cap in bytes (default 10 GiB = 10737418240).' },
+            ],
+            sampleOutput: '[{"id":4,"name":"gcp-prod","env_name":"prod"}]',
+          },
+          tip: 'For keyless AWS-to-GCP access, paste a Workload Identity Federation external_account JSON (environment_id: aws1); executable and file credential sources are rejected.',
+        },
+        {
+          title: 'Cloud Storage: inspect objects, row counts, partitions, and format',
+          text: 'Run metadata, gcs_row_count (streaming scan for CSV/JSON up to the 1 GiB scan limit, footer read for Parquet/ORC), gcs_format_validation (parse and schema drift checks), and gcs_partition_check (Hive-style partition discovery) from the Google Cloud -> Cloud Storage panel.',
+          where: 'Google Cloud -> Cloud Storage',
+          when: 'Validating GCS objects, row counts, schemas, or Hive partition layouts.',
+          uiMockup: { title: 'Cloud Storage format validation', elements: [
+            { type: 'select', label: 'Config', value: 'gcp-prod (id 4)' },
+            { type: 'input', label: 'Bucket', value: 'raw-data' },
+            { type: 'input', label: 'Key', value: 'orders/dt=2026-09-16/part-000.parquet' },
+            { type: 'select', label: 'Format', value: 'parquet' },
+            { type: 'button', label: 'Validate format', highlight: true },
+          ] },
+          cli: {
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/gcp/storage/validate-format" -d \'{"config_id":4,"bucket":"raw-data","key":"orders/dt=2026-09-16/part-000.parquet","fmt":"parquet","expected_schema":{"order_id":"int64"}}\'',
+            description: 'Exact Cloud Storage format API. Prerequisites: ATOM_API_URL, bearer auth, saved GCP config id 4, and roles/storage.objectViewer on the bucket.',
+            params: [
+              { flag: 'config_id', desc: 'Saved config providing GCP project and credentials.' },
+              { flag: 'bucket / key', desc: 'Exact GCS object.' },
+              { flag: 'fmt', desc: 'csv, json, parquet, or orc (CSV/JSON streaming row-count scan limit: 1 GiB).' },
+              { flag: 'expected_schema', desc: 'Optional column-to-type map.' },
+            ],
+            sampleOutput: '{"bucket":"raw-data","key":"orders/dt=2026-09-16/part-000.parquet","fmt":"parquet","parsed":true,"schema_ok":true,"missing_columns":[],"extra_columns":[]}',
+          },
+        },
+        {
+          title: 'BigQuery: estimate cost, run read-only queries, and enforce billing limits',
+          text: 'Use Estimate cost (POST /api/gcp/bigquery/dry-run) to inspect total_bytes_processed without executing the query, or run bigquery_query jobs and POST /api/gcp/bigquery/query. Queries always enforce maximum_bytes_billed (from the job/request or the config gcp_max_bytes_billed default of 10 GiB / 10737418240 bytes), sample at most max_rows into memory while checking min_rows and max_rows_assert against total_rows, and compute DQ metrics for metric_assertions. Matrix Compare (gcp_bigquery) is capped at the 1,000,000 Matrix row limit per side. Note: read-only SQL checks reject mutating keywords even when used as identifiers, so SELECT * REPLACE (...) is refused.',
+          where: 'Google Cloud -> BigQuery',
+          when: 'Estimating scan bytes before running SQL, profiling BigQuery tables, or gating on BigQuery DQ metrics.',
+          uiMockup: { title: 'BigQuery query', badge: 'Cost guard', elements: [
+            { type: 'select', label: 'Config', value: 'gcp-prod (id 4)' },
+            { type: 'code', label: 'Query', value: 'SELECT id, amount FROM `proj.ds.orders`' },
+            { type: 'input', label: 'Max bytes billed', value: '10737418240' },
+            { type: 'metric', label: 'Estimated bytes', value: '2.00 KiB' },
+            { type: 'button', label: 'Estimate cost', highlight: true },
+          ] },
+          cli: {
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/gcp/bigquery/dry-run" -d \'{"config_id":4,"query":"SELECT id, amount FROM `proj.ds.orders`","maximum_bytes_billed":10737418240}\'',
+            description: 'Exact BigQuery dry-run cost estimation API (use /api/gcp/bigquery/query to execute and sample rows). Prerequisites: ATOM_API_URL, bearer auth, saved GCP config id 4, roles/bigquery.jobUser, and roles/bigquery.dataViewer.',
+            params: [
+              { flag: 'config_id', desc: 'Saved GCP config id.' },
+              { flag: 'query', desc: 'Single read-only SELECT or WITH SQL query.' },
+              { flag: 'maximum_bytes_billed', desc: 'Positive byte cap overriding the 10 GiB config default.' },
+            ],
+            sampleOutput: '{"job_id":"bq-dry-1","state":"SUCCEEDED","error":null,"total_bytes_processed":2048,"total_bytes_billed":0,"cache_hit":false,"columns":[],"rows":[],"total_rows":0}',
+          },
+        },
+        {
+          title: 'Cloud Composer and Airflow sign-in options',
+          text: 'Run Cloud Composer DAGs from Google Cloud -> Cloud Composer using the shared Airflow endpoints and airflow_dag_run jobs (default 10s poll interval and 360 max attempts = 60 minutes for Composer DAGs). Choose the right Airflow sign-in mode in Config -> Airflow: google (Cloud Composer 2/3 using GCP credentials and composer_environment or a .composer.googleusercontent.com / .composer.cloud.google.com URL), jwt (Airflow 3 username & password via /auth/token), mwaa (AWS MWAA web login token), basic (Airflow 2 username & password), or bearer (static API bearer token).',
+          where: 'Google Cloud -> Cloud Composer and Config -> Airflow',
+          when: 'Triggering or gating on Cloud Composer 2/3, MWAA, or standalone Airflow 2/3 DAG runs.',
+          uiMockup: { title: 'Cloud Composer DAG run', elements: [
+            { type: 'select', label: 'Config', value: 'gcp-prod (id 4)' },
+            { type: 'input', label: 'DAG ID', value: 'publish_orders' },
+            { type: 'input', label: 'Poll / Max attempts', value: '10s / 360' },
+            { type: 'button', label: 'Run DAG to Completion', highlight: true },
+          ] },
+          cli: {
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/aws/airflow/dags/publish_orders/run" -d \'{"config_id":4,"conf":{"business_date":"2026-09-16"},"poll_interval_seconds":10,"max_attempts":360}\'',
+            description: 'Exact synchronous Composer/Airflow run API. Prerequisites: bearer auth, saved config id 4 with airflow_auth=google (plus roles/composer.user), and permission to trigger publish_orders.',
+            params: [
+              { flag: 'publish_orders', desc: 'Existing DAG id in the route.' },
+              { flag: 'conf', desc: 'Optional JSON DAG run configuration.' },
+              { flag: 'poll_interval_seconds / max_attempts', desc: 'Defaults to 10s and 360 attempts in Google Cloud -> Cloud Composer.' },
+            ],
+            sampleOutput: '{"dag_id":"publish_orders","dag_run_id":"manual__2026-09-16","state":"success","task_instances":[]}',
+          },
+        },
+      ],
+    },
+    {
       id: 'file-servers',
       category: 'Storage',
       title: 'File Servers & Storage',
-      intro: 'Create reusable SFTP, SCP, S3, and CrushFTP profiles (CrushFTP over HTTPS with a login or an API-key header, or over SFTP — on-premises or cloud); test connectivity; browse files; and feed masked secure profiles into file jobs.',
+      intro: 'Create reusable SFTP, SCP, S3, SMB, CrushFTP, and Cloud Storage (GCS) profiles (CrushFTP over HTTPS with a login or an API-key header, or over SFTP — on-premises or cloud); test connectivity; browse files; and feed masked secure profiles into file jobs.',
       steps: [
         {
           title: 'Configure and test storage profiles',
-          text: 'Profiles centralize credentials for file watcher and multi-file jobs. The supported profile kinds are exactly sftp, scp, s3, and smb. SFTP/SCP profiles can pin host fingerprints and use password or private-key authentication; S3 profiles use encrypted AWS credentials, region, and optional endpoint URL; SMB profiles take a host, Windows credentials, and a port (445 unless the server listens on an alternative SMB port, which needs Windows 11 24H2 / Server 2025 on the atom server).',
+          text: 'Profiles centralize credentials for file watcher and multi-file jobs. The supported profile kinds are sftp, scp, s3, smb, crushftp, and gcs. SFTP/SCP profiles can pin host fingerprints and use password or private-key authentication; S3 profiles use encrypted AWS credentials, region, and optional endpoint URL; GCS profiles use Application Default Credentials, pasted credential JSON, or anonymous emulator access with optional project, service account impersonation, and endpoint URL; SMB profiles take a host, Windows credentials, and a port (445 unless the server listens on an alternative SMB port, which needs Windows 11 24H2 / Server 2025 on the atom server).',
           where: 'File Servers -> Add Profile -> Test Connection',
           when: 'Jobs need reusable remote storage access without inline credentials.',
           uiMockup: { title: 'File server profile', badge: 'Fingerprint pinned', elements: [

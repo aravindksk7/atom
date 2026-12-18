@@ -1,9 +1,9 @@
-# Pinned dependency versions: the set that resolved when v1.2.0 was built
-# (cut-off 2026-11-05T08:38:09Z), covering requirements.txt, every extra in
+# Pinned dependency versions: the set that resolved when Google Cloud support was added
+# (cut-off 2026-12-10T00:00:00Z), covering requirements.txt, every extra in
 # pyproject.toml, typer and pytest-xdist, for Python 3.11+ on all platforms.
 #
 # Why: the on-prem Nexus only serves releases older than 7 days, and an
-# unpinned install picks the newest release (fastapi 0.162.6, annotated-doc
+# unpinned build can pick the newest release (fastapi 0.162.6, annotated-doc
 # 0.0.6, ...), which it then blocks.
 #
 # Every install must apply this file:
@@ -18,90 +18,100 @@
 #     --python-version 3.11 --exclude-newer <UTC cut-off> \
 #     --no-header --no-annotate -o constraints.txt
 #   (then put this header back)
-
-annotated-doc==0.0.5
+annotated-doc==0.0.7
 annotated-types==0.8.0
 anyio==4.16.0
 apscheduler==3.11.3
 asn1crypto==1.5.1
-bcrypt==5.0.0
+bcrypt==5.1.0
 beautifulsoup4==4.15.0
-boto3==1.43.124
-botocore==1.43.124
-certifi==2026.10.23
+boto3==1.44.22
+botocore==1.44.22
+certifi==2026.11.20
 cffi==2.1.1 ; platform_python_implementation != 'PyPy'
-charset-normalizer==3.5.2
-click==8.5.0
+charset-normalizer==3.5.3
+click==8.5.1
 colorama==0.4.6 ; sys_platform == 'win32'
-coverage==7.17.2
-cryptography==50.0.2
-duckdb==2.0.0
+coverage==7.18.0
+cryptography==51.0.1
+duckdb==2.0.1
 et-xmlfile==2.0.0
 execnet==2.1.2
 fastapi==0.162.0
+google-api-core==2.46.0
+google-auth==2.63.4
+google-cloud-bigquery==3.47.1
+google-cloud-core==2.9.0
+google-cloud-storage==3.18.0
+google-crc32c==1.9.1
+google-resumable-media==2.11.0
 googleapis-common-protos==1.76.0
-grpcio==1.85.1
+grpcio==1.86.0
+grpcio-status==1.86.0
 h11==0.16.0
 httpcore==1.0.9
 httptools==0.9.0
-httpx==0.28.1
-hypothesis==6.170.14
-idna==3.20
+httpx==0.29.0
+hypothesis==6.170.36
+idna==3.21
 iniconfig==2.3.1
 invoke==3.0.3
 jinja2==3.1.6
 jmespath==1.1.0
 looseversion==1.3.0
-markdown-it-py==4.2.0
+markdown-it-py==4.3.0
 markupsafe==3.0.4
 mdurl==0.1.2
-moto==5.2.5
+moto==5.2.7
 numpy==2.4.6 ; python_full_version < '3.12'
-numpy==2.5.4 ; python_full_version >= '3.12'
+numpy==2.5.5 ; python_full_version >= '3.12'
 nzalchemy==11.1.2
-nzpy==1.17.8
+nzpy==1.17.9
 openpyxl==3.1.5
-opentelemetry-api==1.45.2
-opentelemetry-exporter-http-transport==0.66b2
-opentelemetry-exporter-otlp==1.45.2
-opentelemetry-exporter-otlp-common==0.66b2
-opentelemetry-exporter-otlp-proto-common==1.45.2
-opentelemetry-exporter-otlp-proto-grpc==1.45.2
-opentelemetry-exporter-otlp-proto-http==1.45.2
-opentelemetry-proto==1.45.2
-opentelemetry-sdk==1.45.2
-opentelemetry-semantic-conventions==0.66b2
-oracledb==26.1.0
-packaging==26.3
-pandas==3.1.1
+opentelemetry-api==1.46.1
+opentelemetry-exporter-http-transport==0.67b1
+opentelemetry-exporter-otlp==1.46.1
+opentelemetry-exporter-otlp-common==0.67b1
+opentelemetry-exporter-otlp-proto-common==1.46.1
+opentelemetry-exporter-otlp-proto-grpc==1.46.1
+opentelemetry-exporter-otlp-proto-http==1.46.1
+opentelemetry-proto==1.46.1
+opentelemetry-sdk==1.46.1
+opentelemetry-semantic-conventions==0.67b1
+oracledb==26.2.0
+packaging==26.4
+pandas==3.1.2
 paramiko==5.1.0
 pdfminer-six==20260107
-pdfplumber==0.11.10
+pdfplumber==0.11.11
 pillow==13.0.0
 pluggy==1.7.0
-polars==2.1.0
-polars-runtime-32==2.1.0
+polars==2.2.0
+polars-runtime-32==2.2.0
 prometheus-client==0.26.0
-protobuf==7.36.2
-psycopg==3.3.8
-psycopg-binary==3.3.8 ; implementation_name != 'pypy'
+proto-plus==1.29.0
+protobuf==7.37.0
+psycopg==3.3.10
+psycopg-binary==3.3.10 ; implementation_name != 'pypy'
 pyarrow==26.0.1
+pyasn1==0.6.5
+pyasn1-modules==0.4.2
 pycparser==3.12 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'
-pydantic==2.14.2
-pydantic-core==2.50.2
+pydantic==2.14.4
+pydantic-core==2.50.5
 pygments==2.21.0
 pynacl==1.6.2
-pyodbc==5.3.0
-pypdfium2==5.14.0
+pyodbc==5.5.0
+pypdfium2==5.15.2
 pytest==9.2.0
-pytest-asyncio==1.4.1.post1
+pytest-asyncio==1.5.0
 pytest-cov==7.1.0
 pytest-xdist==3.8.0
 python-dateutil==2.9.0.post0
 python-dotenv==1.2.4
 python-json-logger==4.2.0
-pyyaml==6.0.3
-reportlab==5.1.0
+pyyaml==6.0.4
+reportlab==5.1.3
 requests==2.34.2
 responses==0.26.3
 rich==15.0.0
@@ -113,20 +123,20 @@ shellingham==1.5.4
 six==1.17.0
 sortedcontainers==2.4.0
 soupsieve==2.10 ; python_full_version < '3.11.5'
-soupsieve==4.0.1 ; python_full_version >= '3.11.5'
-sqlalchemy==2.1.8
+soupsieve==4.1.4 ; python_full_version >= '3.11.5'
+sqlalchemy==2.1.10
 starlette==1.10.0
 tabulate==0.10.0
 tenacity==9.2.1
-typer==0.27.3
+typer==0.29.3
 typing-extensions==4.16.0
 typing-inspection==0.4.5
 tzdata==2026.6 ; sys_platform == 'emscripten' or sys_platform == 'win32'
 tzlocal==5.4.5
 urllib3==2.8.0
-uvicorn==0.54.0
-uvloop==0.23.0 ; platform_python_implementation != 'PyPy' and sys_platform != 'cygwin' and sys_platform != 'win32'
+uvicorn==0.56.0
+uvloop==0.24.0 ; platform_python_implementation != 'PyPy' and sys_platform != 'cygwin' and sys_platform != 'win32'
 watchfiles==1.3.0
 websockets==17.4
 werkzeug==3.1.9
-xmltodict==1.0.4
+xmltodict==1.1.1

@@ -74,3 +74,24 @@ def test_preview_uses_limit(client, name):
     )
     assert resp.status_code == 200, resp.text
     assert _RecordingEngine.queries[-1] == "SELECT * FROM (SELECT * FROM orders) AS _preview LIMIT 7"
+
+
+@pytest.mark.parametrize("value", [0, -5, 1.5, None, "", "lots"])
+def test_an_unusable_byte_limit_is_refused_on_save(client, value):
+    data = {"db_host": "h", "db_password": "", "gcp_max_bytes_billed": value}
+    created = client.post("/api/configs", json={"name": "bad", "env_name": "dev", "config_data": data})
+    assert created.status_code == 422
+    assert created.json()["detail"][0]["field_name"] == "gcp_max_bytes_billed"
+
+    good = client.post(
+        "/api/configs",
+        json={"name": "good", "env_name": "dev", "config_data": {**data, "gcp_max_bytes_billed": 5}},
+    )
+    assert good.status_code == 201
+    updated = client.put(f"/api/configs/{good.json()['id']}", json={"config_data": data})
+    assert updated.status_code == 422
+
+
+def test_settings_without_a_byte_limit_still_save(client):
+    r = client.post("/api/configs", json={"name": "bo-only", "env_name": "dev", "config_data": {"bo_url": "http://bo"}})
+    assert r.status_code == 201

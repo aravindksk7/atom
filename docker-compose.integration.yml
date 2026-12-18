@@ -141,7 +141,7 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
     environment:
       - AWS_DEFAULT_REGION=us-east-1
-      - FLOCI_SERVICES_DOCKER_NETWORK=atom_default
+      - FLOCI_SERVICES_DOCKER_NETWORK=${COMPOSE_PROJECT_NAME:-atom}_default
 
   airflow:
     # Single-container "standalone-ish" Airflow: SequentialExecutor + its default
@@ -206,6 +206,57 @@ services:
       retries: 40
       start_period: 40s
 
+  airflow3:
+    # Single-container Airflow 3.4.1 with LocalExecutor + sqlite metadata DB.
+    # Airflow 3 splits api-server, scheduler, and dag-processor into separate
+    # processes and enforces SimpleAuthManager JWT auth on /api/v2/* via
+    # /auth/token. SimpleAuthManager opens the passwords file in r+ mode, so
+    # the seed file is copied into /tmp/passwords.json at boot to keep it
+    # writable without mutating the repo mount.
+    image: apache/airflow:3.4.1
+    container_name: atom-airflow3-integration
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+      AIRFLOW__DAG_PROCESSOR__REFRESH_INTERVAL: "5"
+      AIRFLOW__SCHEDULER__DAG_DIR_LIST_INTERVAL: "5"
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: "admin:admin"
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: "/tmp/passwords.json"
+      AIRFLOW__API_AUTH__JWT_SECRET: "atom-e2e-jwt-secret-key-32bytes-min"
+      AIRFLOW__EXECUTION_API__JWT_SECRET: "atom-e2e-jwt-secret-key-32bytes-min"
+      AIRFLOW__CORE__EXECUTION_API_SERVER_URL: "http://127.0.0.1:8080/execution/"
+    volumes:
+      - ./docker/airflow3-seed/dags:/opt/airflow/dags
+      - ./docker/airflow3-seed/passwords.json:/opt/airflow/passwords.json.seed:ro
+    ports:
+      - "127.0.0.1:18086:8080"
+    command:
+      - bash
+      - -c
+      - >-
+        cp /opt/airflow/passwords.json.seed /tmp/passwords.json &&
+        chmod 600 /tmp/passwords.json &&
+        airflow db migrate &&
+        (airflow dag-processor &) &&
+        (airflow scheduler &) &&
+        exec airflow api-server --port 8080
+    healthcheck:
+      # /api/v2/monitor/health returns HTTP 200 even when components are down;
+      # parse the body and require metadatabase, scheduler, and dag_processor.
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import json, urllib.request;
+          body = json.loads(urllib.request.urlopen('http://localhost:8080/api/v2/monitor/health', timeout=3).read());
+          exit(0 if all(body.get(k, {}).get('status') == 'healthy' for k in ('metadatabase', 'scheduler', 'dag_processor')) else 1)
+      interval: 10s
+      timeout: 5s
+      retries: 40
+      start_period: 40s
+
   gitlab:
     build:
       context: ./docker/gitlab-mock
@@ -228,4 +279,31 @@ services:
       interval: 5s
       timeout: 3s
       retries: 30
+
+  fake-gcs:
+    # Local Cloud Storage emulator. -external-url must match the host-mapped
+    # address so resumable upload Location headers resolve from the host.
+    image: fsouza/fake-gcs-server:1.56.1
+    container_name: atom-fake-gcs-integration
+    command:
+      - -scheme
+      - http
+      - -port
+      - "4443"
+      - -external-url
+      - http://127.0.0.1:14443
+    ports:
+      - "127.0.0.1:14443:4443"
+
+  bigquery:
+    # Local BigQuery emulator seeded with e2e_raw.orders (matching seedGlueAthena).
+    image: ghcr.io/goccy/bigquery-emulator:0.8.1
+    container_name: atom-bigquery-integration
+    command:
+      - --project=atom-test
+      - --data-from-yaml=/seed/data.yaml
+    volumes:
+      - ./docker/bigquery-seed/data.yaml:/seed/data.yaml:ro
+    ports:
+      - "127.0.0.1:19050:9050"
 

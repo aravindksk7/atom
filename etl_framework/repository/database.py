@@ -88,7 +88,7 @@ def _ensure_contract_columns(bind) -> None:
 
 
 def _ensure_file_server_columns(bind) -> None:
-    """Add the crushftp columns to file_server_profiles on existing databases."""
+    """Add the crushftp and gcs columns to file_server_profiles on existing databases."""
     if "file_server_profiles" not in set(inspect(bind).get_table_names()):
         return
     with bind.begin() as conn:
@@ -96,6 +96,9 @@ def _ensure_file_server_columns(bind) -> None:
         ensure_column(conn, "file_server_profiles", "api_key_header", "ALTER TABLE file_server_profiles ADD COLUMN api_key_header VARCHAR(255)")
         ensure_column(conn, "file_server_profiles", "api_key", "ALTER TABLE file_server_profiles ADD COLUMN api_key TEXT")
         ensure_column(conn, "file_server_profiles", "tls_ca_bundle", "ALTER TABLE file_server_profiles ADD COLUMN tls_ca_bundle TEXT")
+        ensure_column(conn, "file_server_profiles", "gcp_credentials_json", "ALTER TABLE file_server_profiles ADD COLUMN gcp_credentials_json TEXT")
+        ensure_column(conn, "file_server_profiles", "gcp_project", "ALTER TABLE file_server_profiles ADD COLUMN gcp_project VARCHAR(255)")
+        ensure_column(conn, "file_server_profiles", "gcp_impersonate_service_account", "ALTER TABLE file_server_profiles ADD COLUMN gcp_impersonate_service_account VARCHAR(255)")
 
 
 def _export_heartbeat_column_ddl(dialect) -> str:

@@ -19,6 +19,8 @@ SINGLE_ENV_JOB_TYPES = {
     "dbt_artifact", "schema_snapshot", "bo_job", "ds_job", "file_transfer",
     "file_watcher", "cross_job_assertion",
     "s3_row_count", "s3_format_validation", "s3_partition_check",
+    "gcs_row_count", "gcs_format_validation", "gcs_partition_check",
+    "bigquery_query",
     "aws_glue_catalog_compare", "aws_glue_job_run", "aws_athena_query",
     "airflow_dag_run",
 }

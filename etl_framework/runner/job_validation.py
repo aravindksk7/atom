@@ -41,9 +41,9 @@ def _has_config_ref(params: dict[str, Any]) -> bool:
     return bool(params.get("config_id") or params.get("config"))
 
 
-def _require_non_empty(params: dict[str, Any], field: str, issues: list[ValidationIssue]) -> None:
+def _require_non_empty(params: dict[str, Any], field: str, issues: list[ValidationIssue], label: str = "S3") -> None:
     if not params.get(field):
-        issues.append(ValidationIssue(f"params.{field}", f"S3 jobs require '{field}' in params"))
+        issues.append(ValidationIssue(f"params.{field}", f"{label} jobs require '{field}' in params"))
 
 
 def _require_glue_non_empty(params: dict[str, Any], field: str, issues: list[ValidationIssue]) -> None:
@@ -79,11 +79,13 @@ def _positive_int(params: dict[str, Any], field: str, issues: list[ValidationIss
     return value
 
 
-def _validate_s3_common(params: dict[str, Any], issues: list[ValidationIssue], fields: tuple[str, ...]) -> None:
+def _validate_store_common(
+    params: dict[str, Any], issues: list[ValidationIssue], fields: tuple[str, ...], label: str = "S3"
+) -> None:
     if not _has_config_ref(params):
-        issues.append(ValidationIssue("params.config_id", "S3 jobs require 'config_id' or 'config' in params"))
+        issues.append(ValidationIssue("params.config_id", f"{label} jobs require 'config_id' or 'config' in params"))
     for field in fields:
-        _require_non_empty(params, field, issues)
+        _require_non_empty(params, field, issues, label=label)
 
 
 def _validate_s3_format(params: dict[str, Any], issues: list[ValidationIssue]) -> None:
@@ -92,8 +94,8 @@ def _validate_s3_format(params: dict[str, Any], issues: list[ValidationIssue]) -
         issues.append(ValidationIssue("params.fmt", "fmt must be one of csv, json, parquet, or orc"))
 
 
-def _validate_s3_row_count(params: dict[str, Any], issues: list[ValidationIssue]) -> None:
-    _validate_s3_common(params, issues, ("bucket", "key"))
+def _validate_store_row_count(params: dict[str, Any], issues: list[ValidationIssue], label: str = "S3") -> None:
+    _validate_store_common(params, issues, ("bucket", "key"), label=label)
     _validate_s3_format(params, issues)
     min_rows = _non_negative_int(params, "min_rows", issues)
     max_rows = _non_negative_int(params, "max_rows", issues)
@@ -101,8 +103,8 @@ def _validate_s3_row_count(params: dict[str, Any], issues: list[ValidationIssue]
         issues.append(ValidationIssue("params.min_rows", "min_rows must be less than or equal to max_rows"))
 
 
-def _validate_s3_format_validation(params: dict[str, Any], issues: list[ValidationIssue]) -> None:
-    _validate_s3_common(params, issues, ("bucket", "key"))
+def _validate_store_format_validation(params: dict[str, Any], issues: list[ValidationIssue], label: str = "S3") -> None:
+    _validate_store_common(params, issues, ("bucket", "key"), label=label)
     _validate_s3_format(params, issues)
     expected_schema = params.get("expected_schema")
     if expected_schema is not None:
@@ -110,8 +112,8 @@ def _validate_s3_format_validation(params: dict[str, Any], issues: list[Validati
             issues.append(ValidationIssue("params.expected_schema", "expected_schema must map column names to type strings"))
 
 
-def _validate_s3_partition_check(params: dict[str, Any], issues: list[ValidationIssue]) -> None:
-    _validate_s3_common(params, issues, ("bucket", "prefix"))
+def _validate_store_partition_check(params: dict[str, Any], issues: list[ValidationIssue], label: str = "S3") -> None:
+    _validate_store_common(params, issues, ("bucket", "prefix"), label=label)
     _non_negative_int(params, "min_partitions", issues)
     expected_columns = params.get("expected_columns")
     if expected_columns is not None:
@@ -150,6 +152,18 @@ def _validate_aws_glue_job_run(params: dict[str, Any], issues: list[ValidationIs
             issues.append(ValidationIssue("params.poll_interval_seconds", "poll_interval_seconds must be a positive number"))
 
 
+def _validate_metric_assertions(params: dict[str, Any], issues: list[ValidationIssue]) -> None:
+    if "metric_assertions" not in params:
+        return
+    metric_assertions = params.get("metric_assertions")
+    if not isinstance(metric_assertions, dict):
+        issues.append(ValidationIssue("params.metric_assertions", "metric_assertions must be an object"))
+        return
+    for path, raw_assertion in metric_assertions.items():
+        for error in validate_assertion(path, raw_assertion):
+            issues.append(ValidationIssue(f"params.metric_assertions.{path}", error))
+
+
 def _validate_aws_athena_query(params: dict[str, Any], issues: list[ValidationIssue]) -> None:
     if not _has_config_ref(params):
         issues.append(ValidationIssue("params.config_id", "Athena jobs require 'config_id' or 'config' in params"))
@@ -170,14 +184,40 @@ def _validate_aws_athena_query(params: dict[str, Any], issues: list[ValidationIs
         issues.append(ValidationIssue("params.min_rows", "min_rows must be less than or equal to max_rows_assert"))
     if params.get("expected_status") not in (None, "SUCCEEDED", "FAILED", "CANCELLED"):
         issues.append(ValidationIssue("params.expected_status", "expected_status must be SUCCEEDED, FAILED, or CANCELLED"))
-    if "metric_assertions" in params:
-        metric_assertions = params.get("metric_assertions")
-        if not isinstance(metric_assertions, dict):
-            issues.append(ValidationIssue("params.metric_assertions", "metric_assertions must be an object"))
-        else:
-            for path, raw_assertion in metric_assertions.items():
-                for error in validate_assertion(path, raw_assertion):
-                    issues.append(ValidationIssue(f"params.metric_assertions.{path}", error))
+    _validate_metric_assertions(params, issues)
+
+
+def _validate_bigquery_query(params: dict[str, Any], issues: list[ValidationIssue]) -> None:
+    from etl_framework.db.sql_utils import is_read_only_sql
+    from etl_framework.gcp.bigquery import validate_maximum_bytes_billed
+
+    if not _has_config_ref(params):
+        issues.append(ValidationIssue("params.config_id", "BigQuery jobs require 'config_id' or 'config' in params"))
+    query = params.get("query")
+    if not query:
+        issues.append(ValidationIssue("params.query", "BigQuery jobs require 'query' in params"))
+    elif not is_read_only_sql(str(query), dialect="bigquery"):
+        issues.append(ValidationIssue("params.query", "BigQuery query must be a single read-only SELECT or WITH query"))
+    min_rows = _non_negative_int(params, "min_rows", issues)
+    max_rows_assert = _non_negative_int(params, "max_rows_assert", issues)
+    _non_negative_int(params, "max_rows", issues)
+    if min_rows is not None and max_rows_assert is not None and min_rows > max_rows_assert:
+        issues.append(ValidationIssue("params.min_rows", "min_rows must be less than or equal to max_rows_assert"))
+    if "maximum_bytes_billed" in params and params.get("maximum_bytes_billed") not in (None, ""):
+        try:
+            validate_maximum_bytes_billed(params["maximum_bytes_billed"])
+        except ValueError as exc:
+            issues.append(ValidationIssue("params.maximum_bytes_billed", str(exc)))
+    if "timeout_seconds" in params and params.get("timeout_seconds") not in (None, ""):
+        raw_timeout = params["timeout_seconds"]
+        try:
+            if isinstance(raw_timeout, bool) or float(raw_timeout) <= 0:
+                issues.append(ValidationIssue("params.timeout_seconds", "timeout_seconds must be a positive number"))
+        except (TypeError, ValueError):
+            issues.append(ValidationIssue("params.timeout_seconds", "timeout_seconds must be a positive number"))
+    if params.get("expected_status") not in (None, "SUCCEEDED", "FAILED"):
+        issues.append(ValidationIssue("params.expected_status", "expected_status must be SUCCEEDED or FAILED"))
+    _validate_metric_assertions(params, issues)
 
 
 AIRFLOW_TASK_STATES = {"success", "failed", "skipped", "upstream_failed", "running", "queued"}
@@ -218,15 +258,15 @@ def _validate_file_watcher(params: dict[str, Any], issues: list[ValidationIssue]
         issues.append(ValidationIssue("params.location", "file_watcher jobs require a 'location' object in params"))
         location = {}
     kind = location.get("kind")
-    if kind not in ("local", "s3", "sftp", "scp", "smb", "crushftp"):
+    if kind not in ("local", "s3", "sftp", "scp", "smb", "crushftp", "gcs"):
         issues.append(ValidationIssue(
-            "params.location.kind", "file_watcher location.kind must be 'local', 's3', 'sftp', 'scp', 'smb', or 'crushftp'",
+            "params.location.kind", "file_watcher location.kind must be 'local', 's3', 'sftp', 'scp', 'smb', 'crushftp', or 'gcs'",
         ))
     if not location.get("root"):
         issues.append(ValidationIssue("params.location.root", "file_watcher location requires 'root'"))
     if not location.get("pattern"):
         issues.append(ValidationIssue("params.location.pattern", "file_watcher location requires 'pattern'"))
-    if kind in ("s3", "sftp", "scp", "smb", "crushftp") and not location.get("credentials_ref"):
+    if kind in ("s3", "sftp", "scp", "smb", "crushftp", "gcs") and not location.get("credentials_ref"):
         issues.append(ValidationIssue(
             "params.location.credentials_ref",
             f"file_watcher location.kind '{kind}' requires 'credentials_ref'",
@@ -266,17 +306,25 @@ def validate_job_definition(job: Any) -> list[ValidationIssue]:
     job_type = _job_type(job)
     params = _params(job)
     if job_type == "s3_row_count":
-        _validate_s3_row_count(params, issues)
+        _validate_store_row_count(params, issues, label="S3")
     elif job_type == "s3_format_validation":
-        _validate_s3_format_validation(params, issues)
+        _validate_store_format_validation(params, issues, label="S3")
     elif job_type == "s3_partition_check":
-        _validate_s3_partition_check(params, issues)
+        _validate_store_partition_check(params, issues, label="S3")
+    elif job_type == "gcs_row_count":
+        _validate_store_row_count(params, issues, label="GCS")
+    elif job_type == "gcs_format_validation":
+        _validate_store_format_validation(params, issues, label="GCS")
+    elif job_type == "gcs_partition_check":
+        _validate_store_partition_check(params, issues, label="GCS")
     elif job_type == "aws_glue_catalog_compare":
         _validate_glue_catalog_compare(params, issues)
     elif job_type == "aws_glue_job_run":
         _validate_aws_glue_job_run(params, issues)
     elif job_type == "aws_athena_query":
         _validate_aws_athena_query(params, issues)
+    elif job_type == "bigquery_query":
+        _validate_bigquery_query(params, issues)
     elif job_type == "airflow_dag_run":
         _validate_airflow_dag_run(params, issues)
     elif job_type == "file_watcher":

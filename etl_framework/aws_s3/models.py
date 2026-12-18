@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-RowCountEngine = Literal["s3_select", "pyarrow_footer"]
+RowCountEngine = Literal["s3_select", "pyarrow_footer", "stream_scan"]
 FileFormat = Literal["csv", "json", "parquet", "orc"]
 
 

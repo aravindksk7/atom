@@ -171,11 +171,46 @@ class UnsupportedFormatError(AWSError):
 
 
 class FileFormatValidationError(AWSError):
-    def __init__(self, bucket: str, key: str, fmt: str, original_error: Exception) -> None:
+    def __init__(
+        self,
+        bucket: str,
+        key: str,
+        fmt: str,
+        original_error: Exception,
+        uri_scheme: str = "s3",
+    ) -> None:
         self.bucket = bucket
         self.key = key
         self.fmt = fmt
         self.original_error = original_error
+        self.uri_scheme = uri_scheme
         super().__init__(
-            f"File s3://{bucket}/{key} is not valid {fmt}: {original_error}"
+            f"File {uri_scheme}://{bucket}/{key} is not valid {fmt}: {original_error}"
+        )
+
+
+class GCPError(ETLFrameworkError):
+    """Base for all Google Cloud-related framework errors."""
+
+
+class GCPCredentialError(GCPError):
+    """Raised when Google Cloud credentials are invalid, unsafe, or unavailable."""
+
+
+class GcsObjectNotFoundError(GCPError):
+    def __init__(self, bucket: str, key: str) -> None:
+        self.bucket = bucket
+        self.key = key
+        super().__init__(f"GCS object not found: gs://{bucket}/{key}")
+
+
+class ObjectTooLargeError(GCPError):
+    def __init__(self, size_bytes: int, limit_bytes: int, bucket: str = "", key: str = "") -> None:
+        self.size_bytes = size_bytes
+        self.limit_bytes = limit_bytes
+        self.bucket = bucket
+        self.key = key
+        target = f" for gs://{bucket}/{key}" if bucket or key else ""
+        super().__init__(
+            f"GCS object size {size_bytes} bytes exceeds limit {limit_bytes} bytes{target}"
         )

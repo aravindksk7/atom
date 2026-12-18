@@ -36,12 +36,12 @@ class ConfigOut(BaseModel):
 
 class FileServerProfileCreate(BaseModel):
     name: str = Field(min_length=1, max_length=255)
-    kind: Literal["sftp", "scp", "s3", "smb", "crushftp"]
+    kind: Literal["sftp", "scp", "s3", "smb", "crushftp", "gcs"]
     description: str = ""
     host: str | None = None
     port: int = 22
     username: str | None = None
-    auth_method: Literal["password", "private_key", "api_key"] | None = None
+    auth_method: Literal["password", "private_key", "api_key", "gcp_adc", "gcp_json", "anonymous"] | None = None
     password: str | None = None
     private_key: str | None = None
     key_passphrase: str | None = None
@@ -55,16 +55,19 @@ class FileServerProfileCreate(BaseModel):
     api_key_header: str | None = None
     api_key: str | None = None
     tls_ca_bundle: str | None = None
+    gcp_credentials_json: str | None = None
+    gcp_project: str | None = None
+    gcp_impersonate_service_account: str | None = None
 
 
 class FileServerProfileUpdate(BaseModel):
     name: str | None = None
-    kind: Literal["sftp", "scp", "s3", "smb", "crushftp"] | None = None
+    kind: Literal["sftp", "scp", "s3", "smb", "crushftp", "gcs"] | None = None
     description: str | None = None
     host: str | None = None
     port: int | None = None
     username: str | None = None
-    auth_method: Literal["password", "private_key", "api_key"] | None = None
+    auth_method: Literal["password", "private_key", "api_key", "gcp_adc", "gcp_json", "anonymous"] | None = None
     password: str | None = None
     private_key: str | None = None
     key_passphrase: str | None = None
@@ -78,6 +81,9 @@ class FileServerProfileUpdate(BaseModel):
     api_key_header: str | None = None
     api_key: str | None = None
     tls_ca_bundle: str | None = None
+    gcp_credentials_json: str | None = None
+    gcp_project: str | None = None
+    gcp_impersonate_service_account: str | None = None
 
 
 class FileServerProfileOut(BaseModel):
@@ -102,6 +108,9 @@ class FileServerProfileOut(BaseModel):
     api_key_header: str | None = None
     api_key: str | None = None
     tls_ca_bundle: str | None = None
+    gcp_credentials_json: str | None = None
+    gcp_project: str | None = None
+    gcp_impersonate_service_account: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -925,6 +934,8 @@ class JobDefinition(BaseModel):
         "reconciliation", "health_check", "bo_report", "automic_job", "dbt_artifact",
         "freshness", "cross_job_assertion", "schema_snapshot", "profile", "api_reconciliation",
         "bo_job", "ds_job", "s3_row_count", "s3_format_validation", "s3_partition_check",
+        "gcs_row_count", "gcs_format_validation", "gcs_partition_check",
+        "bigquery_query",
         "aws_glue_catalog_compare", "aws_glue_job_run", "aws_athena_query", "airflow_dag_run", "compare",
         "file_watcher", "file_transfer",
     ] = "reconciliation"
@@ -964,18 +975,18 @@ class JobDefinition(BaseModel):
         elif self.job_type == "ds_job":
             if not self.params.get("job_name"):
                 raise ValueError("ds_job jobs require 'job_name' in params")
-        elif self.job_type in ("s3_row_count", "s3_format_validation"):
+        elif self.job_type in ("s3_row_count", "s3_format_validation", "gcs_row_count", "gcs_format_validation"):
             if not (self.params.get("config_id") or self.params.get("config")):
                 raise ValueError(f"{self.job_type} jobs require 'config_id' or 'config' in params")
             for field in ("bucket", "key", "fmt"):
                 if not self.params.get(field):
                     raise ValueError(f"{self.job_type} jobs require '{field}' in params")
-        elif self.job_type == "s3_partition_check":
+        elif self.job_type in ("s3_partition_check", "gcs_partition_check"):
             if not (self.params.get("config_id") or self.params.get("config")):
-                raise ValueError("s3_partition_check jobs require 'config_id' or 'config' in params")
+                raise ValueError(f"{self.job_type} jobs require 'config_id' or 'config' in params")
             for field in ("bucket", "prefix"):
                 if not self.params.get(field):
-                    raise ValueError(f"s3_partition_check jobs require '{field}' in params")
+                    raise ValueError(f"{self.job_type} jobs require '{field}' in params")
         elif self.job_type == "aws_glue_catalog_compare":
             if not (self.params.get("config_id") or self.params.get("config")):
                 raise ValueError("aws_glue_catalog_compare jobs require 'config_id' or 'config' in params")
@@ -993,6 +1004,11 @@ class JobDefinition(BaseModel):
             for field in ("query", "output_location"):
                 if not self.params.get(field):
                     raise ValueError(f"aws_athena_query jobs require '{field}' in params")
+        elif self.job_type == "bigquery_query":
+            if not (self.params.get("config_id") or self.params.get("config")):
+                raise ValueError("bigquery_query jobs require 'config_id' or 'config' in params")
+            if not self.params.get("query"):
+                raise ValueError("bigquery_query jobs require 'query' in params")
         elif self.job_type == "airflow_dag_run":
             if not (self.params.get("config_id") or self.params.get("config")):
                 raise ValueError("airflow_dag_run jobs require 'config_id' or 'config' in params")
@@ -1108,11 +1124,11 @@ class JobDefinition(BaseModel):
             if not isinstance(location, dict):
                 raise ValueError("file_watcher jobs require a 'location' object in params")
             kind = location.get("kind")
-            if kind not in ("local", "s3", "sftp", "scp", "smb", "crushftp"):
-                raise ValueError("file_watcher location.kind must be 'local', 's3', 'sftp', 'scp', 'smb', or 'crushftp'")
+            if kind not in ("local", "s3", "sftp", "scp", "smb", "crushftp", "gcs"):
+                raise ValueError("file_watcher location.kind must be 'local', 's3', 'sftp', 'scp', 'smb', 'crushftp', or 'gcs'")
             if not location.get("root") or not location.get("pattern"):
                 raise ValueError("file_watcher location requires 'root' and 'pattern'")
-            if kind in ("s3", "sftp", "scp", "smb", "crushftp") and not location.get("credentials_ref"):
+            if kind in ("s3", "sftp", "scp", "smb", "crushftp", "gcs") and not location.get("credentials_ref"):
                 raise ValueError(f"file_watcher location.kind '{kind}' requires 'credentials_ref'")
             max_tries = self.params.get("max_tries")
             window_end = self.params.get("window_end")
@@ -1788,7 +1804,7 @@ class SQLCompareRequest(BaseModel):
 class DataSourceSpec(BaseModel):
     model_config = ConfigDict(extra="allow")
 
-    source_type: Literal["sql", "file", "aws_athena", "aws_glue", "sap_bo", "api"] | str
+    source_type: Literal["sql", "file", "aws_athena", "aws_glue", "gcp_bigquery", "sap_bo", "api"] | str
     config_id: int | None = None
     connection_name: str | None = None
     query_or_table: str | None = None
@@ -1805,6 +1821,7 @@ class DataSourceSpec(BaseModel):
     athena_workgroup: str | None = None
     glue_database: str | None = None
     glue_table: str | None = None
+    maximum_bytes_billed: int | None = None
 
 
 class MatrixCompareRequest(BaseModel):
@@ -2015,6 +2032,33 @@ class S3ValidateFormatRequest(BaseModel):
     expected_schema: dict[str, str] | None = None
 
 
+class GcsMetadataRequest(BaseModel):
+    config_id: int
+    bucket: str
+    key: str
+
+
+class GcsRowCountRequest(BaseModel):
+    config_id: int
+    bucket: str
+    key: str
+    fmt: S3FileFormat
+
+
+class GcsPartitionsRequest(BaseModel):
+    config_id: int
+    bucket: str
+    prefix: str
+
+
+class GcsValidateFormatRequest(BaseModel):
+    config_id: int
+    bucket: str
+    key: str
+    fmt: S3FileFormat
+    expected_schema: dict[str, str] | None = None
+
+
 class GlueConfigRequest(BaseModel):
     config_id: int
 
@@ -2112,7 +2156,7 @@ class RowCountOut(BaseModel):
     key: str
     fmt: S3FileFormat
     row_count: int
-    engine: Literal["s3_select", "pyarrow_footer"]
+    engine: Literal["s3_select", "pyarrow_footer", "stream_scan"]
 
 
 class PartitionEntryOut(BaseModel):
@@ -2161,3 +2205,60 @@ class GlueCatalogCompareOut(BaseModel):
     source: dict[str, Any]
     target: dict[str, Any]
     diff: dict[str, Any]
+
+
+def _reject_bool_int(value: Any) -> Any:
+    if isinstance(value, bool):
+        raise ValueError("must be an integer, not boolean")
+    return value
+
+
+class BigQueryQueryRequest(BaseModel):
+    config_id: int
+    query: NonEmptyStr
+    max_rows: int = Field(default=100, ge=0)
+    maximum_bytes_billed: int | None = Field(default=None, gt=0)
+    timeout_seconds: float = Field(default=300.0, gt=0)
+
+    @field_validator("maximum_bytes_billed", "max_rows", mode="before")
+    @classmethod
+    def _no_bool(cls, v: Any) -> Any:
+        return _reject_bool_int(v)
+
+
+class BigQueryDryRunRequest(BaseModel):
+    config_id: int
+    query: NonEmptyStr
+    maximum_bytes_billed: int | None = Field(default=None, gt=0)
+    timeout_seconds: float = Field(default=300.0, gt=0)
+
+    @field_validator("maximum_bytes_billed", mode="before")
+    @classmethod
+    def _no_bool(cls, v: Any) -> Any:
+        return _reject_bool_int(v)
+
+
+class BigQueryQueryOut(BaseModel):
+    job_id: str | None = None
+    state: str
+    error: str | None = None
+    total_bytes_processed: int | None = None
+    total_bytes_billed: int | None = None
+    cache_hit: bool | None = None
+    columns: list[str] = Field(default_factory=list)
+    rows: list[dict[str, Any]] = Field(default_factory=list)
+    total_rows: int = 0
+    rows_sampled: bool = False
+    dq_metrics: dict[str, Any] = Field(default_factory=dict)
+
+
+class BigQueryDryRunOut(BaseModel):
+    job_id: str | None = None
+    state: str
+    error: str | None = None
+    total_bytes_processed: int | None = None
+    total_bytes_billed: int | None = None
+    cache_hit: bool | None = None
+    columns: list[str] = Field(default_factory=list)
+    rows: list[dict[str, Any]] = Field(default_factory=list)
+    total_rows: int = 0

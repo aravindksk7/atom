@@ -29,27 +29,26 @@ _SENSITIVE_KEYS = SECRET_FIELDS
 _MASK = "********"
 
 
+def _mask_entry(entry: dict) -> dict:
+    return {
+        k: (_MASK if k in _SENSITIVE_KEYS and v not in (None, "") else v)
+        for k, v in entry.items()
+    }
+
+
 def _mask(data: dict) -> dict:
     """Replace sensitive credential values with a fixed mask before returning to callers."""
-    result = {
-        k: (_MASK if k in _SENSITIVE_KEYS and v is not None else v)
-        for k, v in data.items()
-        if k not in ("connections", "api_endpoints")
-    }
+    result = _mask_entry({
+        k: v for k, v in data.items() if k not in ("connections", "api_endpoints")
+    })
     if "connections" in data and isinstance(data["connections"], dict):
         result["connections"] = {
-            conn_name: {
-                k: (_MASK if k in _SENSITIVE_KEYS and v is not None else v)
-                for k, v in entry.items()
-            }
+            conn_name: _mask_entry(entry)
             for conn_name, entry in data["connections"].items()
         }
     if "api_endpoints" in data and isinstance(data["api_endpoints"], dict):
         result["api_endpoints"] = {
-            ep_name: {
-                k: (_MASK if k in _SENSITIVE_KEYS and v is not None else v)
-                for k, v in entry.items()
-            }
+            ep_name: _mask_entry(entry)
             for ep_name, entry in data["api_endpoints"].items()
         }
     return result
@@ -126,6 +125,24 @@ def _validate_variable_overrides(db: Session, variables) -> list[FrameworkErrorO
     return errors
 
 
+def _validate_byte_limit(config_data: dict) -> list[FrameworkErrorOut]:
+    """Only this field: a config may be saved without the database settings
+    that full validation requires."""
+    if "gcp_max_bytes_billed" not in config_data:
+        return []
+    try:
+        EnvironmentConfig(db_host="", db_password="", gcp_max_bytes_billed=config_data["gcp_max_bytes_billed"])
+    except ValidationError as exc:
+        return [
+            FrameworkErrorOut(
+                error_type="validation_error", message=f"Max bytes billed: {err['msg']}",
+                field_name="gcp_max_bytes_billed", details={},
+            )
+            for err in exc.errors()
+        ]
+    return []
+
+
 @router.get("", response_model=list[ConfigOut])
 def list_configs(db: Session = Depends(get_session)):
     repo = ConfigRepository(db)
@@ -141,7 +158,7 @@ def list_configs(db: Session = Depends(get_session)):
 
 @router.post("", response_model=ConfigOut, status_code=201)
 def create_config(body: ConfigCreate, request: Request, db: Session = Depends(get_session)):
-    errors = _validate_variable_overrides(db, body.config_data.get("variables"))
+    errors = [*_validate_variable_overrides(db, body.config_data.get("variables")), *_validate_byte_limit(body.config_data)]
     if errors:
         raise HTTPException(status_code=422, detail=[e.model_dump() for e in errors])
     repo = ConfigRepository(db)
@@ -292,7 +309,7 @@ def get_config(config_id: int, db: Session = Depends(get_session)):
 @router.put("/{config_id}", response_model=ConfigOut)
 def update_config(config_id: int, body: ConfigUpdate, request: Request, db: Session = Depends(get_session)):
     if body.config_data is not None:
-        errors = _validate_variable_overrides(db, body.config_data.get("variables"))
+        errors = [*_validate_variable_overrides(db, body.config_data.get("variables")), *_validate_byte_limit(body.config_data)]
         if errors:
             raise HTTPException(status_code=422, detail=[e.model_dump() for e in errors])
     repo = ConfigRepository(db)
@@ -302,7 +319,7 @@ def update_config(config_id: int, body: ConfigUpdate, request: Request, db: Sess
         before_data = {
             "name": before.name,
             "env_name": before.env_name,
-            "config_data": before.config_json,
+            "config_data": _mask(before.config_json or {}),
         }
     kwargs = {}
     if body.config_data is not None:

@@ -30,6 +30,7 @@ export default async function globalSetup(_config: FullConfig) {
     seedOracle();
     seedS3();
     seedGlueAthena();
+    seedGcs();
     waitForAirflow();
   }
 }
@@ -107,11 +108,17 @@ existing = {b["Name"] for b in s3.list_buckets().get("Buckets", [])}
 if bucket not in existing:
     s3.create_bucket(Bucket=bucket)
 
-orders_csv = b"id,sku,amount,order_date\\n1,A100,25.50,2026-09-15\\n2,B200,50.00,2026-09-15\\n3,C300,75.00,2026-09-16\\n"
+orders_p1_csv = b"id,sku,amount\\n1,A100,25.50\\n2,B200,50.00\\n"
+orders_p2_csv = b"id,sku,amount\\n3,C300,75.00\\n"
 source_mismatch_csv = b"id,sku,amount,source_only,order_date\\n1,A100,25.50,legacy,2026-09-15\\n2,B200,50.00,legacy,2026-09-15\\n3,C300,75.00,legacy,2026-09-16\\n"
 target_mismatch_csv = b"id,sku,target_only,business_date\\n1,A100,open,2026-09-15\\n2,B200,closed,2026-09-15\\n3,C300,open,2026-09-16\\n"
 empty_csv = b"id,sku,amount,order_date\\n"
-s3.put_object(Bucket=bucket, Key="raw/orders/part-0.csv", Body=orders_csv)
+try:
+    s3.delete_object(Bucket=bucket, Key="raw/orders/part-0.csv")
+except Exception:
+    pass
+s3.put_object(Bucket=bucket, Key="raw/orders/order_date=2026-09-15/part-0.csv", Body=orders_p1_csv)
+s3.put_object(Bucket=bucket, Key="raw/orders/order_date=2026-09-16/part-0.csv", Body=orders_p2_csv)
 s3.put_object(Bucket=bucket, Key="raw/orders_source_mismatch/part-0.csv", Body=source_mismatch_csv)
 s3.put_object(Bucket=bucket, Key="raw/orders_target_mismatch/part-0.csv", Body=target_mismatch_csv)
 s3.put_object(Bucket=bucket, Key="raw/empty_orders/part-0.csv", Body=empty_csv)
@@ -170,6 +177,19 @@ for name, columns, partitions, location in tables:
     except glue.exceptions.EntityNotFoundException:
         pass
     glue.create_table(DatabaseName=database, TableInput=table_input)
+    if name in ("orders", "orders_copy"):
+        for dt in ("2026-09-15", "2026-09-16"):
+            glue.create_partition(
+                DatabaseName=database,
+                TableName=name,
+                PartitionInput={
+                    "Values": [dt],
+                    "StorageDescriptor": {
+                        **table_input["StorageDescriptor"],
+                        "Location": f"{location}order_date={dt}/",
+                    },
+                },
+            )
 
 print("seeded")
 `;
@@ -180,26 +200,108 @@ print("seeded")
   console.log('[global-setup] Glue/Athena seeded:', result.stdout.trim());
 }
 
+function seedGcs() {
+  // Objects for the Cloud Storage (fake-gcs) e2e specs. Always pass
+  // api_endpoint + AnonymousCredentials() explicitly rather than setting
+  // STORAGE_EMULATOR_HOST so global env never leaks into unrelated tests.
+  const fixturesDir = path.join(REPO_ROOT, 'tests', 'e2e', 'fixtures', 'data', 'multi_source').replace(/\\/g, '/');
+  const script = `
+import time
+from pathlib import Path
+from google.auth.credentials import AnonymousCredentials
+from google.cloud import storage
+
+client = storage.Client(
+    project="atom-test",
+    credentials=AnonymousCredentials(),
+    client_options={"api_endpoint": "http://127.0.0.1:14443"},
+)
+
+for attempt in range(30):
+    try:
+        list(client.list_buckets())
+        break
+    except Exception:
+        time.sleep(1)
+else:
+    raise RuntimeError("fake-gcs did not become ready within 30s")
+
+bucket_name = "atom-e2e-gcs"
+existing = {b.name for b in client.list_buckets()}
+if bucket_name not in existing:
+    bucket = client.create_bucket(bucket_name)
+else:
+    bucket = client.bucket(bucket_name)
+
+fixtures_dir = Path(${JSON.stringify(fixturesDir)})
+for f in sorted(fixtures_dir.glob("*.csv")):
+    bucket.blob(f"source/{f.name}").upload_from_filename(str(f), content_type="text/csv")
+
+bucket.blob("raw/orders/order_date=2026-09-15/part-0.csv").upload_from_string(
+    "id,sku,amount,order_date\\n1,A100,25.50,2026-09-15\\n2,B200,50.00,2026-09-15\\n",
+    content_type="text/csv",
+)
+bucket.blob("raw/orders/order_date=2026-09-16/part-0.csv").upload_from_string(
+    "id,sku,amount,order_date\\n3,C300,75.00,2026-09-16\\n",
+    content_type="text/csv",
+)
+print("seeded")
+`;
+  const result = spawnSync('python', ['-c', script], { encoding: 'utf-8' });
+  if (result.status !== 0) {
+    throw new Error(`GCS seed failed:\n${result.stdout}\n${result.stderr}`);
+  }
+  console.log('[global-setup] GCS (fake-gcs) seeded:', result.stdout.trim());
+}
+
 function waitForAirflow() {
-  // `docker compose up -d --wait` already blocks on the airflow service's own
-  // Docker healthcheck (docker-compose.integration.yml), so this is a belt-and-
-  // suspenders check that the seeded DAG is actually visible through the REST
-  // API (not just that the process is listening) before any spec tries to use it.
+  // `docker compose up -d --wait` already blocks on the airflow/airflow3
+  // services' Docker healthchecks (docker-compose.integration.yml), so this is
+  // a belt-and-suspenders check that the seeded DAG is actually visible through
+  // both REST APIs (Airflow 2 v1 + Basic auth on 18085; Airflow 3 v2 + JWT on
+  // 18086) before any spec tries to use them.
   const script = `
 import time
 import requests
 
+v1_ready = False
+v2_ready = False
+
 for attempt in range(30):
-    try:
-        resp = requests.get("http://127.0.0.1:18085/api/v1/dags", auth=("admin", "admin"), timeout=3)
-        if resp.status_code == 200 and any(d["dag_id"] == "etl_orders_daily" for d in resp.json().get("dags", [])):
-            break
-    except Exception:
-        pass
+    if not v1_ready:
+        try:
+            resp = requests.get("http://127.0.0.1:18085/api/v1/dags", auth=("admin", "admin"), timeout=3)
+            if resp.status_code == 200 and any(d["dag_id"] == "etl_orders_daily" for d in resp.json().get("dags", [])):
+                v1_ready = True
+        except Exception:
+            pass
+    if not v2_ready:
+        try:
+            tok = requests.post(
+                "http://127.0.0.1:18086/auth/token",
+                json={"username": "admin", "password": "admin"},
+                timeout=3,
+            )
+            if tok.status_code in (200, 201):
+                token = tok.json().get("access_token")
+                if token:
+                    resp = requests.get(
+                        "http://127.0.0.1:18086/api/v2/dags",
+                        headers={"Authorization": f"Bearer {token}"},
+                        timeout=3,
+                    )
+                    if resp.status_code == 200 and any(d["dag_id"] == "etl_orders_daily" for d in resp.json().get("dags", [])):
+                        v2_ready = True
+        except Exception:
+            pass
+    if v1_ready and v2_ready:
+        break
     time.sleep(2)
 else:
-    raise RuntimeError("Airflow did not report the seeded etl_orders_daily DAG within 60s")
-print("airflow ready")
+    raise RuntimeError(
+        f"Airflow readiness check timed out (airflow2_ready={v1_ready}, airflow3_ready={v2_ready})"
+    )
+print("airflow ready (v1 + v2)")
 `;
   const result = spawnSync('python', ['-c', script], { encoding: 'utf-8' });
   if (result.status !== 0) {

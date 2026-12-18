@@ -21,16 +21,19 @@ from sqlalchemy.orm import Session, sessionmaker
 from api.schemas import JobDefinition, RunSettings, SequenceStep, StepCondition
 from api.services.api_artifact import build_api_response_sink, run_artifact_dir
 from api.services.aws_airflow_service import AwsAirflowService
-from api.services.aws_athena_service import AthenaQueryFailedError, AwsAthenaService
+from api.services.aws_athena_service import AthenaQueryFailedError, AwsAthenaService, compute_dq_metrics
 from api.services.aws_glue_service import AwsGlueService
 from api.services.aws_s3_runtime import AwsS3Runtime
+from api.services.bigquery_service import BigQueryService
 from api.services.frame_engine import FrameEngine
+from api.services.gcp_runtime import GcpRuntime
 from api.services.sequence_conditions import ParentOutcome
 from etl_framework.assertions.comparators import evaluate_assertion, normalise_assertion
 from etl_framework.aws_s3.formats import validate_format
 from etl_framework.aws_s3.metadata import read_object_metadata
 from etl_framework.aws_s3.partitions import discover_partitions
 from etl_framework.aws_s3.row_count import RowCounter, select_row_count
+from etl_framework.gcp.row_count import count_rows
 from etl_framework.config.models import EnvironmentConfig
 from etl_framework.db.engine import DBEngine
 from etl_framework.exceptions import SchemaValidationError
@@ -56,6 +59,7 @@ from etl_framework.runner.state import TestCaseState, TestStatus
 from etl_framework.runner.test_runner import TestRunner
 from etl_framework.reporting.metrics import MetricsWriter
 from etl_framework.utils.context import set_run_id
+from etl_framework.utils.serialization import json_safe
 from etl_framework.utils.tracing import span
 
 if TYPE_CHECKING:
@@ -633,12 +637,20 @@ class RunExecutor:
             return self._build_case_s3_format_validation(job)
         if job.job_type == "s3_partition_check":
             return self._build_case_s3_partition_check(job)
+        if job.job_type == "gcs_row_count":
+            return self._build_case_gcs_row_count(job)
+        if job.job_type == "gcs_format_validation":
+            return self._build_case_gcs_format_validation(job)
+        if job.job_type == "gcs_partition_check":
+            return self._build_case_gcs_partition_check(job)
         if job.job_type == "aws_glue_catalog_compare":
             return self._build_case_aws_glue_catalog_compare(job)
         if job.job_type == "aws_glue_job_run":
             return self._build_case_aws_glue_job_run(job)
         if job.job_type == "aws_athena_query":
             return self._build_case_aws_athena_query(job)
+        if job.job_type == "bigquery_query":
+            return self._build_case_bigquery_query(job)
         if job.job_type == "airflow_dag_run":
             return self._build_case_aws_airflow_dag_run(job)
         if job.job_type == "freshness":
@@ -1174,10 +1186,43 @@ class RunExecutor:
             "by_type": by_type,
         }
 
-    # -- AWS S3 Jobs ---------------------------------------------------------
+    # -- Object Store Jobs (S3 & GCS) ----------------------------------------
+
+    @dataclass(frozen=True)
+    class _ObjectStore:
+        label: str
+        client: Callable[[int], Any]
+        row_counter: Callable[[Any, int, str, str, str], tuple[int, str]]
+        scheme: str
 
     def _s3_runtime(self) -> AwsS3Runtime:
         return AwsS3Runtime(ConfigRepository(self._db))
+
+    def _gcp_runtime(self) -> GcpRuntime:
+        return GcpRuntime(ConfigRepository(self._db))
+
+    def _s3_store(self) -> "RunExecutor._ObjectStore":
+        def _client(config_id: int) -> Any:
+            return self._s3_runtime().client(config_id)
+
+        def _row_counter(client: Any, config_id: int, bucket: str, key: str, fmt: str) -> tuple[int, str]:
+            if fmt in {"csv", "json"}:
+                return select_row_count(client, bucket, key, fmt), "s3_select"
+            fs = self._s3_runtime().filesystem(config_id)
+            counted = RowCounter(client, fs).count(bucket, key, fmt)
+            return counted.row_count, counted.engine
+
+        return self._ObjectStore(label="s3", client=_client, row_counter=_row_counter, scheme="s3")
+
+    def _gcs_store(self) -> "RunExecutor._ObjectStore":
+        def _client(config_id: int) -> Any:
+            return self._gcp_runtime().storage_client(config_id)
+
+        def _row_counter(client: Any, _config_id: int, bucket: str, key: str, fmt: str) -> tuple[int, str]:
+            counted = count_rows(client, bucket, key, fmt)
+            return counted.row_count, counted.engine
+
+        return self._ObjectStore(label="gcs", client=_client, row_counter=_row_counter, scheme="gs")
 
     def _s3_config_id(self, job: JobDefinition) -> int:
         raw = job.params.get("config_id") or job.params.get("config")
@@ -1233,7 +1278,18 @@ class RunExecutor:
             return self._execute_s3_row_count(job)
         return run_s3_row_count
 
+    def _build_case_gcs_row_count(self, job: JobDefinition):
+        def run_gcs_row_count() -> ReconciliationResult:
+            return self._execute_gcs_row_count(job)
+        return run_gcs_row_count
+
     def _execute_s3_row_count(self, job: JobDefinition) -> ReconciliationResult:
+        return self._execute_store_row_count(job, self._s3_store())
+
+    def _execute_gcs_row_count(self, job: JobDefinition) -> ReconciliationResult:
+        return self._execute_store_row_count(job, self._gcs_store())
+
+    def _execute_store_row_count(self, job: JobDefinition, store: "RunExecutor._ObjectStore") -> ReconciliationResult:
         t0 = time.monotonic()
         executed_at = datetime.now(timezone.utc)
         p = job.params
@@ -1241,16 +1297,9 @@ class RunExecutor:
         key = str(p.get("key", ""))
         fmt = str(p.get("fmt", p.get("format", "csv"))).lower()
         try:
-            runtime = self._s3_runtime()
-            client = runtime.client(self._s3_config_id(job))
-            if fmt in {"csv", "json"}:
-                row_count = select_row_count(client, bucket, key, fmt)
-                engine = "s3_select"
-            else:
-                fs = runtime.filesystem(self._s3_config_id(job))
-                counted = RowCounter(client, fs).count(bucket, key, fmt)
-                row_count = counted.row_count
-                engine = counted.engine
+            config_id = self._s3_config_id(job)
+            client = store.client(config_id)
+            row_count, engine = store.row_counter(client, config_id, bucket, key, fmt)
             metrics = {"bucket": bucket, "key": key, "fmt": fmt, "row_count": row_count, "engine": engine}
             try:
                 metadata = read_object_metadata(client, bucket, key)
@@ -1259,7 +1308,7 @@ class RunExecutor:
                 pass
         except Exception as exc:
             return self._s3_result(job, TestStatus.ERROR, {"bucket": bucket, "key": key, "fmt": fmt, "error": str(exc)}, [
-                MismatchRecord({"job": job.name}, "s3", "ok", str(exc), "s3_error")
+                MismatchRecord({"job": job.name}, store.label, "ok", str(exc), f"{store.label}_error")
             ], executed_at, time.monotonic() - t0)
         mismatches: list[MismatchRecord] = []
         if p.get("min_rows") not in (None, "") and row_count < int(p["min_rows"]):
@@ -1273,7 +1322,18 @@ class RunExecutor:
             return self._execute_s3_format_validation(job)
         return run_s3_format_validation
 
+    def _build_case_gcs_format_validation(self, job: JobDefinition):
+        def run_gcs_format_validation() -> ReconciliationResult:
+            return self._execute_gcs_format_validation(job)
+        return run_gcs_format_validation
+
     def _execute_s3_format_validation(self, job: JobDefinition) -> ReconciliationResult:
+        return self._execute_store_format_validation(job, self._s3_store())
+
+    def _execute_gcs_format_validation(self, job: JobDefinition) -> ReconciliationResult:
+        return self._execute_store_format_validation(job, self._gcs_store())
+
+    def _execute_store_format_validation(self, job: JobDefinition, store: "RunExecutor._ObjectStore") -> ReconciliationResult:
         t0 = time.monotonic()
         executed_at = datetime.now(timezone.utc)
         p = job.params
@@ -1282,8 +1342,11 @@ class RunExecutor:
         fmt = str(p.get("fmt", p.get("format", "csv"))).lower()
         metrics = {"bucket": bucket, "key": key, "fmt": fmt}
         try:
-            client = self._s3_runtime().client(self._s3_config_id(job))
-            validation = validate_format(client, bucket, key, fmt, p.get("expected_schema"))
+            client = store.client(self._s3_config_id(job))
+            if store.scheme == "s3":
+                validation = validate_format(client, bucket, key, fmt, p.get("expected_schema"))
+            else:
+                validation = validate_format(client, bucket, key, fmt, p.get("expected_schema"), uri_scheme=store.scheme)
             metrics.update({"parsed": validation.parsed, "schema_ok": validation.schema_ok})
         except SchemaValidationError as exc:
             metrics.update({"parsed": True, "schema_ok": False})
@@ -1303,7 +1366,7 @@ class RunExecutor:
             return result
         except Exception as exc:
             return self._s3_result(job, TestStatus.ERROR, {**metrics, "error": str(exc)}, [
-                MismatchRecord({"job": job.name}, "s3", "ok", str(exc), "s3_error")
+                MismatchRecord({"job": job.name}, store.label, "ok", str(exc), f"{store.label}_error")
             ], executed_at, time.monotonic() - t0)
         return self._s3_result(job, TestStatus.PASSED, metrics, [], executed_at, time.monotonic() - t0)
 
@@ -1312,18 +1375,29 @@ class RunExecutor:
             return self._execute_s3_partition_check(job)
         return run_s3_partition_check
 
+    def _build_case_gcs_partition_check(self, job: JobDefinition):
+        def run_gcs_partition_check() -> ReconciliationResult:
+            return self._execute_gcs_partition_check(job)
+        return run_gcs_partition_check
+
     def _execute_s3_partition_check(self, job: JobDefinition) -> ReconciliationResult:
+        return self._execute_store_partition_check(job, self._s3_store())
+
+    def _execute_gcs_partition_check(self, job: JobDefinition) -> ReconciliationResult:
+        return self._execute_store_partition_check(job, self._gcs_store())
+
+    def _execute_store_partition_check(self, job: JobDefinition, store: "RunExecutor._ObjectStore") -> ReconciliationResult:
         t0 = time.monotonic()
         executed_at = datetime.now(timezone.utc)
         p = job.params
         bucket = str(p.get("bucket", ""))
         prefix = str(p.get("prefix", ""))
         try:
-            client = self._s3_runtime().client(self._s3_config_id(job))
+            client = store.client(self._s3_config_id(job))
             scheme = discover_partitions(client, bucket, prefix)
         except Exception as exc:
             return self._s3_result(job, TestStatus.ERROR, {"bucket": bucket, "prefix": prefix, "error": str(exc)}, [
-                MismatchRecord({"job": job.name}, "s3", "ok", str(exc), "s3_error")
+                MismatchRecord({"job": job.name}, store.label, "ok", str(exc), f"{store.label}_error")
             ], executed_at, time.monotonic() - t0)
         entries = list(scheme.entries)
         object_count = sum(int(getattr(entry, "object_count", 0) or 0) for entry in entries)
@@ -1480,6 +1554,11 @@ class RunExecutor:
             return self._execute_aws_athena_query(job)
         return run_athena_query
 
+    def _build_case_bigquery_query(self, job: JobDefinition):
+        def run_bigquery_query() -> ReconciliationResult:
+            return self._execute_bigquery_query(job)
+        return run_bigquery_query
+
     @staticmethod
     def _metric_path(metrics: dict[str, Any], path: str) -> Any:
         current: Any = metrics
@@ -1500,6 +1579,32 @@ class RunExecutor:
             "data_scanned_bytes": getattr(status_obj, "data_scanned_bytes", None),
         }
 
+    def _query_mismatches(
+        self,
+        job: JobDefinition,
+        params: dict[str, Any],
+        metrics: dict[str, Any],
+        row_count: int,
+        *,
+        prefix: str = "athena",
+    ) -> list[MismatchRecord]:
+        mismatches: list[MismatchRecord] = []
+        expected_status = params.get("expected_status", "SUCCEEDED")
+        if metrics.get("state") != expected_status:
+            mismatches.append(MismatchRecord({"job": job.name}, "status", expected_status, metrics.get("state"), f"{prefix}_status_mismatch"))
+        if params.get("min_rows") not in (None, "") and row_count < int(params["min_rows"]):
+            mismatches.append(MismatchRecord({"job": job.name}, "row_count", int(params["min_rows"]), row_count, f"{prefix}_row_count_below_min"))
+        if params.get("max_rows_assert") not in (None, "") and row_count > int(params["max_rows_assert"]):
+            mismatches.append(MismatchRecord({"job": job.name}, "row_count", int(params["max_rows_assert"]), row_count, f"{prefix}_row_count_above_max"))
+        for path, expected in (params.get("metric_assertions") or {}).items():
+            actual = self._metric_path(metrics, str(path))
+            assertion = normalise_assertion(expected)
+            outcome = evaluate_assertion(assertion, actual)
+            if not outcome.passed:
+                mismatch_actual = "<missing>" if actual is _MISSING_METRIC else actual
+                mismatches.append(MismatchRecord({"job": job.name}, str(path), outcome.expected_display, mismatch_actual, f"{prefix}_metric_mismatch"))
+        return mismatches
+
     def _athena_mismatches(
         self,
         job: JobDefinition,
@@ -1507,24 +1612,9 @@ class RunExecutor:
         metrics: dict[str, Any],
         row_count: int,
     ) -> list[MismatchRecord]:
-        mismatches: list[MismatchRecord] = []
-        expected_status = params.get("expected_status", "SUCCEEDED")
-        if metrics.get("state") != expected_status:
-            mismatches.append(MismatchRecord({"job": job.name}, "status", expected_status, metrics.get("state"), "athena_status_mismatch"))
-        if params.get("min_rows") not in (None, "") and row_count < int(params["min_rows"]):
-            mismatches.append(MismatchRecord({"job": job.name}, "row_count", int(params["min_rows"]), row_count, "athena_row_count_below_min"))
-        if params.get("max_rows_assert") not in (None, "") and row_count > int(params["max_rows_assert"]):
-            mismatches.append(MismatchRecord({"job": job.name}, "row_count", int(params["max_rows_assert"]), row_count, "athena_row_count_above_max"))
-        for path, expected in (params.get("metric_assertions") or {}).items():
-            actual = self._metric_path(metrics, str(path))
-            assertion = normalise_assertion(expected)
-            outcome = evaluate_assertion(assertion, actual)
-            if not outcome.passed:
-                mismatch_actual = "<missing>" if actual is _MISSING_METRIC else actual
-                mismatches.append(MismatchRecord({"job": job.name}, str(path), outcome.expected_display, mismatch_actual, "athena_metric_mismatch"))
-        return mismatches
+        return self._query_mismatches(job, params, metrics, row_count, prefix="athena")
 
-    def _athena_result(
+    def _query_result(
         self,
         job: JobDefinition,
         status: TestStatus,
@@ -1532,11 +1622,14 @@ class RunExecutor:
         mismatches: list[MismatchRecord],
         executed_at: datetime,
         duration_seconds: float,
+        *,
+        summary_key: str = "athena",
     ) -> ReconciliationResult:
         by_type: dict[str, int] = {}
         for mismatch in mismatches:
             by_type[mismatch.mismatch_type] = by_type.get(mismatch.mismatch_type, 0) + 1
-        row_count = int(metrics.get("row_count", 0) or 0)
+        safe_metrics = json_safe(metrics)
+        row_count = int(safe_metrics.get("total_rows", safe_metrics.get("row_count", 0)) or 0)
         return ReconciliationResult(
             query_name=job.name,
             source_env=self._source_env,
@@ -1551,7 +1644,74 @@ class RunExecutor:
             status=status,
             executed_at=executed_at,
             duration_seconds=duration_seconds,
-            mismatch_summary={"athena": metrics, "metrics": metrics, "by_type": by_type},
+            mismatch_summary={summary_key: safe_metrics, "metrics": safe_metrics, "by_type": by_type},
+        )
+
+    def _athena_result(
+        self,
+        job: JobDefinition,
+        status: TestStatus,
+        metrics: dict[str, Any],
+        mismatches: list[MismatchRecord],
+        executed_at: datetime,
+        duration_seconds: float,
+    ) -> ReconciliationResult:
+        return self._query_result(
+            job, status, metrics, mismatches, executed_at, duration_seconds, summary_key="athena"
+        )
+
+    def _execute_bigquery_query(self, job: JobDefinition) -> ReconciliationResult:
+        t0 = time.monotonic()
+        executed_at = datetime.now(timezone.utc)
+        p = job.params
+        config_ref = p.get("config_id") if p.get("config_id") not in (None, "") else p.get("config")
+        max_rows = int(p["max_rows"]) if p.get("max_rows") not in (None, "") else 100
+        maximum_bytes_billed = p["maximum_bytes_billed"] if p.get("maximum_bytes_billed") not in (None, "") else None
+        timeout_seconds = float(p["timeout_seconds"]) if p.get("timeout_seconds") not in (None, "") else 300.0
+        try:
+            bq_res = BigQueryService(ConfigRepository(self._db)).run_query(
+                config_ref,
+                str(p.get("query", "")),
+                max_rows=max_rows,
+                maximum_bytes_billed=maximum_bytes_billed,
+                timeout_seconds=timeout_seconds,
+                dry_run=False,
+            )
+        except Exception as exc:
+            detail = getattr(exc, "detail", None)
+            error_payload = detail if detail is not None else str(exc)
+            metrics = {"error": error_payload}
+            mismatch = MismatchRecord({"job": job.name}, "bigquery", "ok", error_payload, "bigquery_error")
+            return self._query_result(
+                job, TestStatus.ERROR, metrics, [mismatch], executed_at, time.monotonic() - t0, summary_key="bigquery"
+            )
+
+        rows = getattr(bq_res, "rows", None) or []
+        total_rows = int(getattr(bq_res, "total_rows", len(rows)) or 0)
+        dq = compute_dq_metrics(rows) if bq_res.state == "SUCCEEDED" else {}
+        metrics: dict[str, Any] = dict(dq)
+        metrics.update({
+            "job_id": getattr(bq_res, "job_id", None),
+            "state": bq_res.state,
+            "error": getattr(bq_res, "error", None),
+            "total_bytes_processed": getattr(bq_res, "total_bytes_processed", None),
+            "total_bytes_billed": getattr(bq_res, "total_bytes_billed", None),
+            "cache_hit": getattr(bq_res, "cache_hit", None),
+            "columns": metrics.get("columns") or getattr(bq_res, "columns", []),
+            "total_rows": total_rows,
+            "row_count": total_rows,
+            "sampled_row_count": len(rows),
+            "rows_sampled": total_rows > len(rows),
+        })
+        mismatches = self._query_mismatches(job, p, metrics, total_rows, prefix="bigquery")
+        return self._query_result(
+            job,
+            TestStatus.FAILED if mismatches else TestStatus.PASSED,
+            metrics,
+            mismatches,
+            executed_at,
+            time.monotonic() - t0,
+            summary_key="bigquery",
         )
 
     def _execute_aws_athena_query(self, job: JobDefinition) -> ReconciliationResult:

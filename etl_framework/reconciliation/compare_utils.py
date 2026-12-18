@@ -21,11 +21,24 @@ def normalize_string_columns(
     for col in case_cols | whitespace_cols:
         if col not in result.columns:
             continue
-        if pd.api.types.is_object_dtype(result[col]) or pd.api.types.is_string_dtype(result[col]):
+        series = result[col]
+        if pd.api.types.is_string_dtype(series):
             if col in whitespace_cols:
                 result[col] = result[col].str.strip().str.replace(r"\s+", " ", regex=True)
             if col in case_cols:
                 result[col] = result[col].str.lower()
+        elif pd.api.types.is_object_dtype(series):
+            inferred = pd.api.types.infer_dtype(series, skipna=True)
+            if inferred == "string":
+                if col in whitespace_cols:
+                    result[col] = result[col].str.strip().str.replace(r"\s+", " ", regex=True)
+                if col in case_cols:
+                    result[col] = result[col].str.lower()
+            elif inferred in ("mixed", "mixed-integer"):
+                if col in whitespace_cols:
+                    result[col] = result[col].map(lambda v: " ".join(v.split()) if isinstance(v, str) else v)
+                if col in case_cols:
+                    result[col] = result[col].map(lambda v: v.lower() if isinstance(v, str) else v)
     return result
 
 

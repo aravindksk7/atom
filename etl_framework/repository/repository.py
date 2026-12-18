@@ -44,6 +44,9 @@ class ResolvedFileServerProfile:
     api_key_header: str | None = None
     api_key: str | None = field(default=None, repr=False)
     tls_ca_bundle: str | None = None
+    gcp_credentials_json: str | None = field(default=None, repr=False)
+    gcp_project: str | None = None
+    gcp_impersonate_service_account: str | None = None
 
 
 def ci_context_present_filter():
@@ -1116,6 +1119,7 @@ class RunBatchRepository:
 
 _FILE_SERVER_SECRET_FIELDS = frozenset({
     "password", "private_key", "key_passphrase", "aws_secret_access_key", "aws_session_token", "api_key",
+    "gcp_credentials_json",
 })
 
 
@@ -1196,6 +1200,9 @@ class FileServerProfileRepository:
             api_key_header=profile.api_key_header,
             api_key=decrypt_secret(profile.api_key) if profile.api_key else None,
             tls_ca_bundle=profile.tls_ca_bundle,
+            gcp_credentials_json=decrypt_secret(profile.gcp_credentials_json) if profile.gcp_credentials_json else None,
+            gcp_project=profile.gcp_project,
+            gcp_impersonate_service_account=profile.gcp_impersonate_service_account,
         )
 
 

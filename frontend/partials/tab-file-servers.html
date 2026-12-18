@@ -2,7 +2,7 @@
   <div class="section-header">
     <div>
       <div class="section-title">File Servers</div>
-      <div class="section-sub">SFTP / SCP / S3 / SMB / CrushFTP authentication profiles for file_watcher, file_transfer and multi-file jobs</div>
+      <div class="section-sub">SFTP / SCP / S3 / SMB / CrushFTP / Cloud Storage (GCS) authentication profiles for file_watcher, file_transfer and multi-file jobs</div>
     </div>
     <button @click="openFileServerModal(null)" class="btn-primary" data-testid="file-server-add-btn">Add File Server</button>
   </div>
@@ -10,7 +10,7 @@
   <div x-show="fileServers.length === 0" class="card empty-state" data-testid="file-servers-empty-state">
     <div class="empty-state-icon">🗄️</div>
     <div class="empty-state-title">No file servers yet</div>
-    <div class="empty-state-sub">Add an SFTP, SCP, S3, SMB, or CrushFTP profile to use with file_watcher, file_transfer and multi-file jobs (file_transfer destinations need write access)</div>
+    <div class="empty-state-sub">Add an SFTP, SCP, S3, SMB, CrushFTP, or Cloud Storage (GCS) profile to use with file_watcher, file_transfer and multi-file jobs (file_transfer destinations need write access)</div>
   </div>
 
   <div class="space-y-3">
@@ -19,7 +19,7 @@
         <div class="flex items-start justify-between">
           <div>
             <div class="font-semibold" x-text="fs.name"></div>
-            <div class="text-muted text-sm" x-text="fs.kind + (fs.kind === 'crushftp' && fs.protocol === 'https' ? (fs.endpoint_url ? (' · ' + fs.endpoint_url) : '') : (fs.host ? (' · ' + fs.host) : ''))"></div>
+            <div class="text-muted text-sm" x-text="fs.kind + (fs.kind === 'crushftp' && fs.protocol === 'https' ? (fs.endpoint_url ? (' · ' + fs.endpoint_url) : '') : fs.kind === 'gcs' ? ((fs.gcp_project || fs.endpoint_url) ? (' · ' + (fs.gcp_project || fs.endpoint_url)) : '') : (fs.host ? (' · ' + fs.host) : ''))"></div>
           </div>
           <div class="flex gap-2">
             <button @click="testFileServer(fs.id)" class="btn-secondary btn-sm" :data-testid="'file-server-test-' + fs.id">Test Connection</button>
@@ -39,7 +39,7 @@
               <div class="text-rose-700">Host key mismatch — presented <code x-text="fileServerTestResult[fs.id].presented_fingerprint"></code>, pinned <code x-text="fileServerTestResult[fs.id].pinned_fingerprint"></code></div>
             </template>
             <template x-if="fileServerTestResult[fs.id].status === 'ok'">
-              <div class="text-emerald-700">Connection OK</div>
+              <div class="text-emerald-700" x-text="fileServerTestResult[fs.id].message || 'Connection OK'"></div>
             </template>
             <template x-if="fileServerTestResult[fs.id].status === 'error'">
               <div class="text-rose-700" x-text="fileServerTestResult[fs.id].message"></div>
@@ -55,9 +55,9 @@
       <h2 class="text-lg font-bold mb-4" x-text="fileServerModal.editingId ? 'Edit File Server' : 'Add File Server'"></h2>
       <div class="space-y-3">
         <div><label class="field-label">Name</label><input x-model="fileServerModal.data.name" class="field-input" data-testid="file-server-name-input" /></div>
-        <div><label class="field-label">Kind</label>
-          <select x-model="fileServerModal.data.kind" @change="onFileServerKindChange()" class="field-input field-select" data-testid="file-server-kind-select">
-            <option value="sftp">SFTP</option><option value="scp">SCP</option><option value="s3">S3</option><option value="smb">SMB / UNC Share</option><option value="crushftp">CrushFTP</option>
+        <div><label class="field-label" for="a11y-file-server-kind">Kind</label>
+          <select x-model="fileServerModal.data.kind" @change="onFileServerKindChange()" class="field-input field-select" data-testid="file-server-kind-select" id="a11y-file-server-kind">
+            <option value="sftp">SFTP</option><option value="scp">SCP</option><option value="s3">S3</option><option value="smb">SMB / UNC Share</option><option value="crushftp">CrushFTP</option><option value="gcs">Cloud Storage (GCS)</option>
           </select>
         </div>
         <template x-if="fileServerModal.data.kind === 'sftp' || fileServerModal.data.kind === 'scp'">
@@ -140,6 +140,34 @@
             <div><label class="field-label">Secret Access Key</label><input type="password" x-model="fileServerModal.data.aws_secret_access_key" class="field-input" /></div>
             <div><label class="field-label">Region</label><input x-model="fileServerModal.data.region_name" class="field-input" /></div>
             <div><label class="field-label">Endpoint URL (optional, for MinIO/on-prem)</label><input x-model="fileServerModal.data.endpoint_url" class="field-input" /></div>
+          </div>
+        </template>
+        <template x-if="fileServerModal.data.kind === 'gcs'">
+          <div class="space-y-3">
+            <div>
+              <label class="field-label" for="a11y-file-server-gcs-auth">Sign-in</label>
+              <select x-model="fileServerModal.data.auth_method" class="field-input field-select" data-testid="file-server-gcs-auth-select" id="a11y-file-server-gcs-auth">
+                <option value="gcp_adc">Application Default Credentials</option>
+                <option value="gcp_json">Pasted credential (JSON)</option>
+                <option value="anonymous">None (emulator only)</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="a11y-file-server-gcs-project">Project (optional)</label>
+              <input x-model="fileServerModal.data.gcp_project" class="field-input" placeholder="my-gcp-project" data-testid="file-server-gcs-project-input" id="a11y-file-server-gcs-project" />
+            </div>
+            <div x-show="fileServerModal.data.auth_method !== 'anonymous'">
+              <label class="field-label" for="a11y-file-server-gcs-impersonate">Service Account to Impersonate (optional)</label>
+              <input x-model="fileServerModal.data.gcp_impersonate_service_account" class="field-input" placeholder="sa@project.iam.gserviceaccount.com" data-testid="file-server-gcs-impersonate-input" id="a11y-file-server-gcs-impersonate" />
+            </div>
+            <div x-show="fileServerModal.data.auth_method === 'gcp_json'">
+              <label class="field-label" for="a11y-file-server-gcs-credentials-json">Credential JSON</label>
+              <textarea x-model="fileServerModal.data.gcp_credentials_json" class="field-input font-mono text-xs" rows="4" placeholder='{"type": "service_account", ...}' data-testid="file-server-gcs-credentials-input" id="a11y-file-server-gcs-credentials-json"></textarea>
+            </div>
+            <div>
+              <label class="field-label" for="a11y-file-server-gcs-endpoint">Endpoint URL (optional, for fake-gcs / emulator)</label>
+              <input x-model="fileServerModal.data.endpoint_url" class="field-input" placeholder="http://127.0.0.1:14443" data-testid="file-server-gcs-endpoint-input" id="a11y-file-server-gcs-endpoint" />
+            </div>
           </div>
         </template>
       </div>

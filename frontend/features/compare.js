@@ -135,8 +135,8 @@
 
     matrixSourceAType: 'file',
     matrixSourceBType: 'sql',
-    matrixSourceA: { configId: '', connectionName: '', queryOrTable: '', filePath: '', fileB64: '', fileName: '', athenaQuery: '', athenaDatabase: '', athenaOutputLocation: '', athenaWorkgroup: '', glueDatabase: '', glueTable: '', docId: '', reportId: '', endpointUrl: '', httpMethod: 'GET', label: 'Source A' },
-    matrixSourceB: { configId: '', connectionName: '', queryOrTable: '', filePath: '', fileB64: '', fileName: '', athenaQuery: '', athenaDatabase: '', athenaOutputLocation: '', athenaWorkgroup: '', glueDatabase: '', glueTable: '', docId: '', reportId: '', endpointUrl: '', httpMethod: 'GET', label: 'Source B' },
+    matrixSourceA: { configId: '', connectionName: '', queryOrTable: '', filePath: '', fileB64: '', fileName: '', athenaQuery: '', athenaDatabase: '', athenaOutputLocation: '', athenaWorkgroup: '', bigqueryQuery: '', bigqueryMaxBytesBilled: '', glueDatabase: '', glueTable: '', docId: '', reportId: '', endpointUrl: '', httpMethod: 'GET', label: 'Source A' },
+    matrixSourceB: { configId: '', connectionName: '', queryOrTable: '', filePath: '', fileB64: '', fileName: '', athenaQuery: '', athenaDatabase: '', athenaOutputLocation: '', athenaWorkgroup: '', bigqueryQuery: '', bigqueryMaxBytesBilled: '', glueDatabase: '', glueTable: '', docId: '', reportId: '', endpointUrl: '', httpMethod: 'GET', label: 'Source B' },
     matrixKeyColumns: '',
     matrixExcludeColumns: '',
     matrixNumericTolerance: '0.0',
@@ -689,13 +689,13 @@
     // Reverse of _buildMatrixSourceSpec -- turns a saved compare job's
     // DataSourceSpec (params.request.source_a/source_b) back into
     // matrixSourceAType/matrixSourceA shape. Unlike BO, Matrix's UI type
-    // strings ('sql'/'file'/'aws_athena'/'sap_bo'/'api') already equal
+    // strings ('sql'/'file'/'aws_athena'/'gcp_bigquery'/'sap_bo'/'api') already equal
     // DataSourceSpec.source_type values directly (_buildMatrixSourceSpec sets
     // spec.source_type = type verbatim), so this is a near-identity mapping,
     // and -- like BO -- only ever needs to handle repeatable sources, since
     // _assertCompareJobSourcesAreRepeatable rejects an upload at save time.
     _hydrateMatrixSourceFromConfig(cfg) {
-      const base = { configId: '', connectionName: '', queryOrTable: '', filePath: '', fileB64: '', fileName: '', athenaQuery: '', athenaDatabase: '', athenaOutputLocation: '', athenaWorkgroup: '', glueDatabase: '', glueTable: '', docId: '', reportId: '', endpointUrl: '', httpMethod: 'GET', label: '' };
+      const base = { configId: '', connectionName: '', queryOrTable: '', filePath: '', fileB64: '', fileName: '', athenaQuery: '', athenaDatabase: '', athenaOutputLocation: '', athenaWorkgroup: '', bigqueryQuery: '', bigqueryMaxBytesBilled: '', glueDatabase: '', glueTable: '', docId: '', reportId: '', endpointUrl: '', httpMethod: 'GET', label: '' };
       if (!cfg) return { type: 'file', src: base };
       const type = cfg.source_type || 'file';
       if (type === 'sql') {
@@ -703,6 +703,9 @@
       }
       if (type === 'aws_athena') {
         return { type, src: { ...base, configId: cfg.config_id ?? '', athenaQuery: cfg.query_or_table || '', athenaDatabase: cfg.athena_database || '', athenaOutputLocation: cfg.athena_output_location || '', athenaWorkgroup: cfg.athena_workgroup || '' } };
+      }
+      if (type === 'gcp_bigquery') {
+        return { type, src: { ...base, configId: cfg.config_id ?? '', bigqueryQuery: cfg.query_or_table || '', bigqueryMaxBytesBilled: cfg.maximum_bytes_billed != null ? String(cfg.maximum_bytes_billed) : '' } };
       }
       if (type === 'aws_glue') {
         return { type, src: { ...base, configId: cfg.config_id ?? '', glueDatabase: cfg.glue_database || '', glueTable: cfg.glue_table || '' } };
@@ -1343,6 +1346,13 @@
         if (src.athenaDatabase) spec.athena_database = src.athenaDatabase;
         if (src.athenaOutputLocation) spec.athena_output_location = src.athenaOutputLocation;
         if (src.athenaWorkgroup) spec.athena_workgroup = src.athenaWorkgroup;
+      } else if (type === 'gcp_bigquery') {
+        if (src.configId) spec.config_id = parseInt(src.configId, 10);
+        if (src.bigqueryQuery || src.queryOrTable) spec.query_or_table = src.bigqueryQuery || src.queryOrTable;
+        if (src.bigqueryMaxBytesBilled !== '' && src.bigqueryMaxBytesBilled != null) {
+          const parsedBytes = parseInt(src.bigqueryMaxBytesBilled, 10);
+          if (!Number.isNaN(parsedBytes)) spec.maximum_bytes_billed = parsedBytes;
+        }
       } else if (type === 'aws_glue') {
         if (src.configId) spec.config_id = parseInt(src.configId, 10);
         if (src.glueDatabase) spec.glue_database = src.glueDatabase;

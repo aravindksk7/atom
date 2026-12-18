@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import json
+import math
 import time
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from api.services.aws_athena_runtime import AwsAthenaRuntime
 from etl_framework.repository.repository import ConfigRepository
+from etl_framework.utils.serialization import json_safe
 
 TERMINAL_STATES = {"SUCCEEDED", "FAILED", "CANCELLED"}
 
@@ -29,6 +32,7 @@ class AthenaQueryStatusResponse(BaseModel):
 class AthenaQueryResultsResponse(BaseModel):
     columns: list[str]
     rows: list[dict[str, str | None]]
+    column_types: dict[str, str] = Field(default_factory=dict)
 
 
 class AthenaRunQueryResponse(BaseModel):
@@ -45,10 +49,14 @@ class AthenaQueryFailedError(RuntimeError):
         self.status = status
 
 
-def compute_dq_metrics(rows: list[dict[str, str | None]]) -> dict[str, Any]:
+def _distinct_key(value: Any) -> str:
+    return json.dumps(json_safe(value), sort_keys=True, allow_nan=False)
+
+
+def compute_dq_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
     columns = list(rows[0].keys()) if rows else []
     null_counts = {col: 0 for col in columns}
-    distinct_values = {col: set() for col in columns}
+    distinct_values: dict[str, set[str]] = {col: set() for col in columns}
     numeric_values: dict[str, list[float]] = {col: [] for col in columns}
     non_numeric = set()
     for row in rows:
@@ -57,11 +65,19 @@ def compute_dq_metrics(rows: list[dict[str, str | None]]) -> dict[str, Any]:
             if value is None or value == "":
                 null_counts[col] += 1
                 continue
-            distinct_values[col].add(value)
-            try:
-                numeric_values[col].append(float(value))
-            except ValueError:
+            distinct_values[col].add(_distinct_key(value))
+            if isinstance(value, bool):
                 non_numeric.add(col)
+                continue
+            try:
+                num = float(value)
+            except (TypeError, ValueError, OverflowError):
+                non_numeric.add(col)
+            else:
+                if math.isfinite(num):
+                    numeric_values[col].append(num)
+                else:
+                    non_numeric.add(col)
     numeric = {
         col: {"min": min(vals), "max": max(vals), "avg": sum(vals) / len(vals)}
         for col, vals in numeric_values.items()
@@ -120,6 +136,7 @@ class AwsAthenaService:
     def get_query_results(self, config_id: int, query_execution_id: str, max_rows: int = 100) -> AthenaQueryResultsResponse:
         client = self._client(config_id)
         columns: list[str] = []
+        column_types: dict[str, str] = {}
         rows: list[dict[str, str | None]] = []
         next_token: str | None = None
         while len(rows) < max_rows or (max_rows <= 0 and not columns):
@@ -129,7 +146,15 @@ class AwsAthenaService:
             if next_token:
                 kwargs["NextToken"] = next_token
             response = client.get_query_results(**kwargs)
-            raw_rows = (response.get("ResultSet") or {}).get("Rows") or []
+            result_set = response.get("ResultSet") or {}
+            if not column_types:
+                col_info = (result_set.get("ResultSetMetadata") or {}).get("ColumnInfo") or []
+                for info in col_info:
+                    name = info.get("Name") or info.get("Label")
+                    col_type = info.get("Type")
+                    if name and col_type:
+                        column_types[str(name)] = str(col_type)
+            raw_rows = result_set.get("Rows") or []
             if not raw_rows:
                 break
             start_idx = 0
@@ -143,7 +168,7 @@ class AwsAthenaService:
             next_token = response.get("NextToken")
             if not next_token:
                 break
-        return AthenaQueryResultsResponse(columns=columns, rows=rows)
+        return AthenaQueryResultsResponse(columns=columns, rows=rows, column_types=column_types)
 
     def run_query(
         self,

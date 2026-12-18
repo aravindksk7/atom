@@ -21,6 +21,7 @@ def extract_data_source(spec: dict[str, Any], db_session: Any | None = None) -> 
     - "sql": database query or table execution
     - "aws_athena": S3/Athena query execution or runner
     - "aws_glue": pre-resolved rows from a Glue-catalog S3 object (resolved upstream)
+    - "gcp_bigquery": BigQuery query execution, runner, or pre-resolved rows
     - "api": HTTP REST endpoint payload
     - "sap_bo": SAP BO report snapshot or client fetch
     """
@@ -38,6 +39,8 @@ def extract_data_source(spec: dict[str, Any], db_session: Any | None = None) -> 
         return _extract_athena_source(spec)
     elif source_type == "aws_glue":
         return _extract_glue_source(spec)
+    elif source_type == "gcp_bigquery":
+        return _extract_bigquery_source(spec)
     elif source_type == "api":
         return _extract_api_source(spec)
     elif source_type == "sap_bo":
@@ -172,6 +175,49 @@ def _extract_glue_source(spec: dict[str, Any]) -> pd.DataFrame:
     raise ValueError(
         "AWS Glue data source requires pre-resolved 'rows'/'data' "
         "(resolve config_id -> S3 object via CompareService before calling extract_data_source)"
+    )
+
+
+def _extract_bigquery_source(spec: dict[str, Any]) -> pd.DataFrame:
+    """Extract a DataFrame from a BigQuery DataSourceSpec (pre-resolved or inline runner)."""
+    if isinstance(spec.get("df"), pd.DataFrame):
+        return spec["df"]
+
+    query = spec.get("query") or spec.get("query_or_table") or spec.get("sql")
+    query_runner = (
+        spec.get("query_runner")
+        or spec.get("bigquery_service")
+        or spec.get("runner")
+    )
+    if query_runner is not None:
+        if hasattr(query_runner, "run_query"):
+            res = query_runner.run_query(query)
+        elif hasattr(query_runner, "execute"):
+            res = query_runner.execute(query)
+        elif callable(query_runner):
+            res = query_runner(query)
+        else:
+            res = query_runner
+
+        if isinstance(res, pd.DataFrame):
+            return res
+        if hasattr(res, "rows"):
+            cols = getattr(res, "columns", None) or None
+            return pd.DataFrame(res.rows, columns=cols if not res.rows and cols else None)
+        if isinstance(res, (list, dict)):
+            return pd.DataFrame(res)
+
+    if "data" in spec or "rows" in spec:
+        raw_data = spec.get("data") if "data" in spec else spec.get("rows")
+        if raw_data is None:
+            raw_data = []
+        cols = spec.get("columns") or None
+        if not raw_data and cols:
+            return pd.DataFrame([], columns=cols)
+        return pd.DataFrame(raw_data)
+
+    raise ValueError(
+        "GCP BigQuery data source requires pre-resolved 'df'/'rows'/'data' or 'query_runner'"
     )
 
 

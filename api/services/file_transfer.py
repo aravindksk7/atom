@@ -157,20 +157,22 @@ class SmbEndpoint(_FilesystemEndpoint):
         return ("smb", location, os.path.normcase(str(Path(path).resolve())))
 
 
-# -- S3 ----------------------------------------------------------------------
+# -- Object storage (S3 / GCS) -----------------------------------------------
 
-class S3Endpoint:
-    """Paths are ``s3://bucket/key`` URIs with the key percent-quoted, the
-    same shape ``discover_s3_files`` puts in ``DiscoveredFile.path``."""
+class _ObjectStorageEndpoint:
+    """Shared URI parsing, relative-path, identity, and concurrent existence
+    checks for object-storage endpoints (``s3`` and ``gcs``)."""
 
-    kind = "s3"
+    kind: str = ""
+    scheme: str = ""
 
     def __init__(
         self, root: str, client: Any, credentials_ref: str | None, *, location_key: tuple | None = None,
     ) -> None:
         parsed = urlparse(root)
-        if parsed.scheme != "s3" or not parsed.netloc:
-            raise ValueError("S3 root must be s3://bucket/prefix")
+        if parsed.scheme != self.scheme or not parsed.netloc:
+            label = "S3" if self.scheme == "s3" else "GCS"
+            raise ValueError(f"{label} root must be {self.scheme}://bucket/prefix")
         self.client = client
         self.credentials_ref = credentials_ref
         # Where the profile really points (see RemoteFileSourceSession.location_key_for);
@@ -191,17 +193,36 @@ class S3Endpoint:
             return key
         if not key.startswith(self.prefix):
             raise TransferError(
-                f"'{file.path}' is not under source root 's3://{self.bucket}/{self.prefix}'"
+                f"'{file.path}' is not under source root '{self.scheme}://{self.bucket}/{self.prefix}'"
             )
         return key[len(self.prefix):]
 
     def destination_for(self, relative: str) -> str:
-        return f"s3://{self.bucket}/{quote(self.prefix + relative, safe='/')}"
+        return f"{self.scheme}://{self.bucket}/{quote(self.prefix + relative, safe='/')}"
 
     def identity(self, path: str) -> tuple:
         bucket, key = self._split(path)
         location = self.location_key if self.location_key is not None else self.credentials_ref
-        return ("s3", location, f"{bucket}/{key}")
+        return (self.kind, location, f"{bucket}/{key}")
+
+    def exists_many(self, paths: list[str]) -> set[str]:
+        """Subset of ``paths`` that exist. One HEAD per path, run concurrently
+        (clients are thread safe); the destination prefix is never listed since
+        it may hold millions of objects. Non-404 errors propagate."""
+        paths = list(paths)
+        if len(paths) < 2:
+            return {path for path in paths if self.exists(path)}
+        with ThreadPoolExecutor(max_workers=_S3_EXISTS_WORKERS) as pool:
+            flags = list(pool.map(self.exists, paths))
+        return {path for path, present in zip(paths, flags) if present}
+
+
+class S3Endpoint(_ObjectStorageEndpoint):
+    """Paths are ``s3://bucket/key`` URIs with the key percent-quoted, the
+    same shape ``discover_s3_files`` puts in ``DiscoveredFile.path``."""
+
+    kind = "s3"
+    scheme = "s3"
 
     def exists(self, path: str) -> bool:
         import botocore.exceptions
@@ -214,18 +235,6 @@ class S3Endpoint:
                 return False
             raise
         return True
-
-    def exists_many(self, paths: list[str]) -> set[str]:
-        """Subset of ``paths`` that exist. One HEAD per path, run concurrently
-        (boto3 clients are thread safe); the destination prefix is never
-        listed since it may hold millions of objects. A non-404 error from any
-        path propagates."""
-        paths = list(paths)
-        if len(paths) < 2:
-            return {path for path in paths if self.exists(path)}
-        with ThreadPoolExecutor(max_workers=_S3_EXISTS_WORKERS) as pool:
-            flags = list(pool.map(self.exists, paths))
-        return {path for path, present in zip(paths, flags) if present}
 
     def size(self, path: str) -> int:
         bucket, key = self._split(path)
@@ -242,6 +251,45 @@ class S3Endpoint:
     def delete(self, path: str) -> None:
         bucket, key = self._split(path)
         self.client.delete_object(Bucket=bucket, Key=key)
+
+
+class GcsEndpoint(_ObjectStorageEndpoint):
+    """Paths are ``gs://bucket/key`` URIs with the key percent-quoted, the
+    same shape ``discover_gcs_files`` puts in ``DiscoveredFile.path``."""
+
+    kind = "gcs"
+    scheme = "gs"
+
+    def exists(self, path: str) -> bool:
+        from etl_framework.exceptions import GcsObjectNotFoundError
+
+        bucket, key = self._split(path)
+        try:
+            self.client.head_object(bucket, key)
+        except GcsObjectNotFoundError:
+            return False
+        return True
+
+    def size(self, path: str) -> int:
+        bucket, key = self._split(path)
+        return int(self.client.head_object(bucket, key)["ContentLength"])
+
+    def open_read(self, path: str):
+        bucket, key = self._split(path)
+        return self.client.open_read(bucket, key, raw=True)
+
+    def write(self, path: str, stream: Any) -> None:
+        bucket, key = self._split(path)
+        self.client.upload(bucket, key, stream)
+
+    def delete(self, path: str) -> None:
+        from etl_framework.exceptions import GcsObjectNotFoundError
+
+        bucket, key = self._split(path)
+        try:
+            self.client.delete(bucket, key)
+        except GcsObjectNotFoundError:
+            pass
 
 
 # -- SFTP / SCP --------------------------------------------------------------
@@ -628,6 +676,38 @@ def is_transport_error(exc: BaseException | None) -> bool:
             return True
     except ImportError:
         pass
+    from etl_framework.exceptions import GCPCredentialError
+
+    if isinstance(exc, GCPCredentialError):
+        return True
+    try:
+        from google.auth.exceptions import GoogleAuthError
+
+        if isinstance(exc, GoogleAuthError):
+            return True
+    except ImportError:
+        pass
+    try:
+        from google.api_core.exceptions import GoogleAPICallError, RetryError
+
+        if isinstance(exc, (GoogleAPICallError, RetryError)):
+            return True
+    except ImportError:
+        pass
+    try:
+        from google.cloud.storage.exceptions import InvalidResponse
+
+        if isinstance(exc, InvalidResponse):  # a refused upload, e.g. 403
+            return True
+    except ImportError:
+        pass
+    try:
+        import requests.exceptions
+
+        if isinstance(exc, requests.exceptions.ConnectionError):
+            return True
+    except ImportError:
+        pass
     return False
 
 
@@ -704,6 +784,8 @@ def build_endpoint(session: Any, spec: Any):
     location_key = session.location_key_for(spec)
     if spec.kind == "s3":
         return S3Endpoint(spec.root, client, spec.credentials_ref, location_key=location_key)
+    if spec.kind == "gcs":
+        return GcsEndpoint(spec.root, client, spec.credentials_ref, location_key=location_key)
     # A crushftp location is served by whichever transport its profile picks.
     transport = session.transport_for(spec) if spec.kind == "crushftp" else spec.kind
     if transport == "sftp":

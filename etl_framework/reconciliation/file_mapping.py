@@ -21,7 +21,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 from urllib.parse import quote, urlparse
 
 import pandas as pd
@@ -238,6 +238,58 @@ def discover_local_files(root: Path, pattern: str, *, recursive: bool = False) -
     return discovered
 
 
+def _parse_bucket_root(root: str, scheme: str) -> tuple[str, str]:
+    parsed = urlparse(root)
+    if parsed.scheme != scheme or not parsed.netloc:
+        label = "S3" if scheme == "s3" else "GCS"
+        raise ValueError(f"{label} file source root must be {scheme}://bucket/prefix")
+    prefix = parsed.path.lstrip("/")
+    if prefix and not prefix.endswith("/"):
+        prefix += "/"
+    return parsed.netloc, prefix
+
+
+def _discover_object_files(
+    items: Iterable[dict[str, Any]],
+    *,
+    scheme: str,
+    bucket: str,
+    prefix: str,
+    root: str,
+    pattern: str,
+    recursive: bool = False,
+) -> list[DiscoveredFile]:
+    regex = compile_token_pattern(pattern)
+    discovered: list[DiscoveredFile] = []
+    depth_cap_hit = False
+    for item in items:
+        key = str(item.get("Key") or "")
+        if not key or key.endswith("/"):
+            continue
+        relative = key[len(prefix):] if prefix and key.startswith(prefix) else key
+        if "/" in relative and not recursive:
+            continue
+        if relative.count("/") > _MAX_RECURSION_DEPTH:
+            if not depth_cap_hit:
+                depth_cap_hit = True
+                logger.warning(
+                    "Recursive discovery under %s stopped at the %d-level depth cap; deeper keys were skipped",
+                    root,
+                    _MAX_RECURSION_DEPTH,
+                )
+            continue
+        file_name = Path(relative).name
+        match = regex.match(file_name)
+        if match is None:
+            continue
+        discovered.append(DiscoveredFile(
+            path=f"{scheme}://{bucket}/{quote(key, safe='/')}",
+            file_name=file_name,
+            tokens=match.groupdict(),
+        ))
+    return sorted(discovered, key=lambda f: f.path)
+
+
 def discover_s3_files(client: Any, root: str, pattern: str, *, recursive: bool = False) -> list[DiscoveredFile]:
     """Discover S3 objects under ``root`` whose basename matches ``pattern``.
     By default only objects directly under the prefix are considered;
@@ -246,44 +298,34 @@ def discover_s3_files(client: Any, root: str, pattern: str, *, recursive: bool =
     construction and credentials so tests can inject a fake client without
     requiring boto3.
     """
-    parsed = urlparse(root)
-    if parsed.scheme != "s3" or not parsed.netloc:
-        raise ValueError("S3 file source root must be s3://bucket/prefix")
-    bucket = parsed.netloc
-    prefix = parsed.path.lstrip("/")
-    if prefix and not prefix.endswith("/"):
-        prefix += "/"
-    regex = compile_token_pattern(pattern)
-    discovered: list[DiscoveredFile] = []
-    depth_cap_hit = False
+    bucket, prefix = _parse_bucket_root(root, "s3")
     paginator = client.get_paginator("list_objects_v2")
-    for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
-        for item in page.get("Contents", []) or []:
-            key = str(item.get("Key") or "")
-            if not key or key.endswith("/"):
-                continue
-            relative = key[len(prefix):] if prefix and key.startswith(prefix) else key
-            if "/" in relative and not recursive:
-                continue
-            if relative.count("/") > _MAX_RECURSION_DEPTH:
-                if not depth_cap_hit:
-                    depth_cap_hit = True
-                    logger.warning(
-                        "Recursive discovery under %s stopped at the %d-level depth cap; deeper keys were skipped",
-                        root,
-                        _MAX_RECURSION_DEPTH,
-                    )
-                continue
-            file_name = Path(relative).name
-            match = regex.match(file_name)
-            if match is None:
-                continue
-            discovered.append(DiscoveredFile(
-                path=f"s3://{bucket}/{quote(key, safe='/')}",
-                file_name=file_name,
-                tokens=match.groupdict(),
-            ))
-    return sorted(discovered, key=lambda f: f.path)
+    items = (
+        item
+        for page in paginator.paginate(Bucket=bucket, Prefix=prefix)
+        for item in (page.get("Contents", []) or [])
+    )
+    return _discover_object_files(
+        items, scheme="s3", bucket=bucket, prefix=prefix, root=root, pattern=pattern, recursive=recursive,
+    )
+
+
+def discover_gcs_files(client: Any, root: str, pattern: str, *, recursive: bool = False) -> list[DiscoveredFile]:
+    """Discover Cloud Storage objects under ``root`` whose basename matches
+    ``pattern``. By default only objects directly under the prefix are
+    considered; ``recursive=True`` also includes nested keys (up to
+    ``_MAX_RECURSION_DEPTH`` levels). ``root`` must be ``gs://bucket/prefix``.
+    """
+    bucket, prefix = _parse_bucket_root(root, "gs")
+    return _discover_object_files(
+        client.list_objects(bucket, prefix),
+        scheme="gs",
+        bucket=bucket,
+        prefix=prefix,
+        root=root,
+        pattern=pattern,
+        recursive=recursive,
+    )
 
 
 def discover_sftp_files(client: Any, root: str, pattern: str, *, recursive: bool = False) -> list[DiscoveredFile]:
@@ -564,10 +606,10 @@ def _parse_file_source(raw: Any, side: str) -> FileSourceSpec:
             f"file_mapping.{side} requires an object with 'kind', 'root', and 'pattern'"
         )
     kind = raw.get("kind", "local")
-    if kind not in {"local", "s3", "sftp", "smb", "crushftp"}:
+    if kind not in {"local", "s3", "sftp", "smb", "crushftp", "gcs"}:
         raise ValueError(
             f"file_mapping.{side}.kind '{kind}' is not supported yet; "
-            "supported kinds are 'local', 's3', 'sftp', 'smb', and 'crushftp'"
+            "supported kinds are 'local', 's3', 'sftp', 'smb', 'crushftp', and 'gcs'"
         )
     root = raw.get("root")
     pattern = raw.get("pattern")

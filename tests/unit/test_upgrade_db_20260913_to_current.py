@@ -395,3 +395,19 @@ def test_cli_missing_path_has_concise_error(tmp_path: Path):
     assert result.returncode == 1
     assert "does not exist" in result.stderr
     assert "Traceback" not in result.stderr
+
+
+def test_accepts_a_database_the_current_application_has_opened(tmp_path: Path):
+    from sqlalchemy import create_engine
+
+    from etl_framework.repository.database import _ensure_file_server_columns
+
+    database = tmp_path / "opened.db"
+    create_baseline_db(database)
+    upgrade.upgrade_database(database)
+    engine = create_engine(f"sqlite:///{database}")
+    _ensure_file_server_columns(engine)
+    engine.dispose()
+    assert "gcp_credentials_json" in columns(database, "file_server_profiles")
+
+    assert upgrade.upgrade_database(database, dry_run=True).planned == ()

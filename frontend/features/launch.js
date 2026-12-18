@@ -3,6 +3,15 @@
   // Launch feature slice (Launch tab: job catalog/CRUD, run launch,
   // Schedules sub-tab). Merged into the Alpine component via
   // the FEATURE_SLICES reduce in app.js.
+
+  // Created from the AWS and Google Cloud tabs. The job editor has no form for
+  // them, so it edits their parameters as JSON.
+  const CLOUD_JOB_TYPES = [
+    'gcs_row_count', 'gcs_format_validation', 'gcs_partition_check', 'bigquery_query',
+    's3_row_count', 's3_format_validation', 's3_partition_check',
+    'aws_glue_catalog_compare', 'aws_glue_job_run', 'aws_athena_query', 'airflow_dag_run',
+  ];
+
   global.ETL_FEATURE_LAUNCH = function () {
     return {
       // ===== STATE (extracted from app.js) =====
@@ -152,6 +161,10 @@
       else this.selectedJobs.push(job.name);
     },
 
+    isCloudJobType(jobType) {
+      return CLOUD_JOB_TYPES.includes(jobType);
+    },
+
     openNewJobModal() {
       const _pendingQuery = sessionStorage.getItem('etl_pending_query') || '';
       sessionStorage.removeItem('etl_pending_query');
@@ -211,6 +224,7 @@
         ft_source_kind: 'local', ft_source_root: '', ft_source_pattern: '', ft_source_credentials_ref: '',
         ft_dest_kind: 'local', ft_dest_root: '', ft_dest_credentials_ref: '',
         ft_on_exists: 'fail', ft_recursive: false, ft_preserve_structure: false,
+        cloud_params_raw: '{}',
       };
       this.showJobModalCompare = false;
       // Prior Test Compare results belong to whichever job produced them --
@@ -401,6 +415,7 @@
         ft_on_exists: job.params?.on_exists || 'fail',
         ft_recursive: job.params?.recursive || false,
         ft_preserve_structure: job.params?.preserve_structure || false,
+        cloud_params_raw: this.isCloudJobType(job.job_type) ? JSON.stringify(job.params || {}, null, 2) : '{}',
         mfPreviewLoading: false,
         mfPreviewResult: null,
         mfPreviewError: '',
@@ -692,6 +707,14 @@
 
     _buildJobRequestBody(m) {
       const params = {};
+      if (this.isCloudJobType(m.job_type)) {
+        let parsed = null;
+        try { parsed = JSON.parse(m.cloud_params_raw); } catch (e) { /* reported below */ }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error('Parameters must be a valid JSON object');
+        }
+        Object.assign(params, parsed);
+      }
       const fileCapableJob = ['reconciliation', 'freshness', 'profile', 'schema_snapshot'].includes(m.job_type);
       const usesFileSource = fileCapableJob && m.source_mode === 'files';
       if (usesFileSource) {

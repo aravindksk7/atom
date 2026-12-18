@@ -43,6 +43,7 @@ _No CI-triggered run yet. Open a Job Selection's or Execution Sequence's **CI/CD
 - [Which Option When? Decision Matrices](#which-option-when-decision-matrices)
 - [Capabilities](#capabilities)
 - [AWS Data Platform Testing](#aws-data-platform-testing)
+- [Google Cloud Platform Testing](#google-cloud-platform-testing)
 - [Architecture](#architecture)
 - [Requirements](#requirements)
 - [Installation](#installation)
@@ -738,6 +739,136 @@ The S3 panel can also create tracked row-count, format-validation, and
 partition-check jobs so the same checks flow through run history, scheduling,
 DQ gates, and reports.
 
+## Google Cloud Platform Testing
+
+Atom supports Google Cloud Storage (`etl_framework/gcp/storage.py`), BigQuery
+(`etl_framework/gcp/bigquery.py`), and Cloud Composer via the **Google Cloud**
+tab and saved environment configurations (`gcp_*` and `airflow_*` fields, with
+`gcp_credentials_json`, `airflow_password`, and `airflow_token` encrypted at
+rest).
+
+### Google Cloud Sign-In Options (`gcp_auth`)
+
+| Mode | How it authenticates | When to use |
+|---|---|---|
+| `adc` (default) | `google.auth.default(...)` (Application Default Credentials) | Atom runs on GCP (GCE, GKE Workload Identity, Cloud Run, Cloud Composer) or locally with `gcloud auth application-default login` — no static keys stored in Atom. |
+| `credentials_json` | Pasted JSON (`"type": "service_account"` or `"type": "external_account"`) | Running outside GCP with a service account JSON key, or keyless cross-cloud federation from AWS (see below). |
+| `anonymous` | `AnonymousCredentials` | Local GCS / BigQuery emulators only; requires `gcp_storage_endpoint_url` or `gcp_bigquery_endpoint_url` and cannot be combined with impersonation. |
+
+Set `gcp_impersonate_service_account` (with `adc` or `credentials_json`) when
+you want the caller identity to mint short-lived tokens for a target service
+account via `iamcredentials.googleapis.com`.
+
+### Keyless Sign-In From AWS (Workload Identity Federation)
+
+When Atom runs on AWS (EC2, ECS, or Lambda), you can connect to Google Cloud
+without long-lived GCP service account keys by pasting a Google Cloud Workload
+Identity Federation **`external_account`** JSON into `gcp_credentials_json`
+(`gcp_auth = "credentials_json"`):
+
+- Required `credential_source.environment_id`: `"aws1"` with a regional AWS STS
+  `regional_cred_verification_url` (`sts.<region>.amazonaws.com`) and optional
+  AWS IMDS endpoints (`169.254.169.254` or `[fd00:ec2::254]`).
+- `token_url` must target `sts.googleapis.com` and optional
+  `service_account_impersonation_url` must target
+  `iamcredentials.googleapis.com`.
+- Executable and local file credential sources are rejected by
+  `etl_framework/gcp/credentials.py`.
+
+### Airflow & Cloud Composer Sign-In Options (`airflow_auth`)
+
+| Mode | How it authenticates | When to use |
+|---|---|---|
+| `google` | Google `AuthorizedSession` (`is_composer=True`) using the config's GCP credentials; resolves `composer_environment` (`projects/*/locations/*/environments/*`) via `composer.googleapis.com` or validates `.composer.googleusercontent.com` / `.composer.cloud.google.com` HTTPS URLs | Google Cloud Composer 2 / 3 environments. |
+| `jwt` | `POST /auth/token` with `airflow_username` and `airflow_password` | Standalone Apache Airflow 3 deployments. |
+| `mwaa` | AWS `mwaa:CreateWebLoginToken` using the config's AWS credentials and `mwaa_environment` | Amazon Managed Workflows for Apache Airflow (MWAA). |
+| `basic` | HTTP Basic auth with `airflow_username` and `airflow_password` | Standalone Apache Airflow 2 deployments. |
+| `bearer` | Static `Authorization: Bearer <airflow_token>` header | Airflow deployments fronted by a static API bearer token. |
+
+### Required Google Cloud IAM Roles
+
+Grant least-privilege IAM roles matching the features used:
+
+| IAM Role | Used for |
+|---|---|
+| `roles/storage.objectViewer` | GCS object metadata, row counts, partition discovery, format validation, and read-only GCS file watcher / multi-file sources. |
+| `roles/storage.objectAdmin` | Writing or deleting GCS objects (e.g., `file_transfer` destinations). |
+| `roles/bigquery.jobUser` | Submitting BigQuery dry-run (`POST /api/gcp/bigquery/dry-run`) and query jobs (`POST /api/gcp/bigquery/query`, `bigquery_query` jobs, Matrix `gcp_bigquery`). |
+| `roles/bigquery.dataViewer` | Reading BigQuery datasets and tables queried by BigQuery checks and Compare Matrix. |
+| `roles/composer.user` | Looking up Cloud Composer environment metadata (`composer.environments.get`) and calling the Composer Airflow REST API. |
+| `roles/iam.serviceAccountTokenCreator` | Required when `gcp_impersonate_service_account` or Workload Identity Federation service account impersonation is configured. |
+
+### Google Cloud in the Web UI
+
+Open the **Google Cloud** tab (`#gcp`) and select a saved config:
+
+- **Cloud Storage**: Run ad-hoc Metadata, Row Count, Partitions, and Validate
+  Format checks (`POST /api/gcp/storage/{metadata,row-count,partitions,validate-format}`),
+  or create tracked `gcs_row_count`, `gcs_format_validation`, and
+  `gcs_partition_check` jobs.
+- **BigQuery**: Click **Estimate cost** (`POST /api/gcp/bigquery/dry-run`) to
+  inspect `total_bytes_processed` without running the query, run read-only SQL
+  (`POST /api/gcp/bigquery/query`), or create tracked `bigquery_query` jobs with
+  row-count and DQ `metric_assertions`.
+- **Cloud Composer**: Load DAGs, trigger a DAG run, refresh run status and task
+  instances, run a DAG to completion, or create `airflow_dag_run` jobs using
+  the `/api/aws/airflow/*` routes with Composer-appropriate polling defaults
+  (`10` second poll interval, `360` max attempts = 60 minutes).
+
+### Cost, Row, and Size Limits
+
+- **BigQuery billing cap (`gcp_max_bytes_billed`)**: Defaults to **10 GiB**
+  (`10737418240` bytes) on every saved config and is always sent as
+  `maximum_bytes_billed` unless overridden per query/job. BigQuery rejects
+  queries whose estimated bytes billed exceed this limit before executing.
+- **CSV / JSON streaming scan limit**: `gcs_row_count` (and S3 streaming scan)
+  streams CSV and JSON objects up to **1 GiB** (`1073741824` bytes); larger
+  files raise `ObjectTooLargeError`. Parquet and ORC read footer metadata
+  instead of scanning the object body.
+- **Matrix Compare row limit**: Compare -> Matrix (`MATRIX_MAX_ROWS`) enforces
+  a **1,000,000-row** cap per side (including `gcp_bigquery` sources). BigQuery
+  ad-hoc/job queries also cap in-memory sampled rows at `max_rows` (default
+  `100`) while reporting exact `total_rows`.
+
+### Live GCP & Cross-Cloud Acceptance Tests
+
+- **Local Docker cross-cloud acceptance (`tests/e2e/66-cross-cloud-live.spec.ts`)**:
+  Gated by `E2E_LIVE_BACKENDS=1` (with `COMPOSE_PROJECT_NAME=atom` so `floci`'s
+  `atom_default` bridge network matches). Exercises UI config and file-server
+  setup across AWS (`floci` S3 + Athena), GCP (`fake-gcs` + `bigquery`), and
+  Airflow 3 (`airflow3` JWT), a 5-step saved sequence (`airflow_dag_run` ->
+  `file_transfer` S3 to GCS -> `gcs_row_count` -> `multi_file` S3 vs GCS ->
+  `bigquery_query`), single-cell Cloud Storage mutation detection on re-run, and
+  a Matrix BigQuery-vs-Athena comparison from the UI.
+- **Opt-in real Google Cloud project test (`tests/integration/test_gcp_real.py`)**:
+  Skipped unless `ATOM_GCP_LIVE=1`. Reads all project, environment, bucket,
+  object key, DAG, and SQL values from environment variables (never hardcoded or
+  logged):
+
+| Variable | Required | Description |
+|---|---|---|
+| `ATOM_GCP_LIVE` | Yes (`1`) | Enables `tests/integration/test_gcp_real.py`. |
+| `ATOM_GCP_PROJECT` | Yes | Google Cloud project ID. |
+| `ATOM_GCP_AUTH` | No | `adc` (default) or `credentials_json`. |
+| `ATOM_GCP_CREDENTIALS_JSON` | If `credentials_json` | Service account or `external_account` JSON payload. |
+| `ATOM_GCP_LOCATION` | No | Optional BigQuery location (e.g. `US`, `EU`). |
+| `ATOM_GCP_IMPERSONATE_SA` | No | Optional service account email to impersonate. |
+| `ATOM_GCP_COMPOSER_ENV` | Composer test* | `projects/*/locations/*/environments/*` resource name. |
+| `ATOM_GCP_AIRFLOW_URL` | Composer test* | Direct Composer `.composer.googleusercontent.com` or `.composer.cloud.google.com` HTTPS URL (alternative to `ATOM_GCP_COMPOSER_ENV`). |
+| `ATOM_GCP_COMPOSER_DAG_ID` | Composer test | Existing DAG ID to list and trigger. |
+| `ATOM_GCP_GCS_BUCKET` | GCS test | Existing Cloud Storage bucket name. |
+| `ATOM_GCP_GCS_KEY` | GCS test | Existing Cloud Storage object key. |
+| `ATOM_GCP_GCS_FMT` | No | `csv`, `json`, `parquet`, or `orc` (inferred from key suffix if omitted). |
+| `ATOM_GCP_BQ_QUERY` | BigQuery test | Read-only SQL query for dry-run cost estimation. |
+| `ATOM_GCP_BQ_BILLING_TEST_QUERY` | No | Read-only query over a real table (> 1 byte processed) to verify Google rejects `maximum_bytes_billed=1`; defaults to `ATOM_GCP_BQ_QUERY`. |
+
+```powershell
+$env:ATOM_GCP_LIVE = "1"
+$env:ATOM_GCP_PROJECT = "my-gcp-project"
+# Set ATOM_GCP_COMPOSER_ENV / ATOM_GCP_COMPOSER_DAG_ID / ATOM_GCP_GCS_* / ATOM_GCP_BQ_QUERY as needed
+python -m pytest tests/integration/test_gcp_real.py -v
+```
+
 ## Architecture
 
 Additional runtime capabilities:
@@ -750,7 +881,7 @@ Additional runtime capabilities:
 ```text
 Browser
   Alpine.js SPA
-  Tabs: Config, Launch, Monitor, History, Adapters, Reports, Compare, AWS, Contracts
+  Tabs: Config, Launch, Monitor, History, Adapters, Reports, Compare, AWS, Google Cloud, Contracts
       |
       | HTTP / JSON / HTML
       v
@@ -4212,6 +4343,12 @@ For the live AWS Glue Catalog and Athena tab flows against floci:
 
 ```powershell
 $env:E2E_LIVE_BACKENDS = "1"; npx playwright test tests/e2e/19-aws-glue-tab-live.spec.ts tests/e2e/20-aws-athena-tab-live.spec.ts
+```
+
+For the live cross-cloud (AWS + GCP + Airflow 3) acceptance spec:
+
+```powershell
+$env:E2E_LIVE_BACKENDS = "1"; $env:COMPOSE_PROJECT_NAME = "atom"; npx playwright test tests/e2e/66-cross-cloud-live.spec.ts
 ```
 
 If your machine only has ODBC Driver 18 installed, add `$env:LIVE_SQLSERVER_ODBC_DRIVER = "ODBC Driver 18 for SQL Server"` before the command.

@@ -241,6 +241,17 @@ def test_file_server(profile_id: int, body: TestConnectionRequest = TestConnecti
             lock.release()
         return FileServerTestResult(status="ok")
 
+    if profile.kind == "gcs":
+        try:
+            from api.services.multi_file_remote import build_gcs_client
+            from etl_framework.reconciliation.file_mapping import FileSourceSpec
+
+            client = build_gcs_client(profile, FileSourceSpec(kind="gcs", root="gs://", pattern=""))
+            message = client.check_access()
+            return FileServerTestResult(status="ok", message=message or None)
+        except Exception as exc:
+            return FileServerTestResult(status="error", message=str(exc))
+
     # s3
     try:
         from api.services.multi_file_remote import build_s3_client

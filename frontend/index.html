@@ -1172,6 +1172,103 @@
           <div><label  class="field-label" for="a11y-config-automic-user">Automic User</label><input x-model="configModal.automic_user" class="field-input" id="a11y-config-automic-user" /></div>
           <div><label  class="field-label" for="a11y-config-automic-password">Automic Password</label><input x-model="configModal.automic_password" type="password" class="field-input" id="a11y-config-automic-password" /></div>
         </div>
+        <div class="divider"></div>
+        <div data-testid="config-gcp-section">
+          <button type="button" class="card-toggle" data-testid="config-gcp-toggle" @click="configModal.gcpOpen = !configModal.gcpOpen" :aria-expanded="Boolean(configModal.gcpOpen).toString()">
+            <span class="field-label mb-0">GOOGLE CLOUD</span>
+            <span class="text-muted text-sm" x-text="configModal.gcpOpen ? '▲ collapse' : '▼ expand'"></span>
+          </button>
+          <div x-show="configModal.gcpOpen" class="grid-2 mt-3">
+            <div>
+              <label class="field-label" for="a11y-config-gcp-auth">Sign-in</label>
+              <select x-model="configModal.gcp_auth" class="field-input field-select" data-testid="config-gcp-auth" id="a11y-config-gcp-auth">
+                <option value="adc">Application Default Credentials</option>
+                <option value="credentials_json">Pasted credential (JSON)</option>
+                <option value="anonymous">None (emulator only)</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="a11y-config-gcp-project">Project</label>
+              <input x-model="configModal.gcp_project" class="field-input" placeholder="my-gcp-project" data-testid="config-gcp-project" id="a11y-config-gcp-project" />
+            </div>
+            <div>
+              <label class="field-label" for="a11y-config-gcp-location">Location</label>
+              <input x-model="configModal.gcp_location" class="field-input" placeholder="US" data-testid="config-gcp-location" id="a11y-config-gcp-location" />
+            </div>
+            <div x-show="(configModal.gcp_auth || 'adc') !== 'anonymous'">
+              <label class="field-label" for="a11y-config-gcp-impersonate-service-account">Service Account to Impersonate</label>
+              <input x-model="configModal.gcp_impersonate_service_account" class="field-input" placeholder="sa@project.iam.gserviceaccount.com" data-testid="config-gcp-impersonate-service-account" id="a11y-config-gcp-impersonate-service-account" />
+            </div>
+            <div x-show="(configModal.gcp_auth || 'adc') === 'credentials_json'" style="grid-column: 1 / -1">
+              <label class="field-label" for="a11y-config-gcp-credentials-json">Credential JSON</label>
+              <textarea x-model="configModal.gcp_credentials_json" rows="4" class="field-input font-mono text-xs" placeholder='{"type": "service_account", ...}' data-testid="config-gcp-credentials-json" id="a11y-config-gcp-credentials-json"></textarea>
+            </div>
+            <div>
+              <label class="field-label" for="a11y-config-gcp-storage-endpoint-url">Storage Endpoint</label>
+              <input x-model="configModal.gcp_storage_endpoint_url" class="field-input" placeholder="http://localhost:14443" data-testid="config-gcp-storage-endpoint-url" id="a11y-config-gcp-storage-endpoint-url" />
+            </div>
+            <div>
+              <label class="field-label" for="a11y-config-gcp-bigquery-endpoint-url">BigQuery Endpoint</label>
+              <input x-model="configModal.gcp_bigquery_endpoint_url" class="field-input" placeholder="http://localhost:19050" data-testid="config-gcp-bigquery-endpoint-url" id="a11y-config-gcp-bigquery-endpoint-url" />
+            </div>
+            <div>
+              <label class="field-label" for="a11y-config-gcp-max-bytes-billed">Maximum Bytes Billed</label>
+              <input x-model="configModal.gcp_max_bytes_billed" type="number" class="field-input" placeholder="10737418240" data-testid="config-gcp-max-bytes-billed" id="a11y-config-gcp-max-bytes-billed" />
+            </div>
+          </div>
+        </div>
+        <div class="divider"></div>
+        <div data-testid="config-airflow-section">
+          <button type="button" class="card-toggle" data-testid="config-airflow-toggle" @click="configModal.airflowOpen = !configModal.airflowOpen" :aria-expanded="Boolean(configModal.airflowOpen).toString()">
+            <span class="field-label mb-0">AIRFLOW</span>
+            <span class="text-muted text-sm" x-text="configModal.airflowOpen ? '▲ collapse' : '▼ expand'"></span>
+          </button>
+          <div x-show="configModal.airflowOpen" class="grid-2 mt-3">
+            <div>
+              <label class="field-label" for="a11y-config-airflow-auth">Sign-in</label>
+              <select x-model="configModal.airflow_auth" class="field-input field-select" data-testid="config-airflow-auth" id="a11y-config-airflow-auth">
+                <option value="">Auto (from fields)</option>
+                <option value="basic">Basic (Airflow 2 username &amp; password)</option>
+                <option value="bearer">Bearer (API token)</option>
+                <option value="jwt">JWT (Airflow 3 username &amp; password)</option>
+                <option value="google">Google (Cloud Composer)</option>
+                <option value="mwaa">AWS MWAA</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="a11y-config-airflow-api-version">API Version</label>
+              <select x-model="configModal.airflow_api_version" class="field-input field-select" data-testid="config-airflow-api-version" id="a11y-config-airflow-api-version">
+                <option value="">Auto-detect</option>
+                <option value="v1">v1 (Airflow 2)</option>
+                <option value="v2">v2 (Airflow 3)</option>
+              </select>
+            </div>
+            <div x-show="(configModal.airflow_auth || '') !== 'mwaa'">
+              <label class="field-label" for="a11y-config-airflow-url">Airflow URL</label>
+              <input x-model="configModal.airflow_url" class="field-input" placeholder="https://airflow.example.com" data-testid="config-airflow-url" id="a11y-config-airflow-url" />
+            </div>
+            <div x-show="['', 'basic', 'jwt'].includes(configModal.airflow_auth || '')">
+              <label class="field-label" for="a11y-config-airflow-username">Username</label>
+              <input x-model="configModal.airflow_username" class="field-input" data-testid="config-airflow-username" id="a11y-config-airflow-username" />
+            </div>
+            <div x-show="['', 'basic', 'jwt'].includes(configModal.airflow_auth || '')">
+              <label class="field-label" for="a11y-config-airflow-password">Password</label>
+              <input x-model="configModal.airflow_password" type="password" class="field-input" data-testid="config-airflow-password" id="a11y-config-airflow-password" />
+            </div>
+            <div x-show="['', 'bearer'].includes(configModal.airflow_auth || '')">
+              <label class="field-label" for="a11y-config-airflow-token">Token</label>
+              <input x-model="configModal.airflow_token" type="password" class="field-input" data-testid="config-airflow-token" id="a11y-config-airflow-token" />
+            </div>
+            <div x-show="(configModal.airflow_auth || '') === 'google'">
+              <label class="field-label" for="a11y-config-composer-environment">Composer Environment</label>
+              <input x-model="configModal.composer_environment" class="field-input" placeholder="projects/proj/locations/loc/environments/env" data-testid="config-composer-environment" id="a11y-config-composer-environment" />
+            </div>
+            <div x-show="['', 'mwaa'].includes(configModal.airflow_auth || '')">
+              <label class="field-label" for="a11y-config-mwaa-environment">MWAA Environment</label>
+              <input x-model="configModal.mwaa_environment" class="field-input" placeholder="my-mwaa-env" data-testid="config-mwaa-environment" id="a11y-config-mwaa-environment" />
+            </div>
+          </div>
+        </div>
         <template x-if="customVariables.length > 0">
           <div>
             <div class="divider"></div>
@@ -1856,6 +1953,17 @@
             <option value="api_reconciliation">api_reconciliation</option>
             <option value="file_watcher">file_watcher</option>
             <option value="file_transfer">file_transfer</option>
+            <option value="gcs_row_count">gcs_row_count</option>
+            <option value="gcs_format_validation">gcs_format_validation</option>
+            <option value="gcs_partition_check">gcs_partition_check</option>
+            <option value="bigquery_query">bigquery_query</option>
+            <option value="s3_row_count">s3_row_count</option>
+            <option value="s3_format_validation">s3_format_validation</option>
+            <option value="s3_partition_check">s3_partition_check</option>
+            <option value="aws_glue_catalog_compare">aws_glue_catalog_compare</option>
+            <option value="aws_glue_job_run">aws_glue_job_run</option>
+            <option value="aws_athena_query">aws_athena_query</option>
+            <option value="airflow_dag_run">airflow_dag_run</option>
           </select>
         </div>
         <div x-show="['reconciliation','freshness','schema_snapshot','profile'].includes(jobModal.job_type)">
@@ -2080,19 +2188,20 @@
               <select x-model="jobModal.mf_source_kind" class="field-input field-select" data-testid="job-modal-mf-source-kind-select" aria-label="job modal mf source kind select">
                 <option value="local">local</option>
                 <option value="s3">s3</option>
+                <option value="gcs">gcs</option>
                 <option value="sftp">sftp</option>
                 <option value="smb">smb</option>
                 <option value="crushftp">crushftp</option>
               </select>
-              <input x-model="jobModal.mf_source_root" class="field-input" placeholder="/spool/exports or s3://bucket/prefix or \\server\share\path"
-                     data-testid="job-modal-mf-source-root-input" aria-label="spool exports or s3 bucket prefix" />
+              <input x-model="jobModal.mf_source_root" class="field-input" placeholder="/spool/exports or s3://bucket/prefix or gs://bucket/prefix or \\server\share\path"
+                     data-testid="job-modal-mf-source-root-input" aria-label="spool exports or s3 or gs bucket prefix" />
               <input x-model="jobModal.mf_source_pattern" class="field-input" placeholder="sales_{region}_{date:%Y%m%d}.csv"
                      data-testid="job-modal-mf-source-pattern-input" aria-label="sales region date y m d csv" />
               <div x-show="jobModal.mf_source_kind !== 'local'">
                 <select x-model="jobModal.mf_source_credentials_ref" class="field-input field-select"
                         data-testid="job-modal-mf-source-credentials-ref-select" aria-label="mf source file server">
                   <option value="">— select a file server —</option>
-                  <template x-for="fs in fileServers.filter(f => jobModal.mf_source_kind === 's3' ? f.kind === 's3' : jobModal.mf_source_kind === 'smb' ? f.kind === 'smb' : jobModal.mf_source_kind === 'crushftp' ? f.kind === 'crushftp' : (f.kind === 'sftp' || f.kind === 'scp'))" :key="fs.id">
+                  <template x-for="fs in fileServersForKind(jobModal.mf_source_kind)" :key="fs.id">
                     <option :value="fs.name" x-text="fs.name"></option>
                   </template>
                 </select>
@@ -2105,19 +2214,20 @@
               <select x-model="jobModal.mf_target_kind" class="field-input field-select" data-testid="job-modal-mf-target-kind-select" aria-label="job modal mf target kind select">
                 <option value="local">local</option>
                 <option value="s3">s3</option>
+                <option value="gcs">gcs</option>
                 <option value="sftp">sftp</option>
                 <option value="smb">smb</option>
                 <option value="crushftp">crushftp</option>
               </select>
-              <input x-model="jobModal.mf_target_root" class="field-input" placeholder="/exports/finance or s3://bucket/prefix or \\server\share\path"
-                     data-testid="job-modal-mf-target-root-input" aria-label="exports finance or s3 bucket prefix" />
+              <input x-model="jobModal.mf_target_root" class="field-input" placeholder="/exports/finance or s3://bucket/prefix or gs://bucket/prefix or \\server\share\path"
+                     data-testid="job-modal-mf-target-root-input" aria-label="exports finance or s3 or gs bucket prefix" />
               <input x-model="jobModal.mf_target_pattern" class="field-input" placeholder="financials_{region}_{date:%Y%m%d}.dat"
                      data-testid="job-modal-mf-target-pattern-input" aria-label="financials region date y m d dat" />
               <div x-show="jobModal.mf_target_kind !== 'local'">
                 <select x-model="jobModal.mf_target_credentials_ref" class="field-input field-select"
                         data-testid="job-modal-mf-target-credentials-ref-select" aria-label="mf target file server">
                   <option value="">— select a file server —</option>
-                  <template x-for="fs in fileServers.filter(f => jobModal.mf_target_kind === 's3' ? f.kind === 's3' : jobModal.mf_target_kind === 'smb' ? f.kind === 'smb' : jobModal.mf_target_kind === 'crushftp' ? f.kind === 'crushftp' : (f.kind === 'sftp' || f.kind === 'scp'))" :key="fs.id">
+                  <template x-for="fs in fileServersForKind(jobModal.mf_target_kind)" :key="fs.id">
                     <option :value="fs.name" x-text="fs.name"></option>
                   </template>
                 </select>
@@ -2392,6 +2502,7 @@
               <select x-model="jobModal.fw_location_kind" class="field-input field-select" data-testid="job-modal-fw-location-kind-select" id="a11y-launch-fw-location-kind">
                 <option value="local">local</option>
                 <option value="s3">s3</option>
+                <option value="gcs">gcs</option>
                 <option value="sftp">sftp</option>
                 <option value="scp">scp</option>
                 <option value="smb">smb</option>
@@ -2400,7 +2511,7 @@
             </div>
             <div>
               <label  class="field-label" for="a11y-launch-fw-root">Folder / Bucket Path</label>
-              <input x-model="jobModal.fw_location_root" class="field-input" placeholder="/data/inbound or s3://bucket/prefix or \\server\share\path"
+              <input x-model="jobModal.fw_location_root" class="field-input" placeholder="/data/inbound or s3://bucket/prefix or gs://bucket/prefix or \\server\share\path"
                      data-testid="job-modal-fw-root-input" id="a11y-launch-fw-root" />
             </div>
             <div>
@@ -2413,7 +2524,7 @@
               <select x-model="jobModal.fw_credentials_ref" class="field-input field-select"
                       data-testid="job-modal-fw-credentials-ref-select" id="a11y-launch-fw-credentials-ref">
                 <option value="">— select a file server —</option>
-                <template x-for="fs in fileServers.filter(f => jobModal.fw_location_kind === 's3' ? f.kind === 's3' : jobModal.fw_location_kind === 'smb' ? f.kind === 'smb' : jobModal.fw_location_kind === 'crushftp' ? f.kind === 'crushftp' : (f.kind === 'sftp' || f.kind === 'scp'))" :key="fs.id">
+                <template x-for="fs in fileServersForKind(jobModal.fw_location_kind)" :key="fs.id">
                   <option :value="fs.name" x-text="fs.name"></option>
                 </template>
               </select>
@@ -2462,6 +2573,7 @@
               <select x-model="jobModal.ft_source_kind" @change="jobModal.ft_source_credentials_ref = ''" class="field-input field-select" data-testid="job-modal-ft-source-kind-select" id="a11y-launch-ft-source-kind">
                 <option value="local">local</option>
                 <option value="s3">s3</option>
+                <option value="gcs">gcs</option>
                 <option value="sftp">sftp</option>
                 <option value="scp">scp</option>
                 <option value="smb">smb</option>
@@ -2470,7 +2582,7 @@
             </div>
             <div>
               <label class="field-label" for="a11y-launch-ft-source-root">Folder / Bucket Path</label>
-              <input x-model="jobModal.ft_source_root" class="field-input" placeholder="/data/inbound or s3://bucket/prefix or \\server\share\path"
+              <input x-model="jobModal.ft_source_root" class="field-input" placeholder="/data/inbound or s3://bucket/prefix or gs://bucket/prefix or \\server\share\path"
                      data-testid="job-modal-ft-source-root-input" id="a11y-launch-ft-source-root" />
             </div>
             <div>
@@ -2483,7 +2595,7 @@
               <select x-model="jobModal.ft_source_credentials_ref" class="field-input field-select"
                       data-testid="job-modal-ft-source-credentials-ref-select" id="a11y-launch-ft-source-credentials-ref">
                 <option value="">— select a file server —</option>
-                <template x-for="fs in fileServers.filter(f => jobModal.ft_source_kind === 's3' ? f.kind === 's3' : jobModal.ft_source_kind === 'smb' ? f.kind === 'smb' : jobModal.ft_source_kind === 'crushftp' ? f.kind === 'crushftp' : (f.kind === 'sftp' || f.kind === 'scp'))" :key="fs.id">
+                <template x-for="fs in fileServersForKind(jobModal.ft_source_kind)" :key="fs.id">
                   <option :value="fs.name" x-text="fs.name"></option>
                 </template>
               </select>
@@ -2497,6 +2609,7 @@
                 <select x-model="jobModal.ft_dest_kind" @change="jobModal.ft_dest_credentials_ref = ''" class="field-input field-select" data-testid="job-modal-ft-dest-kind-select" id="a11y-launch-ft-dest-kind">
                   <option value="local">local</option>
                   <option value="s3">s3</option>
+                  <option value="gcs">gcs</option>
                   <option value="sftp">sftp</option>
                   <option value="scp">scp</option>
                   <option value="smb">smb</option>
@@ -2505,7 +2618,7 @@
               </div>
               <div>
                 <label class="field-label" for="a11y-launch-ft-dest-root">Folder / Bucket Path</label>
-                <input x-model="jobModal.ft_dest_root" class="field-input" placeholder="/data/staged or s3://bucket/prefix or \\server\share\path"
+                <input x-model="jobModal.ft_dest_root" class="field-input" placeholder="/data/staged or s3://bucket/prefix or gs://bucket/prefix or \\server\share\path"
                        data-testid="job-modal-ft-dest-root-input" id="a11y-launch-ft-dest-root" />
               </div>
               <div x-show="jobModal.ft_dest_kind !== 'local'">
@@ -2513,7 +2626,7 @@
                 <select x-model="jobModal.ft_dest_credentials_ref" class="field-input field-select"
                         data-testid="job-modal-ft-dest-credentials-ref-select" id="a11y-launch-ft-dest-credentials-ref">
                   <option value="">— select a file server —</option>
-                  <template x-for="fs in fileServers.filter(f => jobModal.ft_dest_kind === 's3' ? f.kind === 's3' : jobModal.ft_dest_kind === 'smb' ? f.kind === 'smb' : jobModal.ft_dest_kind === 'crushftp' ? f.kind === 'crushftp' : (f.kind === 'sftp' || f.kind === 'scp'))" :key="fs.id">
+                  <template x-for="fs in fileServersForKind(jobModal.ft_dest_kind)" :key="fs.id">
                     <option :value="fs.name" x-text="fs.name"></option>
                   </template>
                 </select>
@@ -2541,6 +2654,13 @@
           <p class="text-xs text-slate-400">
             Copies every file under the source that matches the pattern. The destination file server needs write permission. "scp" targets are treated as SFTP under the hood. Use "skip" to make a restarted sequence resume without failing on files already copied. Point a downstream reconciliation job at the same destination.
           </p>
+        </div>
+        <!-- AWS / Google Cloud / Airflow params -->
+        <div x-show="isCloudJobType(jobModal.job_type)">
+          <label class="field-label" for="a11y-launch-cloud-params">Parameters (JSON)</label>
+          <textarea x-model="jobModal.cloud_params_raw" rows="12" class="field-input font-mono text-xs"
+                    data-testid="job-modal-cloud-params-input" id="a11y-launch-cloud-params"></textarea>
+          <p class="text-xs text-slate-500">To build this job with a form, use the AWS or Google Cloud tab. Change its parameters here.</p>
         </div>
         <!-- Freshness params -->
         <div x-show="jobModal.job_type === 'freshness'" class="space-y-3">
@@ -6498,6 +6618,436 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
     </div>
   </div>
 </div></template>
+<template x-if="currentView === 'gcp'"><div>
+  <div class="section-header">
+    <div>
+      <div class="section-title">Google Cloud</div>
+      <div class="section-sub">Ad-hoc checks and tracked jobs against Google Cloud Storage, BigQuery, and Cloud Composer</div>
+    </div>
+  </div>
+
+  <div class="compare-subtabs mb-4">
+    <button type="button" data-testid="gcp-service-storage" @click="gcpService='storage'" :class="gcpService === 'storage' ? 'sub-tab active' : 'sub-tab'">Cloud Storage</button>
+    <button type="button" data-testid="gcp-service-bigquery" @click="gcpService='bigquery'" :class="gcpService === 'bigquery' ? 'sub-tab active' : 'sub-tab'">BigQuery</button>
+    <button type="button" data-testid="gcp-service-composer" @click="gcpService='composer'" :class="gcpService === 'composer' ? 'sub-tab active' : 'sub-tab'">Cloud Composer</button>
+  </div>
+
+  <div class="card mb-4">
+    <label class="field-label" for="a11y-gcp-config">Config</label>
+    <select x-model="gcpConfigId" class="field-input field-select" data-testid="gcp-config-select" id="a11y-gcp-config">
+      <option value="">— Select —</option>
+      <template x-for="cfg in configs" :key="cfg.id">
+        <option :value="cfg.id" x-text="cfg.name"></option>
+      </template>
+    </select>
+  </div>
+
+  <div x-show="gcpService === 'storage'">
+    <div class="card mb-4">
+      <div class="flex items-center justify-between mb-3">
+        <div class="font-semibold text-slate-700">Google Cloud Storage</div>
+        <span class="badge badge-purple">Object Checks</span>
+      </div>
+
+      <div class="grid-2 mb-3">
+        <div>
+          <label class="field-label" for="a11y-gcp-format">Format</label>
+          <select x-model="gcpFmt" class="field-input field-select" data-testid="gcp-fmt-select" id="a11y-gcp-format">
+            <option value="csv">csv</option>
+            <option value="json">json</option>
+            <option value="parquet">parquet</option>
+            <option value="orc">orc</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="grid-2 mb-3">
+        <div>
+          <label class="field-label" for="a11y-gcp-bucket">Bucket</label>
+          <input x-model="gcpBucket" class="field-input" placeholder="my-gcs-bucket" data-testid="gcp-bucket-input" id="a11y-gcp-bucket" />
+        </div>
+        <div>
+          <label class="field-label" for="a11y-gcp-key">Key</label>
+          <input x-model="gcpKey" class="field-input" placeholder="data/part-0.parquet" data-testid="gcp-key-input" id="a11y-gcp-key" />
+        </div>
+      </div>
+
+      <div class="grid-2 mb-3">
+        <div>
+          <label class="field-label" for="a11y-gcp-prefix">Prefix</label>
+          <input x-model="gcpPrefix" class="field-input" placeholder="table/" data-testid="gcp-prefix-input" id="a11y-gcp-prefix" />
+        </div>
+        <div>
+          <label class="field-label" for="a11y-gcp-expected-schema">Expected Schema (JSON, optional)</label>
+          <input x-model="gcpExpectedSchemaRaw" class="field-input" placeholder='{"id":"int64"}' data-testid="gcp-expected-schema-input" id="a11y-gcp-expected-schema" />
+        </div>
+      </div>
+
+      <div class="card mb-3">
+        <div class="font-semibold text-slate-700 mb-2">Create tracked Cloud Storage job</div>
+        <div class="grid-2 mb-3">
+          <div>
+            <label class="field-label" for="a11y-gcp-job-name">Job Name (optional)</label>
+            <input x-model="gcpJobName" class="field-input" placeholder="auto-generated from GCS path" data-testid="gcp-job-name-input" id="a11y-gcp-job-name" />
+          </div>
+          <div>
+            <label class="field-label" for="a11y-gcp-expected-columns">Expected Partition Columns</label>
+            <input x-model="gcpExpectedColumnsRaw" class="field-input" placeholder="dt, region" data-testid="gcp-expected-columns-input" id="a11y-gcp-expected-columns" />
+          </div>
+        </div>
+        <div class="grid-2 mb-3">
+          <div>
+            <label class="field-label" for="a11y-gcp-min-rows">Min Rows</label>
+            <input x-model="gcpMinRows" type="number" min="0" class="field-input" placeholder="0" data-testid="gcp-min-rows-input" id="a11y-gcp-min-rows" />
+          </div>
+          <div>
+            <label class="field-label" for="a11y-gcp-max-rows">Max Rows</label>
+            <input x-model="gcpMaxRows" type="number" min="0" class="field-input" placeholder="1000000" data-testid="gcp-max-rows-input" id="a11y-gcp-max-rows" />
+          </div>
+        </div>
+        <div class="grid-2 mb-3">
+          <div>
+            <label class="field-label" for="a11y-gcp-min-partitions">Min Partitions</label>
+            <input x-model="gcpMinPartitions" type="number" min="0" class="field-input" placeholder="1" data-testid="gcp-min-partitions-input" id="a11y-gcp-min-partitions" />
+          </div>
+        </div>
+        <div class="flex gap-2 flex-wrap mb-2">
+          <button type="button" @click="gcpCreateRowCountJob()" :disabled="gcpLoading || !gcpConfigId || !gcpBucket || !gcpKey" class="btn-secondary" data-testid="gcp-create-row-count-job-btn">Create Row Count Job</button>
+          <button type="button" @click="gcpCreateFormatValidationJob()" :disabled="gcpLoading || !gcpConfigId || !gcpBucket || !gcpKey" class="btn-secondary" data-testid="gcp-create-format-validation-job-btn">Create Format Validation Job</button>
+          <button type="button" @click="gcpCreatePartitionCheckJob()" :disabled="gcpLoading || !gcpConfigId || !gcpBucket || !gcpPrefix" class="btn-secondary" data-testid="gcp-create-partition-check-job-btn">Create Partition Check Job</button>
+        </div>
+        <div x-show="gcpJobError" class="bg-rose-50 border-rose-200 text-rose-700 border rounded-lg p-2 text-sm" data-testid="gcp-job-error" x-text="gcpJobError"></div>
+      </div>
+
+      <div class="flex gap-2 flex-wrap mb-3">
+        <button type="button" @click="gcpRunMetadata()" :disabled="gcpLoading || !gcpConfigId || !gcpBucket || !gcpKey" class="btn-primary" data-testid="gcp-run-metadata-btn">Metadata</button>
+        <button type="button" @click="gcpRunRowCount()" :disabled="gcpLoading || !gcpConfigId || !gcpBucket || !gcpKey" class="btn-primary" data-testid="gcp-run-row-count-btn">Row Count</button>
+        <button type="button" @click="gcpRunPartitions()" :disabled="gcpLoading || !gcpConfigId || !gcpBucket || !gcpPrefix" class="btn-primary" data-testid="gcp-run-partitions-btn">Partitions</button>
+        <button type="button" @click="gcpRunValidateFormat()" :disabled="gcpLoading || !gcpConfigId || !gcpBucket || !gcpKey" class="btn-primary" data-testid="gcp-run-validate-format-btn">Validate Format</button>
+      </div>
+
+      <div x-show="gcpLoading" class="text-muted" data-testid="gcp-loading">Running…</div>
+
+      <template x-if="gcpError">
+        <div class="bg-rose-50 border-rose-200 text-rose-700 border rounded-lg p-2 text-sm mb-3" x-show="gcpError" data-testid="gcp-error">
+          <span x-text="gcpError && gcpError.message"></span>
+          <div x-show="gcpError && gcpError.missing" class="mt-1">Missing: <span x-text="gcpError && (gcpError.missing || []).join(', ')"></span></div>
+          <div x-show="gcpError && gcpError.extra" class="mt-1">Extra: <span x-text="gcpError && (gcpError.extra || []).join(', ')"></span></div>
+          <div x-show="gcpError && gcpError.typeMismatches" class="mt-1">
+            Type mismatches:
+            <template x-for="m in (gcpError && gcpError.typeMismatches) || []" :key="m.column">
+              <span class="inline-block mr-2" x-text="m.column + ': expected ' + m.expected_type + ', actual ' + m.actual_type"></span>
+            </template>
+          </div>
+        </div>
+      </template>
+
+      <div x-show="gcpResult" data-testid="gcp-result">
+        <template x-if="gcpResult && gcpResult.kind === 'metadata'">
+          <div class="overflow-x-auto">
+            <table class="results-table text-sm" aria-label="Google Cloud Storage object metadata">
+              <tbody>
+                <tr><th scope="row">Size (bytes)</th><td x-text="gcpResult.data.size_bytes"></td></tr>
+                <tr><th scope="row">Content type</th><td x-text="gcpResult.data.content_type"></td></tr>
+                <tr><th scope="row">Storage class</th><td x-text="gcpResult.data.storage_class"></td></tr>
+                <tr><th scope="row">ETag</th><td x-text="gcpResult.data.etag"></td></tr>
+                <tr><th scope="row">Last modified</th><td x-text="gcpResult.data.last_modified"></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </template>
+
+        <template x-if="gcpResult && gcpResult.kind === 'row_count'">
+          <div class="flex items-center gap-2 text-sm">
+            <span>Rows: <strong x-text="gcpResult.data.row_count"></strong></span>
+            <span class="badge badge-blue" x-text="gcpResult.data.engine"></span>
+          </div>
+        </template>
+
+        <template x-if="gcpResult && gcpResult.kind === 'partitions' && !gcpResult.data.entries.length">
+          <div class="text-muted" data-testid="gcp-partitions-empty-state">No partitions found.</div>
+        </template>
+
+        <template x-if="gcpResult && gcpResult.kind === 'partitions' && gcpResult.data.entries.length">
+          <div class="overflow-x-auto">
+            <table class="results-table text-xs" aria-label="Google Cloud Storage partitions">
+              <thead>
+                <tr>
+                  <template x-for="col in gcpResult.data.columns" :key="col">
+                    <th x-text="col" scope="col"></th>
+                  </template>
+                  <th scope="col">objects</th>
+                </tr>
+              </thead>
+              <tbody>
+                <template x-for="(e, gcpPartIdx) in gcpResult.data.entries" :key="gcpPartIdx">
+                  <tr>
+                    <template x-for="col in gcpResult.data.columns" :key="col">
+                      <td x-text="e.values[col]"></td>
+                    </template>
+                    <td x-text="e.object_count"></td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+        </template>
+
+        <template x-if="gcpResult && gcpResult.kind === 'validate_format'">
+          <div class="flex items-center gap-2 text-sm">
+            <span>Parsed: <strong x-text="gcpResult.data.parsed"></strong></span>
+            <span>Schema OK: <strong x-text="gcpResult.data.schema_ok"></strong></span>
+          </div>
+        </template>
+      </div>
+    </div>
+  </div>
+
+  <div x-show="gcpService === 'bigquery'">
+    <div class="card mb-4">
+      <div class="flex items-center justify-between mb-3">
+        <div class="font-semibold text-slate-700">Google BigQuery</div>
+        <span class="badge badge-blue">Query</span>
+      </div>
+
+      <div class="mb-3">
+        <label class="field-label" for="a11y-gcp-bigquery-query">SQL Query</label>
+        <textarea x-model="gcpBigqueryQuery" rows="5" class="field-input" placeholder="SELECT * FROM `project.dataset.table` LIMIT 100" data-testid="gcp-bigquery-query-input" id="a11y-gcp-bigquery-query"></textarea>
+      </div>
+
+      <div class="grid-2 mb-3">
+        <div>
+          <label class="field-label" for="a11y-gcp-bigquery-max-bytes">Max Bytes Billed (optional, 10 GiB default)</label>
+          <input x-model="gcpBigqueryMaxBytesBilled" type="number" min="1" class="field-input" placeholder="10737418240" data-testid="gcp-bigquery-max-bytes-input" id="a11y-gcp-bigquery-max-bytes" />
+        </div>
+        <div>
+          <label class="field-label" for="a11y-gcp-bigquery-timeout">Timeout (seconds)</label>
+          <input x-model="gcpBigqueryTimeoutSeconds" type="number" min="1" step="1" class="field-input" placeholder="300" data-testid="gcp-bigquery-timeout-input" id="a11y-gcp-bigquery-timeout" />
+        </div>
+      </div>
+
+      <div class="grid-2 mb-3">
+        <div>
+          <label class="field-label" for="a11y-gcp-bigquery-max-rows">Max Rows</label>
+          <input x-model="gcpBigqueryMaxRows" type="number" min="0" class="field-input" placeholder="100" data-testid="gcp-bigquery-max-rows-input" id="a11y-gcp-bigquery-max-rows" />
+        </div>
+        <div>
+          <label class="field-label" for="a11y-gcp-bigquery-job-name">Job Name (optional)</label>
+          <input x-model="gcpBigqueryJobName" class="field-input" placeholder="bigquery_query" data-testid="gcp-bigquery-job-name-input" id="a11y-gcp-bigquery-job-name" />
+        </div>
+      </div>
+
+      <div class="grid-2 mb-3">
+        <div>
+          <label class="field-label" for="a11y-gcp-bigquery-min-rows">Min Rows Assertion</label>
+          <input x-model="gcpBigqueryMinRows" type="number" min="0" class="field-input" placeholder="0" data-testid="gcp-bigquery-min-rows-input" id="a11y-gcp-bigquery-min-rows" />
+        </div>
+        <div>
+          <label class="field-label" for="a11y-gcp-bigquery-max-rows-assert">Max Rows Assertion</label>
+          <input x-model="gcpBigqueryMaxRowsAssert" type="number" min="0" class="field-input" placeholder="1000000" data-testid="gcp-bigquery-max-rows-assert-input" id="a11y-gcp-bigquery-max-rows-assert" />
+        </div>
+      </div>
+
+      <div class="mb-3">
+        <label class="field-label" for="a11y-gcp-bigquery-expected-status">Expected Query Status</label>
+        <select x-model="gcpBigqueryExpectedStatus" class="field-input field-select" data-testid="gcp-bigquery-expected-status-select" id="a11y-gcp-bigquery-expected-status">
+          <option value="SUCCEEDED">SUCCEEDED</option>
+          <option value="FAILED">FAILED</option>
+        </select>
+      </div>
+
+      <div class="mt-4 mb-3">
+        <div class="block text-sm font-medium text-slate-700 mb-2">Metric Assertions</div>
+        <template x-for="(ast, index) in gcpBigqueryMetricAssertions" :key="index">
+          <div class="flex items-center gap-2 mb-2">
+            <input x-model="ast.path" class="field-input w-48" placeholder="metric path e.g. null_counts.id" aria-label="Metric assertion path" data-testid="gcp-bigquery-assertion-path" />
+            <select x-model="ast.operator" class="field-input w-28" aria-label="Metric assertion operator" data-testid="gcp-bigquery-assertion-operator">
+              <option value="==">==</option>
+              <option value="!=">!=</option>
+              <option value=">">&gt;</option>
+              <option value=">=">&gt;=</option>
+              <option value="<">&lt;</option>
+              <option value="<=">&lt;=</option>
+              <option value="between">between</option>
+            </select>
+            <template x-if="ast.operator === 'between'">
+              <div class="flex items-center gap-2">
+                <input x-model="ast.min" type="number" class="field-input w-24" placeholder="min" aria-label="Metric assertion min" data-testid="gcp-bigquery-assertion-min" />
+                <input x-model="ast.max" type="number" class="field-input w-24" placeholder="max" aria-label="Metric assertion max" data-testid="gcp-bigquery-assertion-max" />
+              </div>
+            </template>
+            <template x-if="ast.operator !== 'between'">
+              <input x-model="ast.value" class="field-input w-32" placeholder="value" aria-label="Metric assertion value" data-testid="gcp-bigquery-assertion-value" />
+            </template>
+            <template x-if="ast.operator === '==' || ast.operator === '!='">
+              <input x-model="ast.tolerance" class="field-input w-24" placeholder="tol / %" aria-label="Metric assertion tolerance" data-testid="gcp-bigquery-assertion-tolerance" />
+            </template>
+            <button type="button" @click="gcpBigqueryRemoveAssertion(index)" class="text-rose-500 hover:bg-rose-50 px-2 py-1 rounded" aria-label="Remove metric assertion" data-testid="gcp-bigquery-remove-assertion-btn">&times;</button>
+          </div>
+        </template>
+        <button type="button" @click="gcpBigqueryAddAssertion()" class="text-sm text-blue-600 hover:underline" data-testid="gcp-bigquery-add-assertion-btn">+ Add Metric Assertion</button>
+      </div>
+
+      <div class="flex gap-2 flex-wrap mb-3">
+        <button type="button" @click="gcpBigqueryDryRun()" :disabled="gcpBigqueryLoading || !gcpConfigId || !gcpBigqueryQuery" class="btn-secondary" data-testid="gcp-bigquery-dry-run-btn">Estimate cost</button>
+        <button type="button" @click="gcpBigqueryRunQuery()" :disabled="gcpBigqueryLoading || !gcpConfigId || !gcpBigqueryQuery" class="btn-primary" data-testid="gcp-bigquery-run-query-btn">Run BigQuery Query</button>
+        <button type="button" @click="gcpCreateBigqueryQueryJob()" :disabled="gcpBigqueryLoading || !gcpConfigId || !gcpBigqueryQuery" class="btn-secondary" data-testid="gcp-bigquery-create-job-btn">Create BigQuery Query Job</button>
+      </div>
+
+      <div x-show="gcpBigqueryLoading" class="text-muted mb-3" data-testid="gcp-bigquery-loading">Running…</div>
+      <div x-show="gcpBigqueryError" class="bg-rose-50 border-rose-200 text-rose-700 border rounded-lg p-2 text-sm mb-3" data-testid="gcp-bigquery-error" x-text="gcpBigqueryError"></div>
+
+      <div x-show="gcpBigqueryResult" data-testid="gcp-bigquery-result" class="text-sm">
+        <template x-if="gcpBigqueryResult && gcpBigqueryResult.kind === 'dry_run'">
+          <div data-testid="gcp-bigquery-dry-run-result" class="space-y-1">
+            <div class="flex gap-2 flex-wrap items-center">
+              <span class="badge badge-purple">Dry Run (query not executed)</span>
+              <span>State: <strong x-text="gcpBigqueryResult.state"></strong></span>
+              <span>Estimated bytes processed: <strong x-text="gcpFormatBytes(gcpBigqueryResult.total_bytes_processed)"></strong></span>
+            </div>
+            <div x-show="gcpBigqueryResult.error" class="bg-rose-50 border-rose-200 text-rose-700 border rounded-lg p-2 text-sm mt-2" x-text="gcpBigqueryResult.error"></div>
+          </div>
+        </template>
+
+        <template x-if="gcpBigqueryResult && gcpBigqueryResult.kind === 'query'">
+          <div>
+            <div class="flex gap-3 flex-wrap mb-2">
+              <span>Status: <strong x-text="gcpBigqueryResult.state"></strong></span>
+              <span x-show="gcpBigqueryResult.job_id">Job ID: <strong x-text="gcpBigqueryResult.job_id"></strong></span>
+              <span>Total rows: <strong x-text="gcpBigqueryResult.total_rows"></strong></span>
+              <span>Sampled rows: <strong x-text="gcpBigqueryResult.rows ? gcpBigqueryResult.rows.length : 0"></strong></span>
+              <span x-show="gcpBigqueryResult.total_bytes_processed != null">Bytes processed: <strong x-text="gcpFormatBytes(gcpBigqueryResult.total_bytes_processed)"></strong></span>
+              <span x-show="gcpBigqueryResult.total_bytes_billed != null">Bytes billed: <strong x-text="gcpFormatBytes(gcpBigqueryResult.total_bytes_billed)"></strong></span>
+            </div>
+            <div x-show="gcpBigqueryResult.error" class="bg-rose-50 border-rose-200 text-rose-700 border rounded-lg p-2 text-sm mb-2" x-text="gcpBigqueryResult.error"></div>
+            <template x-if="gcpBigqueryResult.dq_metrics">
+              <pre class="bg-slate-50 rounded-lg p-2 overflow-x-auto mb-2" x-text="JSON.stringify(gcpBigqueryResult.dq_metrics, null, 2)"></pre>
+            </template>
+            <template x-if="gcpBigqueryResult.rows && gcpBigqueryResult.rows.length">
+              <pre class="bg-slate-50 rounded-lg p-2 overflow-x-auto" x-text="JSON.stringify(gcpBigqueryResult.rows.slice(0, 10), null, 2)"></pre>
+            </template>
+          </div>
+        </template>
+      </div>
+    </div>
+  </div>
+
+  <div x-show="gcpService === 'composer'">
+    <div class="card mb-4">
+      <div class="flex items-center justify-between mb-3">
+        <div class="font-semibold text-slate-700">Cloud Composer (Apache Airflow)</div>
+        <span class="badge badge-purple">DAG Run</span>
+      </div>
+
+      <div class="grid-2 mb-3">
+        <div>
+          <label class="field-label" for="a11y-gcp-composer-dag-id">DAG ID</label>
+          <input x-model="gcpComposerDagId" class="field-input" placeholder="composer_orders_daily" data-testid="gcp-composer-dag-input" id="a11y-gcp-composer-dag-id" />
+        </div>
+        <div>
+          <label class="field-label" for="a11y-gcp-composer-job-name">Job Name (optional)</label>
+          <input x-model="gcpComposerJobName" class="field-input" placeholder="auto-generated from DAG ID" data-testid="gcp-composer-job-name-input" id="a11y-gcp-composer-job-name" />
+        </div>
+      </div>
+
+      <div class="grid-2 mb-3">
+        <div>
+          <label class="field-label" for="a11y-gcp-composer-poll-interval">Poll Interval (seconds)</label>
+          <input x-model="gcpComposerPollInterval" type="number" min="0" step="0.5" class="field-input" placeholder="10" data-testid="gcp-composer-poll-interval-input" id="a11y-gcp-composer-poll-interval" />
+        </div>
+        <div>
+          <label class="field-label" for="a11y-gcp-composer-max-attempts">Max Attempts</label>
+          <input x-model="gcpComposerMaxAttempts" type="number" min="1" class="field-input" placeholder="360" data-testid="gcp-composer-max-attempts-input" id="a11y-gcp-composer-max-attempts" />
+        </div>
+      </div>
+
+      <div class="mb-3">
+        <label class="field-label" for="a11y-gcp-composer-conf-json">Config JSON</label>
+        <textarea x-model="gcpComposerConf" rows="3" class="field-input" placeholder="{}" data-testid="gcp-composer-conf-input" id="a11y-gcp-composer-conf-json"></textarea>
+      </div>
+
+      <div class="mb-3">
+        <label class="field-label" for="a11y-gcp-composer-dag-select">Loaded DAGs</label>
+        <select x-model="gcpComposerDagId" class="field-input field-select" data-testid="gcp-composer-dag-select" id="a11y-gcp-composer-dag-select">
+          <option value="" x-text="gcpComposerDags.length ? '— Select a DAG —' : '— No DAGs loaded —'"></option>
+          <template x-for="dag in gcpComposerDags" :key="dag.dag_id">
+            <option :value="dag.dag_id" x-text="dag.dag_id"></option>
+          </template>
+        </select>
+        <p x-show="!gcpComposerDags.length" class="text-xs text-muted mt-1" data-testid="gcp-composer-dags-empty-hint">Click "Load DAGs" to populate this list.</p>
+      </div>
+
+      <div class="mb-3">
+        <label class="field-label" for="a11y-gcp-composer-expected-status">Expected Run Status</label>
+        <select x-model="gcpComposerExpectedStatus" class="field-input field-select" data-testid="gcp-composer-expected-status-select" id="a11y-gcp-composer-expected-status">
+          <option value="success">success</option>
+          <option value="failed">failed</option>
+        </select>
+      </div>
+
+      <div class="mt-4 mb-3">
+        <div class="block text-sm font-medium text-slate-700 mb-2">Task Assertions (optional)</div>
+        <template x-for="(ta, index) in gcpComposerTaskAssertions" :key="index">
+          <div class="flex items-center gap-2 mb-2">
+            <input x-model="ta.task_id" class="field-input w-48" placeholder="task_id e.g. extract" aria-label="Task assertion ID" data-testid="gcp-composer-task-assertion-id" />
+            <select x-model="ta.state" class="field-input w-36" aria-label="Task assertion state" data-testid="gcp-composer-task-assertion-state">
+              <option value="success">success</option>
+              <option value="failed">failed</option>
+              <option value="skipped">skipped</option>
+              <option value="upstream_failed">upstream_failed</option>
+            </select>
+            <button type="button" @click="gcpComposerRemoveTaskAssertion(index)" class="text-rose-500 hover:bg-rose-50 px-2 py-1 rounded" aria-label="Remove task assertion" data-testid="gcp-composer-remove-task-assertion-btn">&times;</button>
+          </div>
+        </template>
+        <button type="button" @click="gcpComposerAddTaskAssertion()" class="text-sm text-blue-600 hover:underline" data-testid="gcp-composer-add-task-assertion-btn">+ Add Task Assertion</button>
+      </div>
+
+      <div class="flex gap-2 flex-wrap mb-3">
+        <button type="button" @click="gcpComposerLoadDags()" :disabled="gcpComposerLoading || !gcpConfigId" class="btn-secondary" data-testid="gcp-composer-load-dags-btn">Load DAGs</button>
+        <button type="button" @click="gcpComposerTriggerDag()" :disabled="gcpComposerLoading || !gcpConfigId || !gcpComposerDagId" class="btn-secondary" data-testid="gcp-composer-trigger-btn">Trigger DAG Run</button>
+        <button type="button" x-show="gcpComposerResult && gcpComposerResult.dag_run_id" @click="gcpComposerRefreshRunStatus()" :disabled="gcpComposerLoading || !gcpConfigId" class="btn-secondary" data-testid="gcp-composer-refresh-status-btn">Refresh Run Status</button>
+        <button type="button" @click="gcpComposerRunDag()" :disabled="gcpComposerLoading || !gcpConfigId || !gcpComposerDagId" class="btn-primary" data-testid="gcp-composer-run-btn">Run DAG to Completion</button>
+        <button type="button" @click="gcpCreateComposerRunJob()" :disabled="gcpComposerLoading || !gcpConfigId || !gcpComposerDagId" class="btn-secondary" data-testid="gcp-composer-create-job-btn">Create Composer Run Job</button>
+      </div>
+
+      <div x-show="gcpComposerLoading" class="text-muted mb-3" data-testid="gcp-composer-loading">Running…</div>
+      <div x-show="gcpComposerError" class="bg-rose-50 border-rose-200 text-rose-700 border rounded-lg p-2 text-sm mb-3" data-testid="gcp-composer-error" x-text="gcpComposerError"></div>
+
+      <div x-show="gcpComposerResult" data-testid="gcp-composer-result" class="text-sm">
+        <div class="flex gap-2 flex-wrap mb-2">
+          <span>State: <strong x-text="gcpComposerResult && gcpComposerResult.state"></strong></span>
+          <span>DAG: <strong x-text="gcpComposerResult && gcpComposerResult.dag_id"></strong></span>
+          <span>DAG Run ID: <strong x-text="gcpComposerResult && gcpComposerResult.dag_run_id"></strong></span>
+        </div>
+        <template x-if="gcpComposerResult && gcpComposerResult.task_instances && gcpComposerResult.task_instances.length">
+          <div class="overflow-x-auto">
+            <table class="results-table text-sm" aria-label="Cloud Composer task instances">
+              <thead>
+                <tr>
+                  <th scope="col">Task</th>
+                  <th scope="col">State</th>
+                  <th scope="col">Duration</th>
+                </tr>
+              </thead>
+              <tbody>
+                <template x-for="ti in gcpComposerResult.task_instances" :key="ti.task_id">
+                  <tr>
+                    <td x-text="ti.task_id"></td>
+                    <td x-text="ti.state"></td>
+                    <td x-text="ti.duration != null ? ti.duration : ''"></td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+        </template>
+        <template x-if="gcpComposerResult && gcpComposerResult.task_instances && !gcpComposerResult.task_instances.length">
+          <div class="text-muted">No task instances.</div>
+        </template>
+      </div>
+    </div>
+  </div>
+</div></template>
 
 
 <!-- ====================================================================
@@ -8996,6 +9546,7 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
           <button data-testid="compare-matrix-source-a-mode-sql" @click="matrixSourceAType = 'sql'" :class="matrixSourceAType === 'sql' ? 'pill active' : 'pill'">SQL</button>
           <button data-testid="compare-matrix-source-a-mode-file" @click="matrixSourceAType = 'file'" :class="matrixSourceAType === 'file' ? 'pill active' : 'pill'">File</button>
           <button data-testid="compare-matrix-source-a-mode-athena" @click="matrixSourceAType = 'aws_athena'" :class="matrixSourceAType === 'aws_athena' ? 'pill active' : 'pill'">Athena</button>
+          <button data-testid="compare-matrix-source-a-mode-bigquery" @click="matrixSourceAType = 'gcp_bigquery'" :class="matrixSourceAType === 'gcp_bigquery' ? 'pill active' : 'pill'">BigQuery</button>
           <button data-testid="compare-matrix-source-a-mode-glue" @click="matrixSourceAType = 'aws_glue'" :class="matrixSourceAType === 'aws_glue' ? 'pill active' : 'pill'">Glue</button>
           <button data-testid="compare-matrix-source-a-mode-bo" @click="matrixSourceAType = 'sap_bo'" :class="matrixSourceAType === 'sap_bo' ? 'pill active' : 'pill'">SAP BO</button>
           <button data-testid="compare-matrix-source-a-mode-api" @click="matrixSourceAType = 'api'" :class="matrixSourceAType === 'api' ? 'pill active' : 'pill'">API</button>
@@ -9030,6 +9581,17 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
             <textarea data-testid="compare-matrix-source-a-athena-query-textarea" x-model="matrixSourceA.athenaQuery" class="field-input mb-2" rows="3" placeholder="SELECT * FROM athena_db.table_a" aria-label="athena query a"></textarea>
             <input data-testid="compare-matrix-source-a-athena-output-location-input" x-model="matrixSourceA.athenaOutputLocation" class="field-input mb-2" placeholder="s3://bucket/athena-output/" aria-label="athena output location a" />
             <input data-testid="compare-matrix-source-a-athena-workgroup-input" x-model="matrixSourceA.athenaWorkgroup" class="field-input" placeholder="primary" aria-label="athena workgroup a" />
+          </div>
+        </template>
+
+        <template x-if="matrixSourceAType === 'gcp_bigquery'">
+          <div class="space-y-2">
+            <select data-testid="compare-matrix-source-a-bigquery-config" x-model="matrixSourceA.configId" class="field-input field-select mb-2" aria-label="bigquery config a">
+              <option value="">Select BigQuery config</option>
+              <template x-for="cfg in configs" :key="cfg.id"><option :value="cfg.id" x-text="cfg.name"></option></template>
+            </select>
+            <textarea data-testid="compare-matrix-source-a-bigquery-query-textarea" x-model="matrixSourceA.bigqueryQuery" class="field-input mb-2" rows="3" placeholder="SELECT * FROM `project.dataset.table`" aria-label="bigquery query a"></textarea>
+            <input data-testid="compare-matrix-source-a-bigquery-max-bytes-input" x-model="matrixSourceA.bigqueryMaxBytesBilled" type="number" min="1" class="field-input" placeholder="Maximum bytes billed (optional)" aria-label="bigquery maximum bytes billed a" />
           </div>
         </template>
 
@@ -9075,6 +9637,7 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
           <button data-testid="compare-matrix-source-b-mode-sql" @click="matrixSourceBType = 'sql'" :class="matrixSourceBType === 'sql' ? 'pill active' : 'pill'">SQL</button>
           <button data-testid="compare-matrix-source-b-mode-file" @click="matrixSourceBType = 'file'" :class="matrixSourceBType === 'file' ? 'pill active' : 'pill'">File</button>
           <button data-testid="compare-matrix-source-b-mode-athena" @click="matrixSourceBType = 'aws_athena'" :class="matrixSourceBType === 'aws_athena' ? 'pill active' : 'pill'">Athena</button>
+          <button data-testid="compare-matrix-source-b-mode-bigquery" @click="matrixSourceBType = 'gcp_bigquery'" :class="matrixSourceBType === 'gcp_bigquery' ? 'pill active' : 'pill'">BigQuery</button>
           <button data-testid="compare-matrix-source-b-mode-glue" @click="matrixSourceBType = 'aws_glue'" :class="matrixSourceBType === 'aws_glue' ? 'pill active' : 'pill'">Glue</button>
           <button data-testid="compare-matrix-source-b-mode-bo" @click="matrixSourceBType = 'sap_bo'" :class="matrixSourceBType === 'sap_bo' ? 'pill active' : 'pill'">SAP BO</button>
           <button data-testid="compare-matrix-source-b-mode-api" @click="matrixSourceBType = 'api'" :class="matrixSourceBType === 'api' ? 'pill active' : 'pill'">API</button>
@@ -9109,6 +9672,17 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
             <textarea data-testid="compare-matrix-source-b-athena-query-textarea" x-model="matrixSourceB.athenaQuery" class="field-input mb-2" rows="3" placeholder="SELECT * FROM athena_db.table_b" aria-label="athena query b"></textarea>
             <input data-testid="compare-matrix-source-b-athena-output-location-input" x-model="matrixSourceB.athenaOutputLocation" class="field-input mb-2" placeholder="s3://bucket/athena-output/" aria-label="athena output location b" />
             <input data-testid="compare-matrix-source-b-athena-workgroup-input" x-model="matrixSourceB.athenaWorkgroup" class="field-input" placeholder="primary" aria-label="athena workgroup b" />
+          </div>
+        </template>
+
+        <template x-if="matrixSourceBType === 'gcp_bigquery'">
+          <div class="space-y-2">
+            <select data-testid="compare-matrix-source-b-bigquery-config" x-model="matrixSourceB.configId" class="field-input field-select mb-2" aria-label="bigquery config b">
+              <option value="">Select BigQuery config</option>
+              <template x-for="cfg in configs" :key="cfg.id"><option :value="cfg.id" x-text="cfg.name"></option></template>
+            </select>
+            <textarea data-testid="compare-matrix-source-b-bigquery-query-textarea" x-model="matrixSourceB.bigqueryQuery" class="field-input mb-2" rows="3" placeholder="SELECT * FROM `project.dataset.table`" aria-label="bigquery query b"></textarea>
+            <input data-testid="compare-matrix-source-b-bigquery-max-bytes-input" x-model="matrixSourceB.bigqueryMaxBytesBilled" type="number" min="1" class="field-input" placeholder="Maximum bytes billed (optional)" aria-label="bigquery maximum bytes billed b" />
           </div>
         </template>
 
@@ -9734,7 +10308,7 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
   <div class="section-header">
     <div>
       <div class="section-title">File Servers</div>
-      <div class="section-sub">SFTP / SCP / S3 / SMB / CrushFTP authentication profiles for file_watcher, file_transfer and multi-file jobs</div>
+      <div class="section-sub">SFTP / SCP / S3 / SMB / CrushFTP / Cloud Storage (GCS) authentication profiles for file_watcher, file_transfer and multi-file jobs</div>
     </div>
     <button @click="openFileServerModal(null)" class="btn-primary" data-testid="file-server-add-btn">Add File Server</button>
   </div>
@@ -9742,7 +10316,7 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
   <div x-show="fileServers.length === 0" class="card empty-state" data-testid="file-servers-empty-state">
     <div class="empty-state-icon">🗄️</div>
     <div class="empty-state-title">No file servers yet</div>
-    <div class="empty-state-sub">Add an SFTP, SCP, S3, SMB, or CrushFTP profile to use with file_watcher, file_transfer and multi-file jobs (file_transfer destinations need write access)</div>
+    <div class="empty-state-sub">Add an SFTP, SCP, S3, SMB, CrushFTP, or Cloud Storage (GCS) profile to use with file_watcher, file_transfer and multi-file jobs (file_transfer destinations need write access)</div>
   </div>
 
   <div class="space-y-3">
@@ -9751,7 +10325,7 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
         <div class="flex items-start justify-between">
           <div>
             <div class="font-semibold" x-text="fs.name"></div>
-            <div class="text-muted text-sm" x-text="fs.kind + (fs.kind === 'crushftp' && fs.protocol === 'https' ? (fs.endpoint_url ? (' · ' + fs.endpoint_url) : '') : (fs.host ? (' · ' + fs.host) : ''))"></div>
+            <div class="text-muted text-sm" x-text="fs.kind + (fs.kind === 'crushftp' && fs.protocol === 'https' ? (fs.endpoint_url ? (' · ' + fs.endpoint_url) : '') : fs.kind === 'gcs' ? ((fs.gcp_project || fs.endpoint_url) ? (' · ' + (fs.gcp_project || fs.endpoint_url)) : '') : (fs.host ? (' · ' + fs.host) : ''))"></div>
           </div>
           <div class="flex gap-2">
             <button @click="testFileServer(fs.id)" class="btn-secondary btn-sm" :data-testid="'file-server-test-' + fs.id">Test Connection</button>
@@ -9771,7 +10345,7 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
               <div class="text-rose-700">Host key mismatch — presented <code x-text="fileServerTestResult[fs.id].presented_fingerprint"></code>, pinned <code x-text="fileServerTestResult[fs.id].pinned_fingerprint"></code></div>
             </template>
             <template x-if="fileServerTestResult[fs.id].status === 'ok'">
-              <div class="text-emerald-700">Connection OK</div>
+              <div class="text-emerald-700" x-text="fileServerTestResult[fs.id].message || 'Connection OK'"></div>
             </template>
             <template x-if="fileServerTestResult[fs.id].status === 'error'">
               <div class="text-rose-700" x-text="fileServerTestResult[fs.id].message"></div>
@@ -9787,9 +10361,9 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
       <h2 class="text-lg font-bold mb-4" x-text="fileServerModal.editingId ? 'Edit File Server' : 'Add File Server'"></h2>
       <div class="space-y-3">
         <div><label class="field-label">Name</label><input x-model="fileServerModal.data.name" class="field-input" data-testid="file-server-name-input" /></div>
-        <div><label class="field-label">Kind</label>
-          <select x-model="fileServerModal.data.kind" @change="onFileServerKindChange()" class="field-input field-select" data-testid="file-server-kind-select">
-            <option value="sftp">SFTP</option><option value="scp">SCP</option><option value="s3">S3</option><option value="smb">SMB / UNC Share</option><option value="crushftp">CrushFTP</option>
+        <div><label class="field-label" for="a11y-file-server-kind">Kind</label>
+          <select x-model="fileServerModal.data.kind" @change="onFileServerKindChange()" class="field-input field-select" data-testid="file-server-kind-select" id="a11y-file-server-kind">
+            <option value="sftp">SFTP</option><option value="scp">SCP</option><option value="s3">S3</option><option value="smb">SMB / UNC Share</option><option value="crushftp">CrushFTP</option><option value="gcs">Cloud Storage (GCS)</option>
           </select>
         </div>
         <template x-if="fileServerModal.data.kind === 'sftp' || fileServerModal.data.kind === 'scp'">
@@ -9872,6 +10446,34 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
             <div><label class="field-label">Secret Access Key</label><input type="password" x-model="fileServerModal.data.aws_secret_access_key" class="field-input" /></div>
             <div><label class="field-label">Region</label><input x-model="fileServerModal.data.region_name" class="field-input" /></div>
             <div><label class="field-label">Endpoint URL (optional, for MinIO/on-prem)</label><input x-model="fileServerModal.data.endpoint_url" class="field-input" /></div>
+          </div>
+        </template>
+        <template x-if="fileServerModal.data.kind === 'gcs'">
+          <div class="space-y-3">
+            <div>
+              <label class="field-label" for="a11y-file-server-gcs-auth">Sign-in</label>
+              <select x-model="fileServerModal.data.auth_method" class="field-input field-select" data-testid="file-server-gcs-auth-select" id="a11y-file-server-gcs-auth">
+                <option value="gcp_adc">Application Default Credentials</option>
+                <option value="gcp_json">Pasted credential (JSON)</option>
+                <option value="anonymous">None (emulator only)</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="a11y-file-server-gcs-project">Project (optional)</label>
+              <input x-model="fileServerModal.data.gcp_project" class="field-input" placeholder="my-gcp-project" data-testid="file-server-gcs-project-input" id="a11y-file-server-gcs-project" />
+            </div>
+            <div x-show="fileServerModal.data.auth_method !== 'anonymous'">
+              <label class="field-label" for="a11y-file-server-gcs-impersonate">Service Account to Impersonate (optional)</label>
+              <input x-model="fileServerModal.data.gcp_impersonate_service_account" class="field-input" placeholder="sa@project.iam.gserviceaccount.com" data-testid="file-server-gcs-impersonate-input" id="a11y-file-server-gcs-impersonate" />
+            </div>
+            <div x-show="fileServerModal.data.auth_method === 'gcp_json'">
+              <label class="field-label" for="a11y-file-server-gcs-credentials-json">Credential JSON</label>
+              <textarea x-model="fileServerModal.data.gcp_credentials_json" class="field-input font-mono text-xs" rows="4" placeholder='{"type": "service_account", ...}' data-testid="file-server-gcs-credentials-input" id="a11y-file-server-gcs-credentials-json"></textarea>
+            </div>
+            <div>
+              <label class="field-label" for="a11y-file-server-gcs-endpoint">Endpoint URL (optional, for fake-gcs / emulator)</label>
+              <input x-model="fileServerModal.data.endpoint_url" class="field-input" placeholder="http://127.0.0.1:14443" data-testid="file-server-gcs-endpoint-input" id="a11y-file-server-gcs-endpoint" />
+            </div>
           </div>
         </template>
       </div>
@@ -10787,6 +11389,7 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
     <script src="features/bulk-compare.js"></script>
     <script src="features/legacy-import.js"></script>
     <script src="features/aws.js"></script>
+    <script src="features/gcp.js"></script>
     <script src="features/reports.js"></script>
     <script src="features/differences.js"></script>
     <script src="features/contracts.js"></script>
