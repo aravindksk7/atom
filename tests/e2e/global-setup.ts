@@ -108,11 +108,17 @@ existing = {b["Name"] for b in s3.list_buckets().get("Buckets", [])}
 if bucket not in existing:
     s3.create_bucket(Bucket=bucket)
 
-orders_csv = b"id,sku,amount,order_date\\n1,A100,25.50,2026-09-15\\n2,B200,50.00,2026-09-15\\n3,C300,75.00,2026-09-16\\n"
+orders_p1_csv = b"id,sku,amount\\n1,A100,25.50\\n2,B200,50.00\\n"
+orders_p2_csv = b"id,sku,amount\\n3,C300,75.00\\n"
 source_mismatch_csv = b"id,sku,amount,source_only,order_date\\n1,A100,25.50,legacy,2026-09-15\\n2,B200,50.00,legacy,2026-09-15\\n3,C300,75.00,legacy,2026-09-16\\n"
 target_mismatch_csv = b"id,sku,target_only,business_date\\n1,A100,open,2026-09-15\\n2,B200,closed,2026-09-15\\n3,C300,open,2026-09-16\\n"
 empty_csv = b"id,sku,amount,order_date\\n"
-s3.put_object(Bucket=bucket, Key="raw/orders/part-0.csv", Body=orders_csv)
+try:
+    s3.delete_object(Bucket=bucket, Key="raw/orders/part-0.csv")
+except Exception:
+    pass
+s3.put_object(Bucket=bucket, Key="raw/orders/order_date=2026-09-15/part-0.csv", Body=orders_p1_csv)
+s3.put_object(Bucket=bucket, Key="raw/orders/order_date=2026-09-16/part-0.csv", Body=orders_p2_csv)
 s3.put_object(Bucket=bucket, Key="raw/orders_source_mismatch/part-0.csv", Body=source_mismatch_csv)
 s3.put_object(Bucket=bucket, Key="raw/orders_target_mismatch/part-0.csv", Body=target_mismatch_csv)
 s3.put_object(Bucket=bucket, Key="raw/empty_orders/part-0.csv", Body=empty_csv)
@@ -171,6 +177,19 @@ for name, columns, partitions, location in tables:
     except glue.exceptions.EntityNotFoundException:
         pass
     glue.create_table(DatabaseName=database, TableInput=table_input)
+    if name in ("orders", "orders_copy"):
+        for dt in ("2026-09-15", "2026-09-16"):
+            glue.create_partition(
+                DatabaseName=database,
+                TableName=name,
+                PartitionInput={
+                    "Values": [dt],
+                    "StorageDescriptor": {
+                        **table_input["StorageDescriptor"],
+                        "Location": f"{location}order_date={dt}/",
+                    },
+                },
+            )
 
 print("seeded")
 `;

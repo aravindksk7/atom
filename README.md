@@ -830,6 +830,45 @@ Open the **Google Cloud** tab (`#gcp`) and select a saved config:
   ad-hoc/job queries also cap in-memory sampled rows at `max_rows` (default
   `100`) while reporting exact `total_rows`.
 
+### Live GCP & Cross-Cloud Acceptance Tests
+
+- **Local Docker cross-cloud acceptance (`tests/e2e/66-cross-cloud-live.spec.ts`)**:
+  Gated by `E2E_LIVE_BACKENDS=1` (with `COMPOSE_PROJECT_NAME=atom` so `floci`'s
+  `atom_default` bridge network matches). Exercises UI config and file-server
+  setup across AWS (`floci` S3 + Athena), GCP (`fake-gcs` + `bigquery`), and
+  Airflow 3 (`airflow3` JWT), a 5-step saved sequence (`airflow_dag_run` ->
+  `file_transfer` S3 to GCS -> `gcs_row_count` -> `multi_file` S3 vs GCS ->
+  `bigquery_query`), single-cell Cloud Storage mutation detection on re-run, and
+  a Matrix BigQuery-vs-Athena comparison from the UI.
+- **Opt-in real Google Cloud project test (`tests/integration/test_gcp_real.py`)**:
+  Skipped unless `ATOM_GCP_LIVE=1`. Reads all project, environment, bucket,
+  object key, DAG, and SQL values from environment variables (never hardcoded or
+  logged):
+
+| Variable | Required | Description |
+|---|---|---|
+| `ATOM_GCP_LIVE` | Yes (`1`) | Enables `tests/integration/test_gcp_real.py`. |
+| `ATOM_GCP_PROJECT` | Yes | Google Cloud project ID. |
+| `ATOM_GCP_AUTH` | No | `adc` (default) or `credentials_json`. |
+| `ATOM_GCP_CREDENTIALS_JSON` | If `credentials_json` | Service account or `external_account` JSON payload. |
+| `ATOM_GCP_LOCATION` | No | Optional BigQuery location (e.g. `US`, `EU`). |
+| `ATOM_GCP_IMPERSONATE_SA` | No | Optional service account email to impersonate. |
+| `ATOM_GCP_COMPOSER_ENV` | Composer test* | `projects/*/locations/*/environments/*` resource name. |
+| `ATOM_GCP_AIRFLOW_URL` | Composer test* | Direct Composer `.composer.googleusercontent.com` or `.composer.cloud.google.com` HTTPS URL (alternative to `ATOM_GCP_COMPOSER_ENV`). |
+| `ATOM_GCP_COMPOSER_DAG_ID` | Composer test | Existing DAG ID to list and trigger. |
+| `ATOM_GCP_GCS_BUCKET` | GCS test | Existing Cloud Storage bucket name. |
+| `ATOM_GCP_GCS_KEY` | GCS test | Existing Cloud Storage object key. |
+| `ATOM_GCP_GCS_FMT` | No | `csv`, `json`, `parquet`, or `orc` (inferred from key suffix if omitted). |
+| `ATOM_GCP_BQ_QUERY` | BigQuery test | Read-only SQL query for dry-run cost estimation. |
+| `ATOM_GCP_BQ_BILLING_TEST_QUERY` | No | Read-only query over a real table (> 1 byte processed) to verify Google rejects `maximum_bytes_billed=1`; defaults to `ATOM_GCP_BQ_QUERY`. |
+
+```powershell
+$env:ATOM_GCP_LIVE = "1"
+$env:ATOM_GCP_PROJECT = "my-gcp-project"
+# Set ATOM_GCP_COMPOSER_ENV / ATOM_GCP_COMPOSER_DAG_ID / ATOM_GCP_GCS_* / ATOM_GCP_BQ_QUERY as needed
+python -m pytest tests/integration/test_gcp_real.py -v
+```
+
 ## Architecture
 
 Additional runtime capabilities:
@@ -4304,6 +4343,12 @@ For the live AWS Glue Catalog and Athena tab flows against floci:
 
 ```powershell
 $env:E2E_LIVE_BACKENDS = "1"; npx playwright test tests/e2e/19-aws-glue-tab-live.spec.ts tests/e2e/20-aws-athena-tab-live.spec.ts
+```
+
+For the live cross-cloud (AWS + GCP + Airflow 3) acceptance spec:
+
+```powershell
+$env:E2E_LIVE_BACKENDS = "1"; $env:COMPOSE_PROJECT_NAME = "atom"; npx playwright test tests/e2e/66-cross-cloud-live.spec.ts
 ```
 
 If your machine only has ODBC Driver 18 installed, add `$env:LIVE_SQLSERVER_ODBC_DRIVER = "ODBC Driver 18 for SQL Server"` before the command.
