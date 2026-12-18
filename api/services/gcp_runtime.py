@@ -1,0 +1,43 @@
+from __future__ import annotations
+
+from fastapi import HTTPException
+
+from etl_framework.config.models import EnvironmentConfig
+from etl_framework.gcp.config import GcpConfig, gcp_config_from_env
+from etl_framework.gcp.credentials import build_credentials
+from etl_framework.gcp.storage import GcsClient
+from etl_framework.repository.repository import ConfigRepository
+
+
+class GcpRuntime:
+    """Resolve saved GCP configs into EnvironmentConfig, GcpConfig, and GcsClient."""
+
+    def __init__(self, config_repo: ConfigRepository) -> None:
+        self._config_repo = config_repo
+
+    def config_id(self, ref: int | str) -> int:
+        if isinstance(ref, int) and not isinstance(ref, bool):
+            return ref
+        text = str(ref).strip()
+        try:
+            return int(text)
+        except ValueError:
+            cfg = self._config_repo.get_by_name(text)
+            if cfg is None:
+                raise HTTPException(status_code=404, detail="Config not found")
+            return int(cfg.id)
+
+    def env(self, ref: int | str) -> EnvironmentConfig:
+        cid = self.config_id(ref)
+        cfg = self._config_repo.get(cid)
+        if cfg is None:
+            raise HTTPException(status_code=404, detail="Config not found")
+        return EnvironmentConfig(name=cfg.env_name, **cfg.config_json)
+
+    def config(self, ref: int | str) -> GcpConfig:
+        return gcp_config_from_env(self.env(ref))
+
+    def storage_client(self, ref: int | str) -> GcsClient:
+        cfg = self.config(ref)
+        creds = build_credentials(cfg, endpoint_url=cfg.storage_endpoint_url)
+        return GcsClient(creds, project=cfg.project, endpoint_url=cfg.storage_endpoint_url)

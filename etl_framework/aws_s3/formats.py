@@ -93,6 +93,7 @@ def validate_format(
     key: str,
     fmt: str,
     expected_schema: dict[str, str] | None = None,
+    uri_scheme: str = "s3",
 ) -> FormatValidationResult:
     """Confirm an object parses as ``fmt``; optionally assert its schema.
 
@@ -108,7 +109,7 @@ def validate_format(
     except UnsupportedFormatError:
         raise
     except Exception as exc:
-        raise FileFormatValidationError(bucket, key, fmt, exc) from exc
+        raise FileFormatValidationError(bucket, key, fmt, exc, uri_scheme=uri_scheme) from exc
 
     if expected_schema is None:
         return FormatValidationResult(bucket=bucket, key=key, fmt=fmt, parsed=True)
@@ -120,7 +121,7 @@ def validate_format(
     type_mismatches = comparison["type_mismatches"]
     if missing or extra or type_mismatches:
         raise SchemaValidationError(
-            query_name=f"s3://{bucket}/{key}",
+            query_name=f"{uri_scheme}://{bucket}/{key}",
             missing_in_target=missing,
             extra_in_target=extra,
             type_mismatches=type_mismatches,

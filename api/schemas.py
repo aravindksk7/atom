@@ -925,6 +925,7 @@ class JobDefinition(BaseModel):
         "reconciliation", "health_check", "bo_report", "automic_job", "dbt_artifact",
         "freshness", "cross_job_assertion", "schema_snapshot", "profile", "api_reconciliation",
         "bo_job", "ds_job", "s3_row_count", "s3_format_validation", "s3_partition_check",
+        "gcs_row_count", "gcs_format_validation", "gcs_partition_check",
         "aws_glue_catalog_compare", "aws_glue_job_run", "aws_athena_query", "airflow_dag_run", "compare",
         "file_watcher", "file_transfer",
     ] = "reconciliation"
@@ -964,18 +965,18 @@ class JobDefinition(BaseModel):
         elif self.job_type == "ds_job":
             if not self.params.get("job_name"):
                 raise ValueError("ds_job jobs require 'job_name' in params")
-        elif self.job_type in ("s3_row_count", "s3_format_validation"):
+        elif self.job_type in ("s3_row_count", "s3_format_validation", "gcs_row_count", "gcs_format_validation"):
             if not (self.params.get("config_id") or self.params.get("config")):
                 raise ValueError(f"{self.job_type} jobs require 'config_id' or 'config' in params")
             for field in ("bucket", "key", "fmt"):
                 if not self.params.get(field):
                     raise ValueError(f"{self.job_type} jobs require '{field}' in params")
-        elif self.job_type == "s3_partition_check":
+        elif self.job_type in ("s3_partition_check", "gcs_partition_check"):
             if not (self.params.get("config_id") or self.params.get("config")):
-                raise ValueError("s3_partition_check jobs require 'config_id' or 'config' in params")
+                raise ValueError(f"{self.job_type} jobs require 'config_id' or 'config' in params")
             for field in ("bucket", "prefix"):
                 if not self.params.get(field):
-                    raise ValueError(f"s3_partition_check jobs require '{field}' in params")
+                    raise ValueError(f"{self.job_type} jobs require '{field}' in params")
         elif self.job_type == "aws_glue_catalog_compare":
             if not (self.params.get("config_id") or self.params.get("config")):
                 raise ValueError("aws_glue_catalog_compare jobs require 'config_id' or 'config' in params")
@@ -2015,6 +2016,33 @@ class S3ValidateFormatRequest(BaseModel):
     expected_schema: dict[str, str] | None = None
 
 
+class GcsMetadataRequest(BaseModel):
+    config_id: int
+    bucket: str
+    key: str
+
+
+class GcsRowCountRequest(BaseModel):
+    config_id: int
+    bucket: str
+    key: str
+    fmt: S3FileFormat
+
+
+class GcsPartitionsRequest(BaseModel):
+    config_id: int
+    bucket: str
+    prefix: str
+
+
+class GcsValidateFormatRequest(BaseModel):
+    config_id: int
+    bucket: str
+    key: str
+    fmt: S3FileFormat
+    expected_schema: dict[str, str] | None = None
+
+
 class GlueConfigRequest(BaseModel):
     config_id: int
 
@@ -2112,7 +2140,7 @@ class RowCountOut(BaseModel):
     key: str
     fmt: S3FileFormat
     row_count: int
-    engine: Literal["s3_select", "pyarrow_footer"]
+    engine: Literal["s3_select", "pyarrow_footer", "stream_scan"]
 
 
 class PartitionEntryOut(BaseModel):

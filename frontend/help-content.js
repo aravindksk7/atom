@@ -533,7 +533,7 @@
         },
         {
           title: 'Which Job Type When?',
-          text: 'Choose reconciliation for authoritative source-target SQL or file matching, with Input Source set to Multiple Files for folder or object batches; bo_report for SAP BO exports and prompts; compare for a comparison saved from the Compare tab; api_reconciliation for REST datasets; freshness, profile, schema_snapshot and cross_job_assertion to watch data over time; bo_job, ds_job, automic_job and dbt_artifact for work in other tools; file_watcher to gate on arrival; file_transfer to copy files between local, S3, SFTP/SCP, SMB, and CrushFTP locations; and the types created on the AWS tab: s3_row_count, s3_format_validation, s3_partition_check, aws_glue_catalog_compare, aws_glue_job_run, aws_athena_query and airflow_dag_run.',
+          text: 'Choose reconciliation for authoritative source-target SQL or file matching, with Input Source set to Multiple Files for folder or object batches; bo_report for SAP BO exports and prompts; compare for a comparison saved from the Compare tab; api_reconciliation for REST datasets; freshness, profile, schema_snapshot and cross_job_assertion to watch data over time; bo_job, ds_job, automic_job and dbt_artifact for work in other tools; file_watcher to gate on arrival; file_transfer to copy files between local, S3, SFTP/SCP, SMB, and CrushFTP locations; the types created on the AWS tab: s3_row_count, s3_format_validation, s3_partition_check, aws_glue_catalog_compare, aws_glue_job_run, aws_athena_query and airflow_dag_run; and the Cloud Storage job types: gcs_row_count, gcs_format_validation and gcs_partition_check.',
           where: 'Launch -> Job Editor -> Job Type',
           when: 'Choosing the execution engine and required fields for a new job.',
           uiMockup: { title: 'Job type decision matrix', elements: [
@@ -1557,6 +1557,30 @@
               { flag: 'poll_interval_seconds/max_attempts', desc: 'Completion polling controls.' },
             ],
             sampleOutput: '{"dag_id":"publish_orders","dag_run_id":"manual__2026-09-16","state":"success","task_instances":[]}',
+          },
+        },
+        {
+          title: 'Cloud Storage: inspect objects, row counts, partitions, and format',
+          text: 'Run gcs_row_count (streaming scan for CSV/JSON, footer read for Parquet/ORC), gcs_format_validation (parse and schema drift checks), and gcs_partition_check (Hive-style partition discovery) against Google Cloud Storage using a saved GCP config.',
+          where: 'GCP -> Cloud Storage',
+          when: 'Validating GCS objects, row counts, schemas, or Hive partition layouts.',
+          uiMockup: { title: 'Cloud Storage format validation', elements: [
+            { type: 'select', label: 'Config', value: 'gcp-prod (id 4)' },
+            { type: 'input', label: 'Bucket', value: 'raw-data' },
+            { type: 'input', label: 'Key', value: 'orders/dt=2026-09-16/part-000.parquet' },
+            { type: 'select', label: 'Format', value: 'parquet' },
+            { type: 'button', label: 'Validate format', highlight: true },
+          ] },
+          cli: {
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/gcp/storage/validate-format" -d \'{"config_id":4,"bucket":"raw-data","key":"orders/dt=2026-09-16/part-000.parquet","fmt":"parquet","expected_schema":{"order_id":"int64"}}\'',
+            description: 'Exact Cloud Storage format API. Prerequisites: ATOM_API_URL, bearer auth, saved GCP config id 4, and read access to the GCS object.',
+            params: [
+              { flag: 'config_id', desc: 'Saved config providing GCP project and credentials.' },
+              { flag: 'bucket / key', desc: 'Exact GCS object.' },
+              { flag: 'fmt', desc: 'csv, json, parquet, or orc.' },
+              { flag: 'expected_schema', desc: 'Optional column-to-type map.' },
+            ],
+            sampleOutput: '{"bucket":"raw-data","key":"orders/dt=2026-09-16/part-000.parquet","fmt":"parquet","parsed":true,"schema_ok":true,"missing_columns":[],"extra_columns":[]}',
           },
         },
       ],

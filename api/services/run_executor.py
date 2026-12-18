@@ -24,12 +24,14 @@ from api.services.aws_athena_service import AthenaQueryFailedError, AwsAthenaSer
 from api.services.aws_glue_service import AwsGlueService
 from api.services.aws_s3_runtime import AwsS3Runtime
 from api.services.frame_engine import FrameEngine
+from api.services.gcp_runtime import GcpRuntime
 from api.services.sequence_conditions import ParentOutcome
 from etl_framework.assertions.comparators import evaluate_assertion, normalise_assertion
 from etl_framework.aws_s3.formats import validate_format
 from etl_framework.aws_s3.metadata import read_object_metadata
 from etl_framework.aws_s3.partitions import discover_partitions
 from etl_framework.aws_s3.row_count import RowCounter, select_row_count
+from etl_framework.gcp.row_count import count_rows
 from etl_framework.config.models import EnvironmentConfig
 from etl_framework.db.engine import DBEngine
 from etl_framework.exceptions import SchemaValidationError
@@ -601,6 +603,12 @@ class RunExecutor:
             return self._build_case_s3_format_validation(job)
         if job.job_type == "s3_partition_check":
             return self._build_case_s3_partition_check(job)
+        if job.job_type == "gcs_row_count":
+            return self._build_case_gcs_row_count(job)
+        if job.job_type == "gcs_format_validation":
+            return self._build_case_gcs_format_validation(job)
+        if job.job_type == "gcs_partition_check":
+            return self._build_case_gcs_partition_check(job)
         if job.job_type == "aws_glue_catalog_compare":
             return self._build_case_aws_glue_catalog_compare(job)
         if job.job_type == "aws_glue_job_run":
@@ -1142,10 +1150,43 @@ class RunExecutor:
             "by_type": by_type,
         }
 
-    # -- AWS S3 Jobs ---------------------------------------------------------
+    # -- Object Store Jobs (S3 & GCS) ----------------------------------------
+
+    @dataclass(frozen=True)
+    class _ObjectStore:
+        label: str
+        client: Callable[[int], Any]
+        row_counter: Callable[[Any, int, str, str, str], tuple[int, str]]
+        scheme: str
 
     def _s3_runtime(self) -> AwsS3Runtime:
         return AwsS3Runtime(ConfigRepository(self._db))
+
+    def _gcp_runtime(self) -> GcpRuntime:
+        return GcpRuntime(ConfigRepository(self._db))
+
+    def _s3_store(self) -> "RunExecutor._ObjectStore":
+        def _client(config_id: int) -> Any:
+            return self._s3_runtime().client(config_id)
+
+        def _row_counter(client: Any, config_id: int, bucket: str, key: str, fmt: str) -> tuple[int, str]:
+            if fmt in {"csv", "json"}:
+                return select_row_count(client, bucket, key, fmt), "s3_select"
+            fs = self._s3_runtime().filesystem(config_id)
+            counted = RowCounter(client, fs).count(bucket, key, fmt)
+            return counted.row_count, counted.engine
+
+        return self._ObjectStore(label="s3", client=_client, row_counter=_row_counter, scheme="s3")
+
+    def _gcs_store(self) -> "RunExecutor._ObjectStore":
+        def _client(config_id: int) -> Any:
+            return self._gcp_runtime().storage_client(config_id)
+
+        def _row_counter(client: Any, _config_id: int, bucket: str, key: str, fmt: str) -> tuple[int, str]:
+            counted = count_rows(client, bucket, key, fmt)
+            return counted.row_count, counted.engine
+
+        return self._ObjectStore(label="gcs", client=_client, row_counter=_row_counter, scheme="gs")
 
     def _s3_config_id(self, job: JobDefinition) -> int:
         raw = job.params.get("config_id") or job.params.get("config")
@@ -1201,7 +1242,18 @@ class RunExecutor:
             return self._execute_s3_row_count(job)
         return run_s3_row_count
 
+    def _build_case_gcs_row_count(self, job: JobDefinition):
+        def run_gcs_row_count() -> ReconciliationResult:
+            return self._execute_gcs_row_count(job)
+        return run_gcs_row_count
+
     def _execute_s3_row_count(self, job: JobDefinition) -> ReconciliationResult:
+        return self._execute_store_row_count(job, self._s3_store())
+
+    def _execute_gcs_row_count(self, job: JobDefinition) -> ReconciliationResult:
+        return self._execute_store_row_count(job, self._gcs_store())
+
+    def _execute_store_row_count(self, job: JobDefinition, store: "RunExecutor._ObjectStore") -> ReconciliationResult:
         t0 = time.monotonic()
         executed_at = datetime.now(timezone.utc)
         p = job.params
@@ -1209,16 +1261,9 @@ class RunExecutor:
         key = str(p.get("key", ""))
         fmt = str(p.get("fmt", p.get("format", "csv"))).lower()
         try:
-            runtime = self._s3_runtime()
-            client = runtime.client(self._s3_config_id(job))
-            if fmt in {"csv", "json"}:
-                row_count = select_row_count(client, bucket, key, fmt)
-                engine = "s3_select"
-            else:
-                fs = runtime.filesystem(self._s3_config_id(job))
-                counted = RowCounter(client, fs).count(bucket, key, fmt)
-                row_count = counted.row_count
-                engine = counted.engine
+            config_id = self._s3_config_id(job)
+            client = store.client(config_id)
+            row_count, engine = store.row_counter(client, config_id, bucket, key, fmt)
             metrics = {"bucket": bucket, "key": key, "fmt": fmt, "row_count": row_count, "engine": engine}
             try:
                 metadata = read_object_metadata(client, bucket, key)
@@ -1227,7 +1272,7 @@ class RunExecutor:
                 pass
         except Exception as exc:
             return self._s3_result(job, TestStatus.ERROR, {"bucket": bucket, "key": key, "fmt": fmt, "error": str(exc)}, [
-                MismatchRecord({"job": job.name}, "s3", "ok", str(exc), "s3_error")
+                MismatchRecord({"job": job.name}, store.label, "ok", str(exc), f"{store.label}_error")
             ], executed_at, time.monotonic() - t0)
         mismatches: list[MismatchRecord] = []
         if p.get("min_rows") not in (None, "") and row_count < int(p["min_rows"]):
@@ -1241,7 +1286,18 @@ class RunExecutor:
             return self._execute_s3_format_validation(job)
         return run_s3_format_validation
 
+    def _build_case_gcs_format_validation(self, job: JobDefinition):
+        def run_gcs_format_validation() -> ReconciliationResult:
+            return self._execute_gcs_format_validation(job)
+        return run_gcs_format_validation
+
     def _execute_s3_format_validation(self, job: JobDefinition) -> ReconciliationResult:
+        return self._execute_store_format_validation(job, self._s3_store())
+
+    def _execute_gcs_format_validation(self, job: JobDefinition) -> ReconciliationResult:
+        return self._execute_store_format_validation(job, self._gcs_store())
+
+    def _execute_store_format_validation(self, job: JobDefinition, store: "RunExecutor._ObjectStore") -> ReconciliationResult:
         t0 = time.monotonic()
         executed_at = datetime.now(timezone.utc)
         p = job.params
@@ -1250,8 +1306,11 @@ class RunExecutor:
         fmt = str(p.get("fmt", p.get("format", "csv"))).lower()
         metrics = {"bucket": bucket, "key": key, "fmt": fmt}
         try:
-            client = self._s3_runtime().client(self._s3_config_id(job))
-            validation = validate_format(client, bucket, key, fmt, p.get("expected_schema"))
+            client = store.client(self._s3_config_id(job))
+            if store.scheme == "s3":
+                validation = validate_format(client, bucket, key, fmt, p.get("expected_schema"))
+            else:
+                validation = validate_format(client, bucket, key, fmt, p.get("expected_schema"), uri_scheme=store.scheme)
             metrics.update({"parsed": validation.parsed, "schema_ok": validation.schema_ok})
         except SchemaValidationError as exc:
             metrics.update({"parsed": True, "schema_ok": False})
@@ -1271,7 +1330,7 @@ class RunExecutor:
             return result
         except Exception as exc:
             return self._s3_result(job, TestStatus.ERROR, {**metrics, "error": str(exc)}, [
-                MismatchRecord({"job": job.name}, "s3", "ok", str(exc), "s3_error")
+                MismatchRecord({"job": job.name}, store.label, "ok", str(exc), f"{store.label}_error")
             ], executed_at, time.monotonic() - t0)
         return self._s3_result(job, TestStatus.PASSED, metrics, [], executed_at, time.monotonic() - t0)
 
@@ -1280,18 +1339,29 @@ class RunExecutor:
             return self._execute_s3_partition_check(job)
         return run_s3_partition_check
 
+    def _build_case_gcs_partition_check(self, job: JobDefinition):
+        def run_gcs_partition_check() -> ReconciliationResult:
+            return self._execute_gcs_partition_check(job)
+        return run_gcs_partition_check
+
     def _execute_s3_partition_check(self, job: JobDefinition) -> ReconciliationResult:
+        return self._execute_store_partition_check(job, self._s3_store())
+
+    def _execute_gcs_partition_check(self, job: JobDefinition) -> ReconciliationResult:
+        return self._execute_store_partition_check(job, self._gcs_store())
+
+    def _execute_store_partition_check(self, job: JobDefinition, store: "RunExecutor._ObjectStore") -> ReconciliationResult:
         t0 = time.monotonic()
         executed_at = datetime.now(timezone.utc)
         p = job.params
         bucket = str(p.get("bucket", ""))
         prefix = str(p.get("prefix", ""))
         try:
-            client = self._s3_runtime().client(self._s3_config_id(job))
+            client = store.client(self._s3_config_id(job))
             scheme = discover_partitions(client, bucket, prefix)
         except Exception as exc:
             return self._s3_result(job, TestStatus.ERROR, {"bucket": bucket, "prefix": prefix, "error": str(exc)}, [
-                MismatchRecord({"job": job.name}, "s3", "ok", str(exc), "s3_error")
+                MismatchRecord({"job": job.name}, store.label, "ok", str(exc), f"{store.label}_error")
             ], executed_at, time.monotonic() - t0)
         entries = list(scheme.entries)
         object_count = sum(int(getattr(entry, "object_count", 0) or 0) for entry in entries)

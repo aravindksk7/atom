@@ -41,9 +41,9 @@ def _has_config_ref(params: dict[str, Any]) -> bool:
     return bool(params.get("config_id") or params.get("config"))
 
 
-def _require_non_empty(params: dict[str, Any], field: str, issues: list[ValidationIssue]) -> None:
+def _require_non_empty(params: dict[str, Any], field: str, issues: list[ValidationIssue], label: str = "S3") -> None:
     if not params.get(field):
-        issues.append(ValidationIssue(f"params.{field}", f"S3 jobs require '{field}' in params"))
+        issues.append(ValidationIssue(f"params.{field}", f"{label} jobs require '{field}' in params"))
 
 
 def _require_glue_non_empty(params: dict[str, Any], field: str, issues: list[ValidationIssue]) -> None:
@@ -79,11 +79,13 @@ def _positive_int(params: dict[str, Any], field: str, issues: list[ValidationIss
     return value
 
 
-def _validate_s3_common(params: dict[str, Any], issues: list[ValidationIssue], fields: tuple[str, ...]) -> None:
+def _validate_store_common(
+    params: dict[str, Any], issues: list[ValidationIssue], fields: tuple[str, ...], label: str = "S3"
+) -> None:
     if not _has_config_ref(params):
-        issues.append(ValidationIssue("params.config_id", "S3 jobs require 'config_id' or 'config' in params"))
+        issues.append(ValidationIssue("params.config_id", f"{label} jobs require 'config_id' or 'config' in params"))
     for field in fields:
-        _require_non_empty(params, field, issues)
+        _require_non_empty(params, field, issues, label=label)
 
 
 def _validate_s3_format(params: dict[str, Any], issues: list[ValidationIssue]) -> None:
@@ -92,8 +94,8 @@ def _validate_s3_format(params: dict[str, Any], issues: list[ValidationIssue]) -
         issues.append(ValidationIssue("params.fmt", "fmt must be one of csv, json, parquet, or orc"))
 
 
-def _validate_s3_row_count(params: dict[str, Any], issues: list[ValidationIssue]) -> None:
-    _validate_s3_common(params, issues, ("bucket", "key"))
+def _validate_store_row_count(params: dict[str, Any], issues: list[ValidationIssue], label: str = "S3") -> None:
+    _validate_store_common(params, issues, ("bucket", "key"), label=label)
     _validate_s3_format(params, issues)
     min_rows = _non_negative_int(params, "min_rows", issues)
     max_rows = _non_negative_int(params, "max_rows", issues)
@@ -101,8 +103,8 @@ def _validate_s3_row_count(params: dict[str, Any], issues: list[ValidationIssue]
         issues.append(ValidationIssue("params.min_rows", "min_rows must be less than or equal to max_rows"))
 
 
-def _validate_s3_format_validation(params: dict[str, Any], issues: list[ValidationIssue]) -> None:
-    _validate_s3_common(params, issues, ("bucket", "key"))
+def _validate_store_format_validation(params: dict[str, Any], issues: list[ValidationIssue], label: str = "S3") -> None:
+    _validate_store_common(params, issues, ("bucket", "key"), label=label)
     _validate_s3_format(params, issues)
     expected_schema = params.get("expected_schema")
     if expected_schema is not None:
@@ -110,8 +112,8 @@ def _validate_s3_format_validation(params: dict[str, Any], issues: list[Validati
             issues.append(ValidationIssue("params.expected_schema", "expected_schema must map column names to type strings"))
 
 
-def _validate_s3_partition_check(params: dict[str, Any], issues: list[ValidationIssue]) -> None:
-    _validate_s3_common(params, issues, ("bucket", "prefix"))
+def _validate_store_partition_check(params: dict[str, Any], issues: list[ValidationIssue], label: str = "S3") -> None:
+    _validate_store_common(params, issues, ("bucket", "prefix"), label=label)
     _non_negative_int(params, "min_partitions", issues)
     expected_columns = params.get("expected_columns")
     if expected_columns is not None:
@@ -266,11 +268,17 @@ def validate_job_definition(job: Any) -> list[ValidationIssue]:
     job_type = _job_type(job)
     params = _params(job)
     if job_type == "s3_row_count":
-        _validate_s3_row_count(params, issues)
+        _validate_store_row_count(params, issues, label="S3")
     elif job_type == "s3_format_validation":
-        _validate_s3_format_validation(params, issues)
+        _validate_store_format_validation(params, issues, label="S3")
     elif job_type == "s3_partition_check":
-        _validate_s3_partition_check(params, issues)
+        _validate_store_partition_check(params, issues, label="S3")
+    elif job_type == "gcs_row_count":
+        _validate_store_row_count(params, issues, label="GCS")
+    elif job_type == "gcs_format_validation":
+        _validate_store_format_validation(params, issues, label="GCS")
+    elif job_type == "gcs_partition_check":
+        _validate_store_partition_check(params, issues, label="GCS")
     elif job_type == "aws_glue_catalog_compare":
         _validate_glue_catalog_compare(params, issues)
     elif job_type == "aws_glue_job_run":

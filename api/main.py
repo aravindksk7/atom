@@ -12,6 +12,7 @@ from api.routes import configs, runs, jobs, health as health_routes, adapters, c
 from api.routes import variables as variables_routes
 from api.routes import pass_rules as pass_rules_routes
 from api.routes import aws_s3 as aws_s3_routes
+from api.routes import gcp_storage as gcp_storage_routes
 from api.routes import aws_glue as aws_glue_routes
 from api.routes import aws_athena as aws_athena_routes
 from api.routes import aws_airflow as aws_airflow_routes
@@ -66,6 +67,7 @@ app.include_router(jobs.router, prefix="/api/jobs")
 app.include_router(health_routes.router, prefix="/api/health")
 app.include_router(adapters.router, prefix="/api/adapters")
 app.include_router(aws_s3_routes.router, prefix="/api/aws/s3")
+app.include_router(gcp_storage_routes.router, prefix="/api/gcp/storage")
 app.include_router(aws_glue_routes.router, prefix="/api/aws/glue")
 app.include_router(aws_athena_routes.router, prefix="/api/aws/athena")
 app.include_router(aws_airflow_routes.router, prefix="/api/aws/airflow")
