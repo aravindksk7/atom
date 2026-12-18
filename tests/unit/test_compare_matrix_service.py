@@ -298,7 +298,7 @@ def test_resolve_source_spec_builds_rows_from_glue_table(tmp_path) -> None:
                 "glue_table": "orders",
             }
             resolved = svc._resolve_source_spec(spec)
-            assert "rows" in resolved
+            assert "df" in resolved
             df = extract_data_source(resolved)
             assert list(df.columns) == ["id", "amount"]
             assert df.iloc[0]["id"] == 1
