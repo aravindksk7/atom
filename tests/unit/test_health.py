@@ -63,3 +63,23 @@ def test_checker_any_unhealthy_returns_false():
 def test_checker_empty_results_returns_true():
     checker = HealthChecker()
     assert checker.all_healthy([]) is True
+
+
+def _db_engine(url: str):
+    from sqlalchemy import create_engine
+
+    from etl_framework.config.models import EnvironmentConfig
+    from etl_framework.db.engine import DBEngine
+
+    config = EnvironmentConfig(name="dev", db_host="unused", db_password="unused")
+    return DBEngine(config, _engine=create_engine(url))
+
+
+def test_checker_opens_a_connection_to_the_database(tmp_path):
+    reachable = _db_engine(f"sqlite:///{(tmp_path / 'ok.db').as_posix()}")
+    unreachable = _db_engine(f"sqlite:///{(tmp_path / 'missing' / 'x.db').as_posix()}")
+
+    assert HealthChecker().check_db("source", reachable).healthy is True
+    result = HealthChecker().check_db("target", unreachable)
+    assert result.healthy is False
+    assert "unable to open database file" in result.message
