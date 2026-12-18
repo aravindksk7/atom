@@ -353,6 +353,21 @@ def test_duration_slo_exceeded_sets_slow_status():
     assert result.status == TestStatus.SLOW
 
 
+@pytest.mark.parametrize("options", [
+    {},
+    {"strategy": "streaming"},
+    {"chunk_size": 100},
+])
+def test_duration_slo_exceeded_keeps_failed_status(options):
+    """A slow job that also found differences is a failure: SLOW passes gates."""
+    source = pd.DataFrame({"id": [1], "val": ["x"]})
+    target = pd.DataFrame({"id": [1], "val": ["y"]})
+    engine = _make_engine(source, target, **options)
+    result = engine.reconcile("SELECT 1", "slow_and_wrong", max_duration_seconds=1e-9)
+    assert result.status == TestStatus.FAILED
+    assert result.value_mismatch_count == 1
+
+
 def test_slo_none_never_triggers_slow():
     source = pd.DataFrame({"id": [1], "val": ["x"]})
     target = pd.DataFrame({"id": [1], "val": ["x"]})

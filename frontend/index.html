@@ -1316,7 +1316,7 @@
           <input x-model="launchSettings.max_workers" type="number" min="1" class="field-input" id="a11y-launch-max-workers" />
         </div>
         <div>
-          <label  class="field-label" for="a11y-launch-max-duration-s">Max Duration (s)</label>
+          <label  class="field-label" for="a11y-launch-max-duration-s" title="A job that passes but takes longer is marked SLOW. A job with differences stays FAILED. 0 turns this off.">Max Duration (s)</label>
           <input x-model="launchSettings.max_duration_seconds" type="number" min="0" class="field-input" id="a11y-launch-max-duration-s" />
         </div>
       </div>
@@ -1444,7 +1444,8 @@
     <div class="settings-group">
       <div class="settings-group-label">Advanced</div>
       <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <label class="flex items-center gap-2 text-sm text-slate-600 cursor-pointer">
+        <label class="flex items-center gap-2 text-sm text-slate-600 cursor-pointer"
+               title="Open the source and target databases before the first job; stop the run if either cannot be reached. Needs Live Connections.">
           <input type="checkbox" class="rounded" x-model="launchSettings.health_check" aria-label="launchsettings health check" /> Health gate
         </label>
         <label class="flex items-center gap-2 text-sm text-slate-600 cursor-pointer">

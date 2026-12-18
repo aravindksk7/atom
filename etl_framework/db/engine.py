@@ -210,7 +210,8 @@ class DBEngine:
         self._engine.dispose()
 
     def connect(self):
-        return self
+        """Open a real connection; raises when the database cannot be reached."""
+        return self._engine.connect()
 
     def __enter__(self):
         return self

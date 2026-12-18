@@ -176,7 +176,7 @@ Create reusable jobs, select jobs or saved sequences, tune one run, schedule it,
 | Depends On | Requires named upstream jobs and determines topological execution order. |
 | Parallel / Sequential | Runs independent jobs concurrently for speed or one at a time for deterministic load. |
 | Max Workers | Caps concurrent job or multi-file-pair work. |
-| Max Duration | Times out a job after the configured seconds; `0` disables the limit. |
+| Max Duration | Marks a passing job `SLOW` when it runs longer than the configured seconds; it does not stop the job. `0` disables the check. |
 | Max Retries / Retry Delay / Retry On | Retries errors and/or timeouts with backoff. |
 | Float Tolerance | Treats small numeric differences inside the threshold as equal. |
 | Null Equals Null | Decides whether null on both sides counts as equal. |
@@ -2659,7 +2659,7 @@ Run settings are configured in the **Run Settings** panel in the Launch tab or p
 | `use_live_connections` | `false` | When `true`, the run connects to the actual SQL Server, SAP BO, and Automic systems using the selected config. When `false`, the run uses built-in simulation data (safe for development and testing). |
 | `execution_mode` | `parallel` | `parallel` runs all jobs concurrently up to `max_workers`; `sequential` runs jobs one at a time in the listed order. |
 | `max_workers` | `4` | Number of parallel threads when `execution_mode` is `parallel`. Increase for large job sets; reduce if database connections are limited. |
-| `max_duration_seconds` | `0` | SLO threshold in seconds per job. A job that takes longer than this is marked `SLOW` even if it passes. `0` disables the threshold. |
+| `max_duration_seconds` | `0` | SLO threshold in seconds per job. A job that passes but takes longer than this is marked `SLOW`, which still counts as a pass for gates. A job with differences stays `FAILED` however long it takes. `0` disables the threshold. |
 | `float_tolerance` | `1e-9` | Floating-point comparison tolerance. Two numeric values are considered equal if their absolute difference is less than this. Increase for currency columns with rounding differences. |
 | `schema_mismatch_policy` | `warn` | `warn` records column count or name differences as a warning and compares only common columns. `error` immediately fails the job when schemas differ. |
 | `null_equals_null` | `true` | When `true`, a null in source and a null in target are treated as equal. Set to `false` to flag null-to-null pairs as mismatches. |
@@ -2671,7 +2671,7 @@ Run settings are configured in the **Run Settings** panel in the Launch tab or p
 | `mismatch_row_limit` | `1000` | Maximum number of mismatch rows stored per job result. Rows beyond this limit are still counted but not stored in detail. |
 | `exclude_columns` | `[]` | Global list of column names to skip during comparison. Applies to all jobs in the run. Job-level `exclude_columns` are merged with this list. |
 | `key_columns` | `[]` | Global key columns used as a fallback when a job does not specify its own `key_columns`. Job-level `key_columns` take precedence. |
-| `health_check` | `false` | When `true`, connectivity to both environments is verified before any job runs. The run aborts early if a health check fails. |
+| `health_check` | `false` | When `true`, the source and target databases are opened before any job runs, and the run ends with `ERROR` if either cannot be reached. Applies when `use_live_connections` is on and at least one job queries the run's databases; files, APIs, SAP, Automic, AWS and saved SQL comparisons are not checked. |
 | `metrics_enabled` | `true` | Write a per-run metrics JSON sidecar to `logs/metrics_<run_id>.json`. |
 | `notes` | `""` | Free-form text attached to the run record; visible in History. |
 | `max_retries` | `0` | Retry a failed job up to this many times using exponential backoff. Maximum is `10`. |

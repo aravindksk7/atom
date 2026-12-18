@@ -565,10 +565,10 @@
         },
         {
           title: 'Run settings at a glance',
-          text: 'Max Duration marks a job as slow when it takes longer. Run Profile is Full or Shadow; Shadow compares only a sample. Float Tolerance is the difference allowed between decimal numbers. Mismatch Row Limit caps the stored detail rows, not the counts. Schema Mismatch warns, fails or ignores column differences. NULL = NULL treats two empty values as equal. Health gate is a basic check before the first job; it does not open your databases, so use Validate and Preview in Config to prove a connection. Max Retries repeats a job that ended with an error. Jobs on the Launch tab run one at a time; use a saved sequence to run them in parallel.',
+          text: 'Max Duration marks a job that passed as SLOW when it takes longer; it does not stop the job. Run Profile is Full or Shadow; Shadow compares only a sample. Float Tolerance is the difference allowed between decimal numbers. Mismatch Row Limit caps the stored detail rows, not the counts. Schema Mismatch warns, fails or ignores column differences. NULL = NULL treats two empty values as equal. Health gate opens the source and target databases before the first job and stops the run with an error when either one cannot be reached. It needs Live Connections on, and it runs only when a job queries those databases. Max Retries repeats a job that ended with an error. Jobs on the Launch tab run one at a time; use a saved sequence to run them in parallel.',
           where: 'Launch -> Settings',
           when: 'You want to know what a setting does before you change it.',
-          warn: 'A job that takes longer than Max Duration shows SLOW even when it also found differences, and atom run then exits with 0, so a pipeline passes. Leave Max Duration at 0 for jobs that gate a pipeline.',
+          warn: 'SLOW counts as a pass, so atom run exits with 0. A slow job that also found differences stays FAILED and exits with 1. Health gate does not check files, API endpoints, SAP, Automic or AWS, or the databases of a saved SQL comparison.',
           uiMockup: { title: 'Run settings', elements: [
             { type: 'select', label: 'Run Profile', value: 'Full' },
             { type: 'input', label: 'Float Tolerance', value: '0.01' },
