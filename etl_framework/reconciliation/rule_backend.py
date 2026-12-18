@@ -19,7 +19,9 @@ import numpy as np
 import pandas as pd
 
 from etl_framework.reconciliation.backends.base import BackendCompareResult
-from etl_framework.reconciliation.backends.duckdb_backend import DuckDBBackend, _deltas, physical_names, register_frame, series_kind
+from etl_framework.reconciliation.backends.duckdb_backend import (
+    _DIFF_TABLE, DuckDBBackend, _deltas, physical_names, register_frame, series_kind,
+)
 from etl_framework.reconciliation.backends.sampling_backend import SamplingBackend
 from etl_framework.reconciliation.column_names import column_key, find_column
 from etl_framework.reconciliation.compare_memory import run_with_memory, spill_root
@@ -383,11 +385,51 @@ class RuleBackend(DuckDBBackend):
         summary["violations"] += sum(int(v or 0) for v in values)
 
         value_count = sum(left.values())
-        mismatches = self._records(con, flagged, value_columns, left, missing_tgt, missing_src)
-        self._add_samples(con, flagged, value_columns, summary)
+        total_passed = summary["total_passed"]
+        value_counts_by_col = {str(value_columns[i]): n for i, n in left.items()}
+        sample_queries = sum(
+            1 if (entry["passed_missing_in_target"] or entry["passed_missing_in_source"]) else len(entry["by_column"])
+            for entry in summary["rules"]
+        )
+        has_row_rule = any(
+            entry["passed_missing_in_target"] or entry["passed_missing_in_source"]
+            for entry in summary["rules"]
+        )
+        passed_cols = {
+            col for entry in summary["rules"] for col, count in entry["by_column"].items() if count
+        }
+        materialize = self._should_materialize(
+            missing_tgt,
+            missing_src,
+            value_counts_by_col,
+            extra_queries=sample_queries,
+            extra_rows=total_passed,
+        )
+        if materialize:
+            predicates: list[str] = []
+            if missing_tgt > 0 or missing_src > 0 or has_row_rule:
+                predicates.append(f"{_ROW_STATUS} != 0")
+            for idx, col in enumerate(value_columns):
+                if left.get(idx, 0) > 0 or str(col) in passed_cols:
+                    predicates.append(f"__status_{idx} != 0")
+            if predicates:
+                con.execute(
+                    f"CREATE OR REPLACE TEMP TABLE {_DIFF_TABLE} AS "
+                    f"{flagged} SELECT * FROM flagged WHERE {' OR '.join(predicates)}"
+                )
+            else:
+                materialize = False
+        try:
+            prefix = "" if materialize else flagged
+            rel = _DIFF_TABLE if materialize else "flagged"
+            mismatches = self._records(con, prefix, rel, value_columns, left, missing_tgt, missing_src)
+            self._add_samples(con, prefix, rel, value_columns, summary)
+        finally:
+            if materialize:
+                con.execute(f"DROP TABLE IF EXISTS {_DIFF_TABLE}")
         mismatch_summary: dict[str, Any] = build_mismatch_summary(
             missing_tgt, missing_src, value_count,
-            {str(value_columns[i]): n for i, n in left.items()},
+            value_counts_by_col,
             {str(c): matched for c in value_columns},
         )
         mismatch_summary["pass_rules"] = summary
@@ -396,7 +438,7 @@ class RuleBackend(DuckDBBackend):
             value_mismatch_count=value_count, mismatches=mismatches, mismatch_summary=mismatch_summary,
         )
 
-    def _records(self, con, flagged, value_columns, left, missing_tgt, missing_src) -> list[MismatchRecord]:
+    def _records(self, con, flagged, rel, value_columns, left, missing_tgt, missing_src) -> list[MismatchRecord]:
         records: list[MismatchRecord] = []
         keys = ", ".join(f"__key_{i}" for i in range(len(self._key_columns)))
         segments = "".join(
@@ -409,7 +451,7 @@ class RuleBackend(DuckDBBackend):
             room = self._mismatch_row_limit - len(records)
             if not count or room <= 0:
                 continue
-            sql = f"{flagged} SELECT {keys}{segments} FROM flagged WHERE {side} AND {_ROW_STATUS} = -1 LIMIT {room}"
+            sql = f"{flagged} SELECT {keys}{segments} FROM {rel} WHERE {side} AND {_ROW_STATUS} = -1 LIMIT {room}"
             records += [
                 MismatchRecord(
                     dict(zip(self._key_columns, row)), "<row>", shown[0], shown[1], kind,
@@ -422,7 +464,7 @@ class RuleBackend(DuckDBBackend):
                 break
             if not left.get(idx):
                 continue
-            sql = (f"{flagged} SELECT {keys}{segments}, __src_{idx}, __tgt_{idx}, __differs_{idx} FROM flagged "
+            sql = (f"{flagged} SELECT {keys}{segments}, __src_{idx}, __tgt_{idx}, __differs_{idx} FROM {rel} "
                    f"WHERE __status_{idx} = -1 LIMIT {room}")
             for row in self._rows(con, sql):
                 source, target, differs = row[-3:]
@@ -442,7 +484,7 @@ class RuleBackend(DuckDBBackend):
         first = len(self._key_columns) + (0 if in_source else 1)
         return {c: row[first + 2 * i] for i, c in enumerate(self._segment_cells)}
 
-    def _add_samples(self, con, flagged, value_columns, summary) -> None:
+    def _add_samples(self, con, flagged, rel, value_columns, summary) -> None:
         keys = ", ".join(f"__key_{i}" for i in range(len(self._key_columns)))
         positions = {str(c): i for i, c in enumerate(value_columns)}
 
@@ -462,12 +504,14 @@ class RuleBackend(DuckDBBackend):
                     break
                 wanted.append((number, positions[column], min(room, count)))
                 room -= count
-        first = self._first_samples(con, flagged, keys, wanted) if len(wanted) > 2 else {}
+        first = self._first_samples(con, flagged, rel, keys, wanted) if (not flagged and len(wanted) > 0) or len(wanted) > 2 else {}
+        if flagged and len(wanted) <= 2:
+            first = {}
 
         for number, entry in enumerate(summary["rules"], start=1):
             if entry["passed_missing_in_target"] or entry["passed_missing_in_source"]:
                 shown = ("present", "missing") if entry["passed_missing_in_target"] else ("missing", "present")
-                sql = f"{flagged} SELECT {keys} FROM flagged WHERE {_ROW_STATUS} = {number} LIMIT {SAMPLES_PER_RULE}"
+                sql = f"{flagged} SELECT {keys} FROM {rel} WHERE {_ROW_STATUS} = {number} LIMIT {SAMPLES_PER_RULE}"
                 entry["samples"] = [sample(row, "<row>", *shown) for row in self._rows(con, sql)]
                 continue
             for column in entry["by_column"]:
@@ -477,12 +521,12 @@ class RuleBackend(DuckDBBackend):
                 idx = positions[column]
                 rows = first.get((number, idx), [])
                 if len(rows) < min(room, entry["by_column"][column]):
-                    sql = (f"{flagged} SELECT {keys}, {self._sample_cells[idx]} FROM flagged "
+                    sql = (f"{flagged} SELECT {keys}, {self._sample_cells[idx]} FROM {rel} "
                            f"WHERE __status_{idx} = {number} LIMIT {room}")
                     rows = self._rows(con, sql)
                 entry["samples"] += [sample(row, column, row[-2], row[-1]) for row in rows[:room]]
 
-    def _first_samples(self, con, flagged, keys, wanted) -> dict[tuple[int, int], list[tuple]]:
+    def _first_samples(self, con, flagged, rel, keys, wanted) -> dict[tuple[int, int], list[tuple]]:
         """Samples for many rules from one statement."""
         columns = list(dict.fromkeys(idx for _, idx, _ in wanted))
         cells = ", ".join(f"__status_{i}, {self._sample_cells[i]}" for i in columns)
@@ -492,7 +536,7 @@ class RuleBackend(DuckDBBackend):
         hit = " OR ".join(f"__status_{i} IN ({', '.join(n)})" for i, n in numbers.items())
         found: dict[tuple[int, int], list[tuple]] = {}
         key_count = len(self._key_columns)
-        for row in self._rows(con, f"{flagged} SELECT {keys}, {cells} FROM flagged WHERE {hit} LIMIT {_SAMPLE_ROWS}"):
+        for row in self._rows(con, f"{flagged} SELECT {keys}, {cells} FROM {rel} WHERE {hit} LIMIT {_SAMPLE_ROWS}"):
             for position, idx in enumerate(columns):
                 status, source, target = row[key_count + 3 * position: key_count + 3 * position + 3]
                 if status > 0:

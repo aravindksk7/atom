@@ -255,3 +255,120 @@ def test_duckdb_backend_skips_zero_diff_column_and_missing_queries():
     assert result.mismatches[0].column_name == "c4"
     assert len(spy.executed) == 2
 
+
+def test_duckdb_backend_materializes_diff_table_for_multi_column_mismatches():
+    duckdb = pytest.importorskip("duckdb")
+    from etl_framework.reconciliation.backends.duckdb_backend import DuckDBBackend
+
+    cols = {f"c{i}": [f"v{i}_{r}" for r in range(20)] for i in range(14)}
+    src = pd.DataFrame({"id": list(range(20)), **cols})
+    tgt = src.copy()
+    for i in range(10):
+        tgt.loc[i % 20, f"c{i}"] = f"diff_{i}"
+    tgt = tgt.drop(index=[19]).reset_index(drop=True)
+    extra = src.iloc[[0]].assign(id=[999])
+    tgt = pd.concat([tgt, extra], ignore_index=True)
+
+    real_con = duckdb.connect()
+    try:
+        real_con.register("_src", src.assign(__atom_in_src__=True))
+        real_con.register("_tgt", tgt.assign(__atom_in_tgt__=True))
+        spy = _SqlSpyConnection(real_con)
+        backend = DuckDBBackend(key_columns=["id"], mismatch_row_limit=100)
+        result = backend.compare_relations(
+            spy,
+            "_src",
+            "_tgt",
+            source_columns=list(src.columns),
+            target_columns=list(tgt.columns),
+            src_marker="__atom_in_src__",
+            tgt_marker="__atom_in_tgt__",
+            kinds={c: "other" for c in src.columns},
+        )
+    finally:
+        real_con.close()
+
+    assert result.missing_in_target_count == 1
+    assert result.missing_in_source_count == 1
+    assert result.value_mismatch_count == 10
+    assert len(result.mismatches) == 12
+    join_queries = [sql for sql in spy.executed if "FULL OUTER JOIN" in sql]
+    assert len(join_queries) <= 2
+
+
+def test_duckdb_backend_high_diff_capped_skips_temp_table():
+    duckdb = pytest.importorskip("duckdb")
+    from etl_framework.reconciliation.backends.duckdb_backend import DuckDBBackend
+
+    n = 110_000
+    src = pd.DataFrame({"id": list(range(n)), "c0": ["a"] * n, "c1": ["x"] * n})
+    tgt = pd.DataFrame({"id": list(range(n)), "c0": ["b"] * n, "c1": ["y"] * n})
+
+    real_con = duckdb.connect()
+    try:
+        real_con.register("_src", src.assign(__atom_in_src__=True))
+        real_con.register("_tgt", tgt.assign(__atom_in_tgt__=True))
+        spy = _SqlSpyConnection(real_con)
+        backend = DuckDBBackend(key_columns=["id"], mismatch_row_limit=100)
+        result = backend.compare_relations(
+            spy,
+            "_src",
+            "_tgt",
+            source_columns=list(src.columns),
+            target_columns=list(tgt.columns),
+            src_marker="__atom_in_src__",
+            tgt_marker="__atom_in_tgt__",
+            kinds={c: "other" for c in src.columns},
+        )
+    finally:
+        real_con.close()
+
+    assert result.value_mismatch_count == 2 * n
+    assert len(result.mismatches) == 100
+    assert not any("CREATE OR REPLACE TEMP TABLE __atom_diffs__" in sql for sql in spy.executed)
+
+
+def test_rule_backend_materializes_diff_table_for_multi_column_and_samples():
+    duckdb = pytest.importorskip("duckdb")
+    from etl_framework.reconciliation.pass_rules import ActiveRule, ActiveRules, PassRuleDefinition
+    from etl_framework.reconciliation.rule_backend import RuleBackend
+
+    cols = {f"c{i}": [f"v{i}_{r}" for r in range(20)] for i in range(6)}
+    src = pd.DataFrame({"id": list(range(20)), **cols})
+    tgt = src.copy()
+    for i in range(5):
+        tgt.loc[i, f"c{i}"] = "masked"
+    tgt.loc[10, "c5"] = "real_diff"
+
+    rules = ActiveRules((
+        ActiveRule("MaskC0", PassRuleDefinition.model_validate({"scope": "value", "columns": ["c0"], "check": {"type": "always"}})),
+        ActiveRule("MaskC1", PassRuleDefinition.model_validate({"scope": "value", "columns": ["c1"], "check": {"type": "always"}})),
+    ))
+
+    real_con = duckdb.connect()
+    try:
+        real_con.register("_src", src.assign(__atom_in_src__=True))
+        real_con.register("_tgt", tgt.assign(__atom_in_tgt__=True))
+        spy = _SqlSpyConnection(real_con)
+        backend = RuleBackend(["id"], rules, null_safe_keys=True, mismatch_row_limit=100)
+        result = backend.compare_relations(
+            spy,
+            "_src",
+            "_tgt",
+            source_columns=list(src.columns),
+            target_columns=list(tgt.columns),
+            src_marker="__atom_in_src__",
+            tgt_marker="__atom_in_tgt__",
+            kinds={c: "other" for c in src.columns},
+        )
+    finally:
+        real_con.close()
+
+    assert result.value_mismatch_count == 4
+    assert result.mismatch_summary["pass_rules"]["total_passed"] == 2
+    assert len(result.mismatch_summary["pass_rules"]["rules"][0]["samples"]) == 1
+    assert len(result.mismatch_summary["pass_rules"]["rules"][1]["samples"]) == 1
+    join_queries = [sql for sql in spy.executed if "FULL OUTER JOIN" in sql]
+    assert len(join_queries) <= 2
+
+

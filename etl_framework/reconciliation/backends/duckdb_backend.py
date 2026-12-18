@@ -15,6 +15,8 @@ from etl_framework.reconciliation.compare_utils import build_mismatch_summary
 from etl_framework.reconciliation.models import MismatchRecord
 
 HUGE_INTEGERS = ("HUGEINT", "UHUGEINT")
+_DIFF_TABLE = "__atom_diffs__"
+_HIGH_DIFF_MIN_ROWS = 100_000
 
 
 def physical_names(columns: list) -> dict[str, str]:
@@ -253,6 +255,26 @@ class DuckDBBackend:
         }
         return matched_count, mit_count, mis_count, value_count, value_counts_by_column
 
+    def _should_materialize(
+        self,
+        mit_count: int,
+        mis_count: int,
+        value_counts_by_column: dict[str, int],
+        *,
+        extra_queries: int = 0,
+        extra_rows: int = 0,
+    ) -> bool:
+        if extra_queries == 0 and mit_count >= self._mismatch_row_limit:
+            return False
+        diff_cols = sum(1 for count in value_counts_by_column.values() if count > 0)
+        queries_needed = (1 if mit_count > 0 else 0) + (1 if mis_count > 0 else 0) + diff_cols + extra_queries
+        if queries_needed <= 1:
+            return False
+        total_rows = mit_count + mis_count + sum(value_counts_by_column.values()) + extra_rows
+        if self._mismatch_row_limit < 1_000_000_000 and total_rows > max(self._mismatch_row_limit * 10, _HIGH_DIFF_MIN_ROWS):
+            return False
+        return True
+
     def _fetch_mismatch_records(
         self,
         con,
@@ -267,60 +289,96 @@ class DuckDBBackend:
         value_counts_by_column: dict[str, int] | None = None,
     ) -> list[MismatchRecord]:
         mismatches: list[MismatchRecord] = []
-        if mit_count is None or mit_count > 0:
-            self._append_missing_records(
-                con,
-                join_sql,
-                key_aliases,
-                "__in_src__ AND NOT __in_tgt__",
-                "missing_in_target",
-                "present",
-                "missing",
-                mismatches,
-            )
-        if mis_count is None or mis_count > 0:
-            self._append_missing_records(
-                con,
-                join_sql,
-                key_aliases,
-                "NOT __in_src__ AND __in_tgt__",
-                "missing_in_source",
-                "missing",
-                "present",
-                mismatches,
-            )
-        if len(mismatches) >= self._mismatch_row_limit or value_mismatch_count == 0:
+        if mit_count is not None and (mit_count or 0) == 0 and (mis_count or 0) == 0 and value_mismatch_count == 0:
             return mismatches
 
-        key_select = ", ".join(self._q(alias) for alias in key_aliases)
-        key_count = len(key_aliases)
-        for col, src_alias, tgt_alias in value_specs:
-            remaining = self._mismatch_row_limit - len(mismatches)
-            if remaining <= 0:
-                break
-            if value_counts_by_column is not None and not value_counts_by_column.get(str(col), 0):
-                continue
-            condition = self._mismatch_condition(src_alias, tgt_alias, kinds.get(str(col), "other"), col)
-            sql = f"""
-                WITH joined AS ({join_sql})
-                SELECT {key_select}, {self._q(src_alias)}, {self._q(tgt_alias)}
-                FROM joined
-                WHERE __in_src__ AND __in_tgt__ AND {condition}
-                LIMIT {remaining}
-            """
-            for row in self._rows(con, sql):
-                source_value, target_value = row[key_count], row[key_count + 1]
-                delta, relative_delta = _deltas(source_value, target_value)
-                mismatches.append(MismatchRecord(
-                    key_values=dict(zip(self._key_columns, row[:key_count])),
-                    column_name=col,
-                    source_value=source_value,
-                    target_value=target_value,
-                    mismatch_type="value_diff",
-                    delta=delta,
-                    relative_delta=relative_delta,
-                ))
-        return mismatches
+        materialize = (
+            mit_count is not None
+            and mis_count is not None
+            and value_counts_by_column is not None
+            and self._should_materialize(mit_count, mis_count, value_counts_by_column)
+        )
+        source_rel = _DIFF_TABLE if materialize else None
+        if materialize:
+            predicates: list[str] = []
+            if (mit_count or 0) > 0 or (mis_count or 0) > 0:
+                predicates.append("NOT (__in_src__ AND __in_tgt__)")
+            for col, src_alias, tgt_alias in value_specs:
+                if value_counts_by_column.get(str(col), 0) > 0:
+                    cond = self._mismatch_condition(src_alias, tgt_alias, kinds.get(str(col), "other"), col)
+                    predicates.append(f"(__in_src__ AND __in_tgt__ AND {cond})")
+            con.execute(
+                f"CREATE OR REPLACE TEMP TABLE {_DIFF_TABLE} AS "
+                f"WITH joined AS ({join_sql}) SELECT * FROM joined WHERE {' OR '.join(predicates)}"
+            )
+        try:
+            if mit_count is None or mit_count > 0:
+                self._append_missing_records(
+                    con,
+                    join_sql,
+                    key_aliases,
+                    "__in_src__ AND NOT __in_tgt__",
+                    "missing_in_target",
+                    "present",
+                    "missing",
+                    mismatches,
+                    source_rel=source_rel,
+                )
+            if mis_count is None or mis_count > 0:
+                self._append_missing_records(
+                    con,
+                    join_sql,
+                    key_aliases,
+                    "NOT __in_src__ AND __in_tgt__",
+                    "missing_in_source",
+                    "missing",
+                    "present",
+                    mismatches,
+                    source_rel=source_rel,
+                )
+            if len(mismatches) >= self._mismatch_row_limit or value_mismatch_count == 0:
+                return mismatches
+
+            key_select = ", ".join(self._q(alias) for alias in key_aliases)
+            key_count = len(key_aliases)
+            for col, src_alias, tgt_alias in value_specs:
+                remaining = self._mismatch_row_limit - len(mismatches)
+                if remaining <= 0:
+                    break
+                if value_counts_by_column is not None and not value_counts_by_column.get(str(col), 0):
+                    continue
+                condition = self._mismatch_condition(src_alias, tgt_alias, kinds.get(str(col), "other"), col)
+                if source_rel:
+                    sql = f"""
+                        SELECT {key_select}, {self._q(src_alias)}, {self._q(tgt_alias)}
+                        FROM {source_rel}
+                        WHERE __in_src__ AND __in_tgt__ AND {condition}
+                        LIMIT {remaining}
+                    """
+                else:
+                    sql = f"""
+                        WITH joined AS ({join_sql})
+                        SELECT {key_select}, {self._q(src_alias)}, {self._q(tgt_alias)}
+                        FROM joined
+                        WHERE __in_src__ AND __in_tgt__ AND {condition}
+                        LIMIT {remaining}
+                    """
+                for row in self._rows(con, sql):
+                    source_value, target_value = row[key_count], row[key_count + 1]
+                    delta, relative_delta = _deltas(source_value, target_value)
+                    mismatches.append(MismatchRecord(
+                        key_values=dict(zip(self._key_columns, row[:key_count])),
+                        column_name=col,
+                        source_value=source_value,
+                        target_value=target_value,
+                        mismatch_type="value_diff",
+                        delta=delta,
+                        relative_delta=relative_delta,
+                    ))
+            return mismatches
+        finally:
+            if materialize:
+                con.execute(f"DROP TABLE IF EXISTS {_DIFF_TABLE}")
 
     def _append_missing_records(
         self,
@@ -332,18 +390,28 @@ class DuckDBBackend:
         source_value: str,
         target_value: str,
         mismatches: list[MismatchRecord],
+        *,
+        source_rel: str | None = None,
     ) -> None:
         remaining = self._mismatch_row_limit - len(mismatches)
         if remaining <= 0:
             return
         key_select = ", ".join(self._q(alias) for alias in key_aliases)
-        sql = f"""
-            WITH joined AS ({join_sql})
-            SELECT {key_select}
-            FROM joined
-            WHERE {condition}
-            LIMIT {remaining}
-        """
+        if source_rel:
+            sql = f"""
+                SELECT {key_select}
+                FROM {source_rel}
+                WHERE {condition}
+                LIMIT {remaining}
+            """
+        else:
+            sql = f"""
+                WITH joined AS ({join_sql})
+                SELECT {key_select}
+                FROM joined
+                WHERE {condition}
+                LIMIT {remaining}
+            """
         for row in self._rows(con, sql):
             mismatches.append(MismatchRecord(
                 key_values=dict(zip(self._key_columns, row)),
