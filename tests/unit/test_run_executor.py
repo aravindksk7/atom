@@ -1,3 +1,4 @@
+import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
@@ -718,3 +719,120 @@ def test_full_profile_backend_unwrapped():
     )
     backend = executor._build_backend(make_job_definition())
     assert not isinstance(backend, SamplingBackend)
+
+
+def _run_one(db, run_id: str, job: dict, settings: RunSettings, snapshot: dict | None = None):
+    RunRepository(db).create_run(run_id, "dev", "prod", {})
+    JobRepository(db).create(job)
+    RunExecutor(
+        db=db, run_id=run_id, source_env="dev", target_env="prod",
+        job_sequence=[job["name"]], run_settings=settings, config_snapshot=snapshot,
+    ).execute()
+    return RunRepository(db).get_run(run_id)
+
+
+def test_slow_job_with_differences_fails_the_run_and_the_pipeline_gate():
+    from etl_framework.cli.app import EXIT_FAILED, _gate_exit_code
+
+    run = _run_one(
+        _session(), "run-slow-failed",
+        _make_job("slow_wrong", [{"id": 1, "amount": 10.0}], [{"id": 1, "amount": 11.0}]),
+        RunSettings(max_duration_seconds=0.000000001, metrics_enabled=False),
+    )
+    assert (run.status, run.failed, run.slow) == ("FAILED", 1, 0)
+    assert run.results[0].status == "FAILED"
+    status = {"status": run.status, "failed": run.failed, "error": run.error}
+    assert _gate_exit_code(status) == EXIT_FAILED
+
+
+# ── Health gate ────────────────────────────────────────────────────────────
+
+_GATE_ON = {"health_check": True, "use_live_connections": True, "metrics_enabled": False}
+_GATE_SNAPSHOT = {
+    "source_credentials": {"name": "dev", "db_host": "src-host", "db_password": "src-secret"},
+    "target_credentials": {"name": "prod", "db_host": "tgt-host", "db_password": "tgt-secret"},
+}
+
+
+@pytest.fixture
+def gate_databases(monkeypatch, tmp_path):
+    """Give each host its own SQLite file; hosts named in ``down`` cannot open."""
+    from sqlalchemy import create_engine as sa_create_engine
+
+    from etl_framework.db.engine import DBEngine
+
+    down: set[str] = set()
+    opened: list[str] = []
+
+    def build(env):
+        opened.append(env.db_host)
+        folder = tmp_path / "missing" if env.db_host in down else tmp_path
+        path = folder / f"{env.db_host}.db"
+        if env.db_host not in down:
+            with sa_create_engine(f"sqlite:///{path.as_posix()}").begin() as conn:
+                conn.exec_driver_sql("CREATE TABLE IF NOT EXISTS orders (id INTEGER, amount REAL)")
+                conn.exec_driver_sql("DELETE FROM orders")
+                conn.exec_driver_sql("INSERT INTO orders VALUES (1, 10.0)")
+        return DBEngine(env, _engine=sa_create_engine(f"sqlite:///{path.as_posix()}"))
+
+    monkeypatch.setattr("api.services.run_executor.DBEngine", build)
+    return down, opened
+
+
+def _db_job(name="orders", **changes):
+    return {**_make_job(name, None, None), "query": "SELECT * FROM orders", "params": {}, **changes}
+
+
+def test_health_gate_lets_the_run_start_when_both_databases_open(gate_databases):
+    run = _run_one(_session(), "gate-ok", _db_job(), RunSettings(**_GATE_ON), _GATE_SNAPSHOT)
+    assert (run.status, run.passed) == ("PASSED", 1)
+
+
+@pytest.mark.parametrize("side,host", [("source (dev)", "src-host"), ("target (prod)", "tgt-host")])
+def test_health_gate_stops_the_run_when_a_database_is_down(gate_databases, side, host):
+    down, opened = gate_databases
+    down.add(host)
+    run = _run_one(_session(), "gate-down", _db_job(), RunSettings(**_GATE_ON), _GATE_SNAPSHOT)
+    assert run.status == "ERROR"
+    assert [r.query_name for r in run.results] == ["<run>"]
+    message = run.results[0].error_message
+    assert message.startswith(f"Health check failed: {side}: ")
+    assert "unable to open database file" in message
+    assert sorted(opened) == ["src-host", "tgt-host"]  # the gate only; no job ran
+
+
+def test_health_gate_reports_unusable_settings_without_showing_secrets(gate_databases):
+    """The job itself would fall back to sample rows here and pass."""
+    snapshot = {
+        "source_credentials": {"name": "dev", "db_password": "src-secret"},
+        "target_credentials": _GATE_SNAPSHOT["target_credentials"],
+    }
+    run = _run_one(_session(), "gate-bad", _db_job(), RunSettings(**_GATE_ON), snapshot)
+    assert run.status == "ERROR"
+    message = run.results[0].error_message
+    assert message == "Health check failed: source (dev): db_host: Field required"
+
+
+def test_health_gate_ignores_databases_no_job_uses(gate_databases):
+    import base64
+
+    down, opened = gate_databases
+    down.update({"src-host", "tgt-host"})
+    rows = base64.b64encode(b"id,amount\n1,10\n").decode("ascii")
+    job = _db_job("file_orders", params={
+        "source_mode": "files",
+        "source_file_content_b64": rows, "source_file_name": "a.csv",
+        "target_file_content_b64": rows, "target_file_name": "b.csv",
+    })
+    run = _run_one(_session(), "gate-files", job, RunSettings(**_GATE_ON), _GATE_SNAPSHOT)
+    assert run.status == "PASSED"
+    assert opened == []
+
+
+def test_health_gate_opens_nothing_when_live_connections_are_off(gate_databases):
+    down, opened = gate_databases
+    down.update({"src-host", "tgt-host"})
+    settings = RunSettings(**{**_GATE_ON, "use_live_connections": False})
+    run = _run_one(_session(), "gate-sample", _db_job(), settings, _GATE_SNAPSHOT)
+    assert run.status == "PASSED"
+    assert opened == []

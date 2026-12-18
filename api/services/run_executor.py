@@ -15,6 +15,7 @@ from typing import Any, Callable, TYPE_CHECKING
 
 import pandas as pd
 from fastapi import HTTPException
+from pydantic import ValidationError
 from sqlalchemy.orm import Session, sessionmaker
 
 from api.schemas import JobDefinition, RunSettings, SequenceStep, StepCondition
@@ -53,7 +54,7 @@ from etl_framework.reconciliation.segments import (
 from etl_framework.repository.models import TestResult
 from etl_framework.repository.repository import ConfigRepository, JobRepository, RunRepository, RunStepRepository, SettingsRepository
 from etl_framework.sap_bo.parameters import build_parameter_answers
-from etl_framework.runner.health import HealthChecker
+from etl_framework.runner.health import HealthChecker, HealthCheckResult
 from etl_framework.runner.state import TestCaseState, TestStatus
 from etl_framework.runner.test_runner import TestRunner
 from etl_framework.reporting.metrics import MetricsWriter
@@ -69,6 +70,10 @@ HOLD_TIMEOUT_SECONDS = float(os.environ.get("HOLD_TIMEOUT_SECONDS", "86400"))
 BO_REPORT_SAMPLE_ROW_LIMIT = int(os.environ.get("BO_REPORT_SAMPLE_ROW_LIMIT", "20"))
 FILE_SOURCE_QUERY = "__file_source__"
 _MISSING_METRIC = object()
+# Job types that query the run's source/target databases (see _build_engines).
+_RUN_DATABASE_JOB_TYPES = frozenset({
+    "reconciliation", "health_check", "freshness", "profile", "schema_snapshot",
+})
 
 
 def _safe_path_component(value: str) -> str:
@@ -167,7 +172,7 @@ class SQLAlchemyQueryEngine:
         return self._db.iter_query_batches(query, params, batch_size=batch_size)
 
     def connect(self):
-        return self
+        return self._db.connect()
 
     def __enter__(self):
         return self
@@ -313,8 +318,8 @@ class RunExecutor:
             )
 
             try:
-                self._apply_health_gate()
                 jobs_index = self._build_jobs_index()
+                self._apply_health_gate(jobs_index)
                 self._validate_dependencies(jobs_index)
                 step_repo = RunStepRepository(self._db)
                 if not step_repo.list_steps(self._run_id):
@@ -550,20 +555,47 @@ class RunExecutor:
                 f"not run after it. Add the dependency so '{dep}' runs first."
             )
 
-    def _apply_health_gate(self) -> None:
-        if not self._settings.health_check:
+    def _apply_health_gate(self, jobs_index: dict[str, JobDefinition]) -> None:
+        """Open both databases before the first job, when a job will query them."""
+        if not self._settings.health_check or not self._settings.use_live_connections:
+            return
+        jobs = [jobs_index[step.job_name] for step in self._dag_steps if step.job_name in jobs_index]
+        if not any(self._uses_run_databases(job) for job in jobs):
             return
         with span("api.run_executor.health_gate", {"run_id": self._run_id}):
             health = HealthChecker()
-            source = DataFrameQueryEngine(self._source_env, {"__default__": pd.DataFrame()})
-            target = DataFrameQueryEngine(self._target_env, {"__default__": pd.DataFrame()})
             results = [
-                health.check_db(self._source_env, source),
-                health.check_db(self._target_env, target),
+                self._check_run_database(health, f"source ({self._source_env})", "source_credentials"),
+                self._check_run_database(health, f"target ({self._target_env})", "target_credentials"),
             ]
             if not health.all_healthy(results):
                 messages = "; ".join(f"{r.component}: {r.message}" for r in results if not r.healthy)
                 raise RuntimeError(f"Health check failed: {messages}")
+
+    def _uses_run_databases(self, job: JobDefinition) -> bool:
+        return (
+            job.job_type in _RUN_DATABASE_JOB_TYPES
+            and job.params.get("source_mode") not in ("files", "multi_file", "bo_live")
+            and not self._uses_file_sources(job)
+        )
+
+    def _check_run_database(self, health: HealthChecker, label: str, credentials_key: str) -> HealthCheckResult:
+        # Not _build_engines: it swallows unusable settings and falls back to
+        # sample rows, which is what this gate has to catch.
+        try:
+            credentials = dict(self._config_snapshot.get(credentials_key) or {})
+            engine = DBEngine(EnvironmentConfig.model_validate(credentials))
+        except ValidationError as exc:
+            # str(exc) would quote the input, password included.
+            first = exc.errors()[0]
+            field = ".".join(str(part) for part in first["loc"]) or "settings"
+            return HealthCheckResult(label, False, f"{field}: {first['msg']}")
+        except Exception as exc:
+            return HealthCheckResult(label, False, str(exc))
+        try:
+            return health.check_db(label, engine)
+        finally:
+            engine.dispose()
 
     def _job_to_definition(self, job) -> JobDefinition:
         params = dict(job.params or {})

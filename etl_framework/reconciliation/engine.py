@@ -780,7 +780,10 @@ class ReconciliationEngine:
         max_duration_seconds: float | None,
     ) -> ReconciliationResult:
         if max_duration_seconds and result.duration_seconds > max_duration_seconds:
-            result = dataclasses.replace(result, status=TestStatus.SLOW)
+            # SLOW counts as a success for gates and dependent steps, so it may
+            # only replace PASSED. A slow job with differences stays FAILED.
+            if result.status == TestStatus.PASSED:
+                result = dataclasses.replace(result, status=TestStatus.SLOW)
             logger.warning(
                 "Reconciliation '%s' took %.1fs, exceeding SLO of %.1fs",
                 result.query_name, result.duration_seconds, max_duration_seconds,
