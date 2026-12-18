@@ -152,6 +152,18 @@ def _validate_aws_glue_job_run(params: dict[str, Any], issues: list[ValidationIs
             issues.append(ValidationIssue("params.poll_interval_seconds", "poll_interval_seconds must be a positive number"))
 
 
+def _validate_metric_assertions(params: dict[str, Any], issues: list[ValidationIssue]) -> None:
+    if "metric_assertions" not in params:
+        return
+    metric_assertions = params.get("metric_assertions")
+    if not isinstance(metric_assertions, dict):
+        issues.append(ValidationIssue("params.metric_assertions", "metric_assertions must be an object"))
+        return
+    for path, raw_assertion in metric_assertions.items():
+        for error in validate_assertion(path, raw_assertion):
+            issues.append(ValidationIssue(f"params.metric_assertions.{path}", error))
+
+
 def _validate_aws_athena_query(params: dict[str, Any], issues: list[ValidationIssue]) -> None:
     if not _has_config_ref(params):
         issues.append(ValidationIssue("params.config_id", "Athena jobs require 'config_id' or 'config' in params"))
@@ -172,14 +184,40 @@ def _validate_aws_athena_query(params: dict[str, Any], issues: list[ValidationIs
         issues.append(ValidationIssue("params.min_rows", "min_rows must be less than or equal to max_rows_assert"))
     if params.get("expected_status") not in (None, "SUCCEEDED", "FAILED", "CANCELLED"):
         issues.append(ValidationIssue("params.expected_status", "expected_status must be SUCCEEDED, FAILED, or CANCELLED"))
-    if "metric_assertions" in params:
-        metric_assertions = params.get("metric_assertions")
-        if not isinstance(metric_assertions, dict):
-            issues.append(ValidationIssue("params.metric_assertions", "metric_assertions must be an object"))
-        else:
-            for path, raw_assertion in metric_assertions.items():
-                for error in validate_assertion(path, raw_assertion):
-                    issues.append(ValidationIssue(f"params.metric_assertions.{path}", error))
+    _validate_metric_assertions(params, issues)
+
+
+def _validate_bigquery_query(params: dict[str, Any], issues: list[ValidationIssue]) -> None:
+    from etl_framework.db.sql_utils import is_read_only_sql
+    from etl_framework.gcp.bigquery import validate_maximum_bytes_billed
+
+    if not _has_config_ref(params):
+        issues.append(ValidationIssue("params.config_id", "BigQuery jobs require 'config_id' or 'config' in params"))
+    query = params.get("query")
+    if not query:
+        issues.append(ValidationIssue("params.query", "BigQuery jobs require 'query' in params"))
+    elif not is_read_only_sql(str(query)):
+        issues.append(ValidationIssue("params.query", "BigQuery query must be a single read-only SELECT or WITH query"))
+    min_rows = _non_negative_int(params, "min_rows", issues)
+    max_rows_assert = _non_negative_int(params, "max_rows_assert", issues)
+    _non_negative_int(params, "max_rows", issues)
+    if min_rows is not None and max_rows_assert is not None and min_rows > max_rows_assert:
+        issues.append(ValidationIssue("params.min_rows", "min_rows must be less than or equal to max_rows_assert"))
+    if "maximum_bytes_billed" in params and params.get("maximum_bytes_billed") not in (None, ""):
+        try:
+            validate_maximum_bytes_billed(params["maximum_bytes_billed"])
+        except ValueError as exc:
+            issues.append(ValidationIssue("params.maximum_bytes_billed", str(exc)))
+    if "timeout_seconds" in params and params.get("timeout_seconds") not in (None, ""):
+        raw_timeout = params["timeout_seconds"]
+        try:
+            if isinstance(raw_timeout, bool) or float(raw_timeout) <= 0:
+                issues.append(ValidationIssue("params.timeout_seconds", "timeout_seconds must be a positive number"))
+        except (TypeError, ValueError):
+            issues.append(ValidationIssue("params.timeout_seconds", "timeout_seconds must be a positive number"))
+    if params.get("expected_status") not in (None, "SUCCEEDED", "FAILED"):
+        issues.append(ValidationIssue("params.expected_status", "expected_status must be SUCCEEDED or FAILED"))
+    _validate_metric_assertions(params, issues)
 
 
 AIRFLOW_TASK_STATES = {"success", "failed", "skipped", "upstream_failed", "running", "queued"}
@@ -285,6 +323,8 @@ def validate_job_definition(job: Any) -> list[ValidationIssue]:
         _validate_aws_glue_job_run(params, issues)
     elif job_type == "aws_athena_query":
         _validate_aws_athena_query(params, issues)
+    elif job_type == "bigquery_query":
+        _validate_bigquery_query(params, issues)
     elif job_type == "airflow_dag_run":
         _validate_airflow_dag_run(params, issues)
     elif job_type == "file_watcher":

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import HTTPException
 
 from etl_framework.config.models import EnvironmentConfig
@@ -10,7 +12,7 @@ from etl_framework.repository.repository import ConfigRepository
 
 
 class GcpRuntime:
-    """Resolve saved GCP configs into EnvironmentConfig, GcpConfig, and GcsClient."""
+    """Resolve saved GCP configs into EnvironmentConfig, GcpConfig, GcsClient, and BigQuery clients."""
 
     def __init__(self, config_repo: ConfigRepository) -> None:
         self._config_repo = config_repo
@@ -41,3 +43,19 @@ class GcpRuntime:
         cfg = self.config(ref)
         creds = build_credentials(cfg, endpoint_url=cfg.storage_endpoint_url)
         return GcsClient(creds, project=cfg.project, endpoint_url=cfg.storage_endpoint_url)
+
+    def bigquery_client(self, ref: int | str) -> Any:
+        from google.cloud import bigquery
+
+        cfg = self.config(ref)
+        creds = build_credentials(cfg, endpoint_url=cfg.bigquery_endpoint_url)
+        project = cfg.project or getattr(creds, "project_id", None) or None
+        kwargs: dict[str, Any] = {
+            "project": project,
+            "credentials": creds,
+        }
+        if cfg.location:
+            kwargs["location"] = cfg.location
+        if cfg.bigquery_endpoint_url:
+            kwargs["client_options"] = {"api_endpoint": cfg.bigquery_endpoint_url}
+        return bigquery.Client(**kwargs)

@@ -45,6 +45,7 @@ _JOB_FAMILIES = {
     "airflow_dag_run": "orchestration",
     "aws_glue_job_run": "orchestration",
     "aws_athena_query": "orchestration",
+    "bigquery_query": "orchestration",
     "freshness": "quality",
     "schema_snapshot": "quality",
     "profile": "quality",

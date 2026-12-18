@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import math
 import time
 from datetime import datetime
 from typing import Any
@@ -8,6 +10,7 @@ from pydantic import BaseModel
 
 from api.services.aws_athena_runtime import AwsAthenaRuntime
 from etl_framework.repository.repository import ConfigRepository
+from etl_framework.utils.serialization import json_safe
 
 TERMINAL_STATES = {"SUCCEEDED", "FAILED", "CANCELLED"}
 
@@ -45,10 +48,14 @@ class AthenaQueryFailedError(RuntimeError):
         self.status = status
 
 
-def compute_dq_metrics(rows: list[dict[str, str | None]]) -> dict[str, Any]:
+def _distinct_key(value: Any) -> str:
+    return json.dumps(json_safe(value), sort_keys=True, allow_nan=False)
+
+
+def compute_dq_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
     columns = list(rows[0].keys()) if rows else []
     null_counts = {col: 0 for col in columns}
-    distinct_values = {col: set() for col in columns}
+    distinct_values: dict[str, set[str]] = {col: set() for col in columns}
     numeric_values: dict[str, list[float]] = {col: [] for col in columns}
     non_numeric = set()
     for row in rows:
@@ -57,11 +64,19 @@ def compute_dq_metrics(rows: list[dict[str, str | None]]) -> dict[str, Any]:
             if value is None or value == "":
                 null_counts[col] += 1
                 continue
-            distinct_values[col].add(value)
-            try:
-                numeric_values[col].append(float(value))
-            except ValueError:
+            distinct_values[col].add(_distinct_key(value))
+            if isinstance(value, bool):
                 non_numeric.add(col)
+                continue
+            try:
+                num = float(value)
+            except (TypeError, ValueError, OverflowError):
+                non_numeric.add(col)
+            else:
+                if math.isfinite(num):
+                    numeric_values[col].append(num)
+                else:
+                    non_numeric.add(col)
     numeric = {
         col: {"min": min(vals), "max": max(vals), "avg": sum(vals) / len(vals)}
         for col, vals in numeric_values.items()

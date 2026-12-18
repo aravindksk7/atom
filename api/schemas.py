@@ -935,6 +935,7 @@ class JobDefinition(BaseModel):
         "freshness", "cross_job_assertion", "schema_snapshot", "profile", "api_reconciliation",
         "bo_job", "ds_job", "s3_row_count", "s3_format_validation", "s3_partition_check",
         "gcs_row_count", "gcs_format_validation", "gcs_partition_check",
+        "bigquery_query",
         "aws_glue_catalog_compare", "aws_glue_job_run", "aws_athena_query", "airflow_dag_run", "compare",
         "file_watcher", "file_transfer",
     ] = "reconciliation"
@@ -1003,6 +1004,11 @@ class JobDefinition(BaseModel):
             for field in ("query", "output_location"):
                 if not self.params.get(field):
                     raise ValueError(f"aws_athena_query jobs require '{field}' in params")
+        elif self.job_type == "bigquery_query":
+            if not (self.params.get("config_id") or self.params.get("config")):
+                raise ValueError("bigquery_query jobs require 'config_id' or 'config' in params")
+            if not self.params.get("query"):
+                raise ValueError("bigquery_query jobs require 'query' in params")
         elif self.job_type == "airflow_dag_run":
             if not (self.params.get("config_id") or self.params.get("config")):
                 raise ValueError("airflow_dag_run jobs require 'config_id' or 'config' in params")
@@ -2198,3 +2204,60 @@ class GlueCatalogCompareOut(BaseModel):
     source: dict[str, Any]
     target: dict[str, Any]
     diff: dict[str, Any]
+
+
+def _reject_bool_int(value: Any) -> Any:
+    if isinstance(value, bool):
+        raise ValueError("must be an integer, not boolean")
+    return value
+
+
+class BigQueryQueryRequest(BaseModel):
+    config_id: int
+    query: NonEmptyStr
+    max_rows: int = Field(default=100, ge=0)
+    maximum_bytes_billed: int | None = Field(default=None, gt=0)
+    timeout_seconds: float = Field(default=300.0, gt=0)
+
+    @field_validator("maximum_bytes_billed", "max_rows", mode="before")
+    @classmethod
+    def _no_bool(cls, v: Any) -> Any:
+        return _reject_bool_int(v)
+
+
+class BigQueryDryRunRequest(BaseModel):
+    config_id: int
+    query: NonEmptyStr
+    maximum_bytes_billed: int | None = Field(default=None, gt=0)
+    timeout_seconds: float = Field(default=300.0, gt=0)
+
+    @field_validator("maximum_bytes_billed", mode="before")
+    @classmethod
+    def _no_bool(cls, v: Any) -> Any:
+        return _reject_bool_int(v)
+
+
+class BigQueryQueryOut(BaseModel):
+    job_id: str | None = None
+    state: str
+    error: str | None = None
+    total_bytes_processed: int | None = None
+    total_bytes_billed: int | None = None
+    cache_hit: bool | None = None
+    columns: list[str] = Field(default_factory=list)
+    rows: list[dict[str, Any]] = Field(default_factory=list)
+    total_rows: int = 0
+    rows_sampled: bool = False
+    dq_metrics: dict[str, Any] = Field(default_factory=dict)
+
+
+class BigQueryDryRunOut(BaseModel):
+    job_id: str | None = None
+    state: str
+    error: str | None = None
+    total_bytes_processed: int | None = None
+    total_bytes_billed: int | None = None
+    cache_hit: bool | None = None
+    columns: list[str] = Field(default_factory=list)
+    rows: list[dict[str, Any]] = Field(default_factory=list)
+    total_rows: int = 0

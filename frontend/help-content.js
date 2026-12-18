@@ -533,7 +533,7 @@
         },
         {
           title: 'Which Job Type When?',
-          text: 'Choose reconciliation for authoritative source-target SQL or file matching, with Input Source set to Multiple Files for folder or object batches; bo_report for SAP BO exports and prompts; compare for a comparison saved from the Compare tab; api_reconciliation for REST datasets; freshness, profile, schema_snapshot and cross_job_assertion to watch data over time; bo_job, ds_job, automic_job and dbt_artifact for work in other tools; file_watcher to gate on arrival; file_transfer to copy files between local, S3, GCS, SFTP/SCP, SMB, and CrushFTP locations; the types created on the AWS tab: s3_row_count, s3_format_validation, s3_partition_check, aws_glue_catalog_compare, aws_glue_job_run, aws_athena_query and airflow_dag_run; and the Cloud Storage job types: gcs_row_count, gcs_format_validation and gcs_partition_check.',
+          text: 'Choose reconciliation for authoritative source-target SQL or file matching, with Input Source set to Multiple Files for folder or object batches; bo_report for SAP BO exports and prompts; compare for a comparison saved from the Compare tab; api_reconciliation for REST datasets; freshness, profile, schema_snapshot and cross_job_assertion to watch data over time; bo_job, ds_job, automic_job and dbt_artifact for work in other tools; file_watcher to gate on arrival; file_transfer to copy files between local, S3, GCS, SFTP/SCP, SMB, and CrushFTP locations; the types created on the AWS tab: s3_row_count, s3_format_validation, s3_partition_check, aws_glue_catalog_compare, aws_glue_job_run, aws_athena_query and airflow_dag_run; and the GCP job types: gcs_row_count, gcs_format_validation, gcs_partition_check and bigquery_query.',
           where: 'Launch -> Job Editor -> Job Type',
           when: 'Choosing the execution engine and required fields for a new job.',
           uiMockup: { title: 'Job type decision matrix', elements: [
@@ -1581,6 +1581,30 @@
               { flag: 'expected_schema', desc: 'Optional column-to-type map.' },
             ],
             sampleOutput: '{"bucket":"raw-data","key":"orders/dt=2026-09-16/part-000.parquet","fmt":"parquet","parsed":true,"schema_ok":true,"missing_columns":[],"extra_columns":[]}',
+          },
+        },
+        {
+          title: 'BigQuery: run a read-only query with billing limits and DQ assertions',
+          text: 'Run bigquery_query jobs or call POST /api/gcp/bigquery/query and POST /api/gcp/bigquery/dry-run against a saved GCP config. Queries always set maximum_bytes_billed (from the job or config default 10 GiB), keep at most max_rows sampled rows while evaluating min_rows and max_rows_assert against total_rows, and compute DQ metrics for metric_assertions. Note: read-only SQL checks reject mutating keywords even when used as identifiers, so SELECT * REPLACE (...) is refused.',
+          where: 'GCP -> BigQuery',
+          when: 'Running read-only validation SQL or dry-run byte estimates on BigQuery tables.',
+          uiMockup: { title: 'BigQuery query', badge: 'Cost guard', elements: [
+            { type: 'select', label: 'Config', value: 'gcp-prod (id 4)' },
+            { type: 'code', label: 'Query', value: 'SELECT id, amount FROM `proj.ds.orders`' },
+            { type: 'input', label: 'Max bytes billed', value: '10737418240' },
+            { type: 'metric', label: 'Total rows', value: '5000' },
+            { type: 'button', label: 'Run query', highlight: true },
+          ] },
+          cli: {
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/gcp/bigquery/query" -d \'{"config_id":4,"query":"SELECT id, amount FROM `proj.ds.orders`","max_rows":100,"maximum_bytes_billed":10737418240}\'',
+            description: 'Exact BigQuery query API (or use /api/gcp/bigquery/dry-run for bytes-processed estimation). Prerequisites: ATOM_API_URL, bearer auth, saved GCP config id 4, and BigQuery job/data viewer access.',
+            params: [
+              { flag: 'config_id', desc: 'Saved GCP config id.' },
+              { flag: 'query', desc: 'Single read-only SELECT or WITH SQL query.' },
+              { flag: 'max_rows', desc: 'Maximum sampled rows kept (DQ metrics sample, total_rows stays exact).' },
+              { flag: 'maximum_bytes_billed', desc: 'Positive byte cap overriding the config default.' },
+            ],
+            sampleOutput: '{"job_id":"bq-1","state":"SUCCEEDED","error":null,"total_bytes_processed":2048,"total_bytes_billed":10485760,"cache_hit":false,"columns":["id","amount"],"rows":[{"id":1,"amount":10.5}],"total_rows":1,"rows_sampled":false,"dq_metrics":{"row_count":1}}',
           },
         },
       ],
