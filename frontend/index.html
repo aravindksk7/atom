@@ -6599,6 +6599,428 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
     </div>
   </div>
 </div></template>
+<template x-if="currentView === 'gcp'"><div>
+  <div class="section-header">
+    <div>
+      <div class="section-title">Google Cloud</div>
+      <div class="section-sub">Ad-hoc checks and tracked jobs against Google Cloud Storage, BigQuery, and Cloud Composer</div>
+    </div>
+  </div>
+
+  <div class="compare-subtabs mb-4">
+    <button type="button" data-testid="gcp-service-storage" @click="gcpService='storage'" :class="gcpService === 'storage' ? 'sub-tab active' : 'sub-tab'">Cloud Storage</button>
+    <button type="button" data-testid="gcp-service-bigquery" @click="gcpService='bigquery'" :class="gcpService === 'bigquery' ? 'sub-tab active' : 'sub-tab'">BigQuery</button>
+    <button type="button" data-testid="gcp-service-composer" @click="gcpService='composer'" :class="gcpService === 'composer' ? 'sub-tab active' : 'sub-tab'">Cloud Composer</button>
+  </div>
+
+  <div class="card mb-4">
+    <label class="field-label" for="a11y-gcp-config">Config</label>
+    <select x-model="gcpConfigId" class="field-input field-select" data-testid="gcp-config-select" id="a11y-gcp-config">
+      <option value="">— Select —</option>
+      <template x-for="cfg in configs" :key="cfg.id">
+        <option :value="cfg.id" x-text="cfg.name"></option>
+      </template>
+    </select>
+  </div>
+
+  <div x-show="gcpService === 'storage'">
+    <div class="card mb-4">
+      <div class="flex items-center justify-between mb-3">
+        <div class="font-semibold text-slate-700">Google Cloud Storage</div>
+        <span class="badge badge-purple">Object Checks</span>
+      </div>
+
+      <div class="grid-2 mb-3">
+        <div>
+          <label class="field-label" for="a11y-gcp-format">Format</label>
+          <select x-model="gcpFmt" class="field-input field-select" data-testid="gcp-fmt-select" id="a11y-gcp-format">
+            <option value="csv">csv</option>
+            <option value="json">json</option>
+            <option value="parquet">parquet</option>
+            <option value="orc">orc</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="grid-2 mb-3">
+        <div>
+          <label class="field-label" for="a11y-gcp-bucket">Bucket</label>
+          <input x-model="gcpBucket" class="field-input" placeholder="my-gcs-bucket" data-testid="gcp-bucket-input" id="a11y-gcp-bucket" />
+        </div>
+        <div>
+          <label class="field-label" for="a11y-gcp-key">Key</label>
+          <input x-model="gcpKey" class="field-input" placeholder="data/part-0.parquet" data-testid="gcp-key-input" id="a11y-gcp-key" />
+        </div>
+      </div>
+
+      <div class="grid-2 mb-3">
+        <div>
+          <label class="field-label" for="a11y-gcp-prefix">Prefix</label>
+          <input x-model="gcpPrefix" class="field-input" placeholder="table/" data-testid="gcp-prefix-input" id="a11y-gcp-prefix" />
+        </div>
+        <div>
+          <label class="field-label" for="a11y-gcp-expected-schema">Expected Schema (JSON, optional)</label>
+          <input x-model="gcpExpectedSchemaRaw" class="field-input" placeholder='{"id":"int64"}' data-testid="gcp-expected-schema-input" id="a11y-gcp-expected-schema" />
+        </div>
+      </div>
+
+      <div class="card mb-3">
+        <div class="font-semibold text-slate-700 mb-2">Create tracked Cloud Storage job</div>
+        <div class="grid-2 mb-3">
+          <div>
+            <label class="field-label" for="a11y-gcp-job-name">Job Name (optional)</label>
+            <input x-model="gcpJobName" class="field-input" placeholder="auto-generated from GCS path" data-testid="gcp-job-name-input" id="a11y-gcp-job-name" />
+          </div>
+          <div>
+            <label class="field-label" for="a11y-gcp-expected-columns">Expected Partition Columns</label>
+            <input x-model="gcpExpectedColumnsRaw" class="field-input" placeholder="dt, region" data-testid="gcp-expected-columns-input" id="a11y-gcp-expected-columns" />
+          </div>
+        </div>
+        <div class="grid-2 mb-3">
+          <div>
+            <label class="field-label" for="a11y-gcp-min-rows">Min Rows</label>
+            <input x-model="gcpMinRows" type="number" min="0" class="field-input" placeholder="0" data-testid="gcp-min-rows-input" id="a11y-gcp-min-rows" />
+          </div>
+          <div>
+            <label class="field-label" for="a11y-gcp-max-rows">Max Rows</label>
+            <input x-model="gcpMaxRows" type="number" min="0" class="field-input" placeholder="1000000" data-testid="gcp-max-rows-input" id="a11y-gcp-max-rows" />
+          </div>
+        </div>
+        <div class="grid-2 mb-3">
+          <div>
+            <label class="field-label" for="a11y-gcp-min-partitions">Min Partitions</label>
+            <input x-model="gcpMinPartitions" type="number" min="0" class="field-input" placeholder="1" data-testid="gcp-min-partitions-input" id="a11y-gcp-min-partitions" />
+          </div>
+        </div>
+        <div class="flex gap-2 flex-wrap mb-2">
+          <button type="button" @click="gcpCreateRowCountJob()" :disabled="gcpLoading || !gcpConfigId || !gcpBucket || !gcpKey" class="btn-secondary" data-testid="gcp-create-row-count-job-btn">Create Row Count Job</button>
+          <button type="button" @click="gcpCreateFormatValidationJob()" :disabled="gcpLoading || !gcpConfigId || !gcpBucket || !gcpKey" class="btn-secondary" data-testid="gcp-create-format-validation-job-btn">Create Format Validation Job</button>
+          <button type="button" @click="gcpCreatePartitionCheckJob()" :disabled="gcpLoading || !gcpConfigId || !gcpBucket || !gcpPrefix" class="btn-secondary" data-testid="gcp-create-partition-check-job-btn">Create Partition Check Job</button>
+        </div>
+        <div x-show="gcpJobError" class="bg-rose-50 border-rose-200 text-rose-700 border rounded-lg p-2 text-sm" data-testid="gcp-job-error" x-text="gcpJobError"></div>
+      </div>
+
+      <div class="flex gap-2 flex-wrap mb-3">
+        <button type="button" @click="gcpRunMetadata()" :disabled="gcpLoading || !gcpConfigId || !gcpBucket || !gcpKey" class="btn-primary" data-testid="gcp-run-metadata-btn">Metadata</button>
+        <button type="button" @click="gcpRunRowCount()" :disabled="gcpLoading || !gcpConfigId || !gcpBucket || !gcpKey" class="btn-primary" data-testid="gcp-run-row-count-btn">Row Count</button>
+        <button type="button" @click="gcpRunPartitions()" :disabled="gcpLoading || !gcpConfigId || !gcpBucket || !gcpPrefix" class="btn-primary" data-testid="gcp-run-partitions-btn">Partitions</button>
+        <button type="button" @click="gcpRunValidateFormat()" :disabled="gcpLoading || !gcpConfigId || !gcpBucket || !gcpKey" class="btn-primary" data-testid="gcp-run-validate-format-btn">Validate Format</button>
+      </div>
+
+      <div x-show="gcpLoading" class="text-muted" data-testid="gcp-loading">Running…</div>
+
+      <template x-if="gcpError">
+        <div class="bg-rose-50 border-rose-200 text-rose-700 border rounded-lg p-2 text-sm mb-3" x-show="gcpError" data-testid="gcp-error">
+          <span x-text="gcpError && gcpError.message"></span>
+          <div x-show="gcpError && gcpError.missing" class="mt-1">Missing: <span x-text="gcpError && (gcpError.missing || []).join(', ')"></span></div>
+          <div x-show="gcpError && gcpError.extra" class="mt-1">Extra: <span x-text="gcpError && (gcpError.extra || []).join(', ')"></span></div>
+          <div x-show="gcpError && gcpError.typeMismatches" class="mt-1">
+            Type mismatches:
+            <template x-for="m in (gcpError && gcpError.typeMismatches) || []" :key="m.column">
+              <span class="inline-block mr-2" x-text="m.column + ': expected ' + m.expected_type + ', actual ' + m.actual_type"></span>
+            </template>
+          </div>
+        </div>
+      </template>
+
+      <div x-show="gcpResult" data-testid="gcp-result">
+        <template x-if="gcpResult && gcpResult.kind === 'metadata'">
+          <div class="overflow-x-auto">
+            <table class="results-table text-sm" aria-label="Google Cloud Storage object metadata">
+              <tbody>
+                <tr><th scope="row">Size (bytes)</th><td x-text="gcpResult.data.size_bytes"></td></tr>
+                <tr><th scope="row">Content type</th><td x-text="gcpResult.data.content_type"></td></tr>
+                <tr><th scope="row">Storage class</th><td x-text="gcpResult.data.storage_class"></td></tr>
+                <tr><th scope="row">ETag</th><td x-text="gcpResult.data.etag"></td></tr>
+                <tr><th scope="row">Last modified</th><td x-text="gcpResult.data.last_modified"></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </template>
+
+        <template x-if="gcpResult && gcpResult.kind === 'row_count'">
+          <div class="flex items-center gap-2 text-sm">
+            <span>Rows: <strong x-text="gcpResult.data.row_count"></strong></span>
+            <span class="badge badge-blue" x-text="gcpResult.data.engine"></span>
+          </div>
+        </template>
+
+        <template x-if="gcpResult && gcpResult.kind === 'partitions' && !gcpResult.data.entries.length">
+          <div class="text-muted" data-testid="gcp-partitions-empty-state">No partitions found.</div>
+        </template>
+
+        <template x-if="gcpResult && gcpResult.kind === 'partitions' && gcpResult.data.entries.length">
+          <div class="overflow-x-auto">
+            <table class="results-table text-xs" aria-label="Google Cloud Storage partitions">
+              <thead>
+                <tr>
+                  <template x-for="col in gcpResult.data.columns" :key="col">
+                    <th x-text="col" scope="col"></th>
+                  </template>
+                  <th scope="col">objects</th>
+                </tr>
+              </thead>
+              <tbody>
+                <template x-for="(e, gcpPartIdx) in gcpResult.data.entries" :key="gcpPartIdx">
+                  <tr>
+                    <template x-for="col in gcpResult.data.columns" :key="col">
+                      <td x-text="e.values[col]"></td>
+                    </template>
+                    <td x-text="e.object_count"></td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+        </template>
+
+        <template x-if="gcpResult && gcpResult.kind === 'validate_format'">
+          <div class="flex items-center gap-2 text-sm">
+            <span>Parsed: <strong x-text="gcpResult.data.parsed"></strong></span>
+            <span>Schema OK: <strong x-text="gcpResult.data.schema_ok"></strong></span>
+          </div>
+        </template>
+      </div>
+    </div>
+  </div>
+
+  <div x-show="gcpService === 'bigquery'">
+    <div class="card mb-4">
+      <div class="flex items-center justify-between mb-3">
+        <div class="font-semibold text-slate-700">Google BigQuery</div>
+        <span class="badge badge-blue">Query</span>
+      </div>
+
+      <div class="mb-3">
+        <label class="field-label" for="a11y-gcp-bigquery-query">SQL Query</label>
+        <textarea x-model="gcpBigqueryQuery" rows="5" class="field-input" placeholder="SELECT * FROM `project.dataset.table` LIMIT 100" data-testid="gcp-bigquery-query-input" id="a11y-gcp-bigquery-query"></textarea>
+      </div>
+
+      <div class="grid-2 mb-3">
+        <div>
+          <label class="field-label" for="a11y-gcp-bigquery-max-bytes">Max Bytes Billed (optional, 10 GiB default)</label>
+          <input x-model="gcpBigqueryMaxBytesBilled" type="number" min="1" class="field-input" placeholder="10737418240" data-testid="gcp-bigquery-max-bytes-input" id="a11y-gcp-bigquery-max-bytes" />
+        </div>
+        <div>
+          <label class="field-label" for="a11y-gcp-bigquery-timeout">Timeout (seconds)</label>
+          <input x-model="gcpBigqueryTimeoutSeconds" type="number" min="1" step="1" class="field-input" placeholder="300" data-testid="gcp-bigquery-timeout-input" id="a11y-gcp-bigquery-timeout" />
+        </div>
+      </div>
+
+      <div class="grid-2 mb-3">
+        <div>
+          <label class="field-label" for="a11y-gcp-bigquery-max-rows">Max Rows</label>
+          <input x-model="gcpBigqueryMaxRows" type="number" min="0" class="field-input" placeholder="100" data-testid="gcp-bigquery-max-rows-input" id="a11y-gcp-bigquery-max-rows" />
+        </div>
+        <div>
+          <label class="field-label" for="a11y-gcp-bigquery-job-name">Job Name (optional)</label>
+          <input x-model="gcpBigqueryJobName" class="field-input" placeholder="bigquery_query" data-testid="gcp-bigquery-job-name-input" id="a11y-gcp-bigquery-job-name" />
+        </div>
+      </div>
+
+      <div class="grid-2 mb-3">
+        <div>
+          <label class="field-label" for="a11y-gcp-bigquery-min-rows">Min Rows Assertion</label>
+          <input x-model="gcpBigqueryMinRows" type="number" min="0" class="field-input" placeholder="0" data-testid="gcp-bigquery-min-rows-input" id="a11y-gcp-bigquery-min-rows" />
+        </div>
+        <div>
+          <label class="field-label" for="a11y-gcp-bigquery-max-rows-assert">Max Rows Assertion</label>
+          <input x-model="gcpBigqueryMaxRowsAssert" type="number" min="0" class="field-input" placeholder="1000000" data-testid="gcp-bigquery-max-rows-assert-input" id="a11y-gcp-bigquery-max-rows-assert" />
+        </div>
+      </div>
+
+      <div class="mt-4 mb-3">
+        <div class="block text-sm font-medium text-slate-700 mb-2">Metric Assertions</div>
+        <template x-for="(ast, index) in gcpBigqueryMetricAssertions" :key="index">
+          <div class="flex items-center gap-2 mb-2">
+            <input x-model="ast.path" class="field-input w-48" placeholder="metric path e.g. null_counts.id" aria-label="Metric assertion path" data-testid="gcp-bigquery-assertion-path" />
+            <select x-model="ast.operator" class="field-input w-28" aria-label="Metric assertion operator" data-testid="gcp-bigquery-assertion-operator">
+              <option value="==">==</option>
+              <option value="!=">!=</option>
+              <option value=">">&gt;</option>
+              <option value=">=">&gt;=</option>
+              <option value="<">&lt;</option>
+              <option value="<=">&lt;=</option>
+              <option value="between">between</option>
+            </select>
+            <template x-if="ast.operator === 'between'">
+              <div class="flex items-center gap-2">
+                <input x-model="ast.min" type="number" class="field-input w-24" placeholder="min" aria-label="Metric assertion min" data-testid="gcp-bigquery-assertion-min" />
+                <input x-model="ast.max" type="number" class="field-input w-24" placeholder="max" aria-label="Metric assertion max" data-testid="gcp-bigquery-assertion-max" />
+              </div>
+            </template>
+            <template x-if="ast.operator !== 'between'">
+              <input x-model="ast.value" class="field-input w-32" placeholder="value" aria-label="Metric assertion value" data-testid="gcp-bigquery-assertion-value" />
+            </template>
+            <template x-if="ast.operator === '==' || ast.operator === '!='">
+              <input x-model="ast.tolerance" class="field-input w-24" placeholder="tol / %" aria-label="Metric assertion tolerance" data-testid="gcp-bigquery-assertion-tolerance" />
+            </template>
+            <button type="button" @click="gcpBigqueryRemoveAssertion(index)" class="text-rose-500 hover:bg-rose-50 px-2 py-1 rounded" aria-label="Remove metric assertion" data-testid="gcp-bigquery-remove-assertion-btn">&times;</button>
+          </div>
+        </template>
+        <button type="button" @click="gcpBigqueryAddAssertion()" class="text-sm text-blue-600 hover:underline" data-testid="gcp-bigquery-add-assertion-btn">+ Add Metric Assertion</button>
+      </div>
+
+      <div class="flex gap-2 flex-wrap mb-3">
+        <button type="button" @click="gcpBigqueryDryRun()" :disabled="gcpBigqueryLoading || !gcpConfigId || !gcpBigqueryQuery" class="btn-secondary" data-testid="gcp-bigquery-dry-run-btn">Estimate cost</button>
+        <button type="button" @click="gcpBigqueryRunQuery()" :disabled="gcpBigqueryLoading || !gcpConfigId || !gcpBigqueryQuery" class="btn-primary" data-testid="gcp-bigquery-run-query-btn">Run BigQuery Query</button>
+        <button type="button" @click="gcpCreateBigqueryQueryJob()" :disabled="gcpBigqueryLoading || !gcpConfigId || !gcpBigqueryQuery" class="btn-secondary" data-testid="gcp-bigquery-create-job-btn">Create BigQuery Query Job</button>
+      </div>
+
+      <div x-show="gcpBigqueryLoading" class="text-muted mb-3" data-testid="gcp-bigquery-loading">Running…</div>
+      <div x-show="gcpBigqueryError" class="bg-rose-50 border-rose-200 text-rose-700 border rounded-lg p-2 text-sm mb-3" data-testid="gcp-bigquery-error" x-text="gcpBigqueryError"></div>
+
+      <div x-show="gcpBigqueryResult" data-testid="gcp-bigquery-result" class="text-sm">
+        <template x-if="gcpBigqueryResult && gcpBigqueryResult.kind === 'dry_run'">
+          <div data-testid="gcp-bigquery-dry-run-result" class="space-y-1">
+            <div class="flex gap-2 flex-wrap items-center">
+              <span class="badge badge-purple">Dry Run (query not executed)</span>
+              <span>State: <strong x-text="gcpBigqueryResult.state"></strong></span>
+              <span>Estimated bytes processed: <strong x-text="gcpFormatBytes(gcpBigqueryResult.total_bytes_processed)"></strong></span>
+            </div>
+            <div x-show="gcpBigqueryResult.error" class="bg-rose-50 border-rose-200 text-rose-700 border rounded-lg p-2 text-sm mt-2" x-text="gcpBigqueryResult.error"></div>
+          </div>
+        </template>
+
+        <template x-if="gcpBigqueryResult && gcpBigqueryResult.kind === 'query'">
+          <div>
+            <div class="flex gap-3 flex-wrap mb-2">
+              <span>Status: <strong x-text="gcpBigqueryResult.state"></strong></span>
+              <span x-show="gcpBigqueryResult.job_id">Job ID: <strong x-text="gcpBigqueryResult.job_id"></strong></span>
+              <span>Total rows: <strong x-text="gcpBigqueryResult.total_rows"></strong></span>
+              <span>Sampled rows: <strong x-text="gcpBigqueryResult.rows ? gcpBigqueryResult.rows.length : 0"></strong></span>
+              <span x-show="gcpBigqueryResult.total_bytes_processed != null">Bytes processed: <strong x-text="gcpFormatBytes(gcpBigqueryResult.total_bytes_processed)"></strong></span>
+              <span x-show="gcpBigqueryResult.total_bytes_billed != null">Bytes billed: <strong x-text="gcpFormatBytes(gcpBigqueryResult.total_bytes_billed)"></strong></span>
+            </div>
+            <div x-show="gcpBigqueryResult.error" class="bg-rose-50 border-rose-200 text-rose-700 border rounded-lg p-2 text-sm mb-2" x-text="gcpBigqueryResult.error"></div>
+            <template x-if="gcpBigqueryResult.dq_metrics">
+              <pre class="bg-slate-50 rounded-lg p-2 overflow-x-auto mb-2" x-text="JSON.stringify(gcpBigqueryResult.dq_metrics, null, 2)"></pre>
+            </template>
+            <template x-if="gcpBigqueryResult.rows && gcpBigqueryResult.rows.length">
+              <pre class="bg-slate-50 rounded-lg p-2 overflow-x-auto" x-text="JSON.stringify(gcpBigqueryResult.rows.slice(0, 10), null, 2)"></pre>
+            </template>
+          </div>
+        </template>
+      </div>
+    </div>
+  </div>
+
+  <div x-show="gcpService === 'composer'">
+    <div class="card mb-4">
+      <div class="flex items-center justify-between mb-3">
+        <div class="font-semibold text-slate-700">Cloud Composer (Apache Airflow)</div>
+        <span class="badge badge-purple">DAG Run</span>
+      </div>
+
+      <div class="grid-2 mb-3">
+        <div>
+          <label class="field-label" for="a11y-gcp-composer-dag-id">DAG ID</label>
+          <input x-model="gcpComposerDagId" class="field-input" placeholder="composer_orders_daily" data-testid="gcp-composer-dag-input" id="a11y-gcp-composer-dag-id" />
+        </div>
+        <div>
+          <label class="field-label" for="a11y-gcp-composer-job-name">Job Name (optional)</label>
+          <input x-model="gcpComposerJobName" class="field-input" placeholder="auto-generated from DAG ID" data-testid="gcp-composer-job-name-input" id="a11y-gcp-composer-job-name" />
+        </div>
+      </div>
+
+      <div class="grid-2 mb-3">
+        <div>
+          <label class="field-label" for="a11y-gcp-composer-poll-interval">Poll Interval (seconds)</label>
+          <input x-model="gcpComposerPollInterval" type="number" min="0" step="0.5" class="field-input" placeholder="10" data-testid="gcp-composer-poll-interval-input" id="a11y-gcp-composer-poll-interval" />
+        </div>
+        <div>
+          <label class="field-label" for="a11y-gcp-composer-max-attempts">Max Attempts</label>
+          <input x-model="gcpComposerMaxAttempts" type="number" min="1" class="field-input" placeholder="360" data-testid="gcp-composer-max-attempts-input" id="a11y-gcp-composer-max-attempts" />
+        </div>
+      </div>
+
+      <div class="mb-3">
+        <label class="field-label" for="a11y-gcp-composer-conf-json">Config JSON</label>
+        <textarea x-model="gcpComposerConf" rows="3" class="field-input" placeholder="{}" data-testid="gcp-composer-conf-input" id="a11y-gcp-composer-conf-json"></textarea>
+      </div>
+
+      <div class="mb-3">
+        <label class="field-label" for="a11y-gcp-composer-dag-select">Loaded DAGs</label>
+        <select x-model="gcpComposerDagId" class="field-input field-select" data-testid="gcp-composer-dag-select" id="a11y-gcp-composer-dag-select">
+          <option value="" x-text="gcpComposerDags.length ? '— Select a DAG —' : '— No DAGs loaded —'"></option>
+          <template x-for="dag in gcpComposerDags" :key="dag.dag_id">
+            <option :value="dag.dag_id" x-text="dag.dag_id"></option>
+          </template>
+        </select>
+        <p x-show="!gcpComposerDags.length" class="text-xs text-muted mt-1" data-testid="gcp-composer-dags-empty-hint">Click "Load DAGs" to populate this list.</p>
+      </div>
+
+      <div class="mb-3">
+        <label class="field-label" for="a11y-gcp-composer-expected-status">Expected Run Status</label>
+        <select x-model="gcpComposerExpectedStatus" class="field-input field-select" data-testid="gcp-composer-expected-status-select" id="a11y-gcp-composer-expected-status">
+          <option value="success">success</option>
+          <option value="failed">failed</option>
+        </select>
+      </div>
+
+      <div class="mt-4 mb-3">
+        <div class="block text-sm font-medium text-slate-700 mb-2">Task Assertions (optional)</div>
+        <template x-for="(ta, index) in gcpComposerTaskAssertions" :key="index">
+          <div class="flex items-center gap-2 mb-2">
+            <input x-model="ta.task_id" class="field-input w-48" placeholder="task_id e.g. extract" aria-label="Task assertion ID" data-testid="gcp-composer-task-assertion-id" />
+            <select x-model="ta.state" class="field-input w-36" aria-label="Task assertion state" data-testid="gcp-composer-task-assertion-state">
+              <option value="success">success</option>
+              <option value="failed">failed</option>
+              <option value="skipped">skipped</option>
+              <option value="upstream_failed">upstream_failed</option>
+            </select>
+            <button type="button" @click="gcpComposerRemoveTaskAssertion(index)" class="text-rose-500 hover:bg-rose-50 px-2 py-1 rounded" aria-label="Remove task assertion" data-testid="gcp-composer-remove-task-assertion-btn">&times;</button>
+          </div>
+        </template>
+        <button type="button" @click="gcpComposerAddTaskAssertion()" class="text-sm text-blue-600 hover:underline" data-testid="gcp-composer-add-task-assertion-btn">+ Add Task Assertion</button>
+      </div>
+
+      <div class="flex gap-2 flex-wrap mb-3">
+        <button type="button" @click="gcpComposerLoadDags()" :disabled="gcpComposerLoading || !gcpConfigId" class="btn-secondary" data-testid="gcp-composer-load-dags-btn">Load DAGs</button>
+        <button type="button" @click="gcpComposerTriggerDag()" :disabled="gcpComposerLoading || !gcpConfigId || !gcpComposerDagId" class="btn-secondary" data-testid="gcp-composer-trigger-btn">Trigger DAG Run</button>
+        <button type="button" x-show="gcpComposerResult && gcpComposerResult.dag_run_id" @click="gcpComposerRefreshRunStatus()" :disabled="gcpComposerLoading || !gcpConfigId" class="btn-secondary" data-testid="gcp-composer-refresh-status-btn">Refresh Run Status</button>
+        <button type="button" @click="gcpComposerRunDag()" :disabled="gcpComposerLoading || !gcpConfigId || !gcpComposerDagId" class="btn-primary" data-testid="gcp-composer-run-btn">Run DAG to Completion</button>
+        <button type="button" @click="gcpCreateComposerRunJob()" :disabled="gcpComposerLoading || !gcpConfigId || !gcpComposerDagId" class="btn-secondary" data-testid="gcp-composer-create-job-btn">Create Composer Run Job</button>
+      </div>
+
+      <div x-show="gcpComposerLoading" class="text-muted mb-3" data-testid="gcp-composer-loading">Running…</div>
+      <div x-show="gcpComposerError" class="bg-rose-50 border-rose-200 text-rose-700 border rounded-lg p-2 text-sm mb-3" data-testid="gcp-composer-error" x-text="gcpComposerError"></div>
+
+      <div x-show="gcpComposerResult" data-testid="gcp-composer-result" class="text-sm">
+        <div class="flex gap-2 flex-wrap mb-2">
+          <span>State: <strong x-text="gcpComposerResult && gcpComposerResult.state"></strong></span>
+          <span>DAG: <strong x-text="gcpComposerResult && gcpComposerResult.dag_id"></strong></span>
+          <span>DAG Run ID: <strong x-text="gcpComposerResult && gcpComposerResult.dag_run_id"></strong></span>
+        </div>
+        <template x-if="gcpComposerResult && gcpComposerResult.task_instances && gcpComposerResult.task_instances.length">
+          <div class="overflow-x-auto">
+            <table class="results-table text-sm" aria-label="Cloud Composer task instances">
+              <thead>
+                <tr>
+                  <th scope="col">Task</th>
+                  <th scope="col">State</th>
+                  <th scope="col">Duration</th>
+                </tr>
+              </thead>
+              <tbody>
+                <template x-for="ti in gcpComposerResult.task_instances" :key="ti.task_id">
+                  <tr>
+                    <td x-text="ti.task_id"></td>
+                    <td x-text="ti.state"></td>
+                    <td x-text="ti.duration != null ? ti.duration : ''"></td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+        </template>
+        <template x-if="gcpComposerResult && gcpComposerResult.task_instances && !gcpComposerResult.task_instances.length">
+          <div class="text-muted">No task instances.</div>
+        </template>
+      </div>
+    </div>
+  </div>
+</div></template>
 
 
 <!-- ====================================================================
@@ -10940,6 +11362,7 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
     <script src="features/bulk-compare.js"></script>
     <script src="features/legacy-import.js"></script>
     <script src="features/aws.js"></script>
+    <script src="features/gcp.js"></script>
     <script src="features/reports.js"></script>
     <script src="features/differences.js"></script>
     <script src="features/contracts.js"></script>

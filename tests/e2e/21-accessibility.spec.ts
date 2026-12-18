@@ -9,6 +9,7 @@ const tabs = [
   'config',
   'adapters',
   'aws',
+  'gcp',
   'contracts',
   'pass-rules',
   'jobs',

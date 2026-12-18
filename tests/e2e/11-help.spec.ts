@@ -1,21 +1,21 @@
 import { test, expect } from './fixtures';
 
 test.describe('11 help', () => {
-  test('sidebar and content list all 16 sections from window.ETL_HELP', async ({ authedPage }) => {
+  test('sidebar and content list all 17 sections from window.ETL_HELP', async ({ authedPage }) => {
     await authedPage.goto('/');
     await authedPage.locator('[data-testid="nav-tab-help"]').click();
-    await expect.poll(() => authedPage.evaluate(() => (window as any).ETL_HELP?.sections?.length)).toBe(16);
+    await expect.poll(() => authedPage.evaluate(() => (window as any).ETL_HELP?.sections?.length)).toBe(17);
 
     const titles = await authedPage.evaluate(() => (window as any).ETL_HELP.sections.map((section: any) => section.title));
-    await expect(authedPage.locator('.help-nav-item')).toHaveCount(16);
-    await expect(authedPage.locator('.help-section')).toHaveCount(16);
+    await expect(authedPage.locator('.help-nav-item')).toHaveCount(17);
+    await expect(authedPage.locator('.help-section')).toHaveCount(17);
     for (const title of titles) {
       await expect(authedPage.locator('.help-nav-item', { hasText: title })).toBeVisible();
       await expect(authedPage.locator('.help-section-title', { hasText: title })).toBeVisible();
     }
   });
 
-  test('covers all 16 functional domains with UI and executable equivalents', async ({ authedPage }) => {
+  test('covers all 17 functional domains with UI and executable equivalents', async ({ authedPage }) => {
     await authedPage.goto('/?tab=help');
     await expect.poll(() => authedPage.evaluate(() => Boolean((window as any).ETL_HELP?.sections?.length))).toBe(true);
     const coverage = await authedPage.evaluate(() => {
@@ -39,7 +39,7 @@ test.describe('11 help', () => {
 
     expect(coverage.ids).toEqual([
       'primer', 'config-security', 'launch-jobs', 'sequences', 'compare', 'differences',
-      'monitor', 'history', 'contracts', 'aws', 'file-servers', 'pass-rules', 'adapters',
+      'monitor', 'history', 'contracts', 'aws', 'gcp', 'file-servers', 'pass-rules', 'adapters',
       'reports-scheduler', 'cicd-logs', 'comparison-profiles',
     ]);
     expect(coverage.complete).toBe(true);
@@ -364,6 +364,24 @@ test.describe('11 help', () => {
 
     await authedPage.locator('[data-testid="help-search-input"]').fill('location mismatch');
     await expect(authedPage.locator('text=Glue Catalog: compare two tables')).toBeVisible();
+  });
+
+  test('Google Cloud help covers sign-in options, IAM roles, federation, and limits', async ({ authedPage }) => {
+    await authedPage.goto('/?tab=help');
+    await expect(authedPage.locator('text=Google Cloud Tab: Cloud Storage, BigQuery & Composer Reference').first()).toBeVisible();
+
+    const search = authedPage.locator('[data-testid="help-search-input"]');
+    await search.fill('roles/bigquery.jobUser');
+    await expect(authedPage.getByText('Google Cloud sign-in, keyless AWS federation, and IAM roles', { exact: true })).toBeVisible();
+
+    await search.fill('external_account');
+    await expect(authedPage.getByText('Google Cloud sign-in, keyless AWS federation, and IAM roles', { exact: true })).toBeVisible();
+
+    await search.fill('gcp_max_bytes_billed');
+    await expect(authedPage.getByText('BigQuery: estimate cost, run read-only queries, and enforce billing limits', { exact: true })).toBeVisible();
+
+    await search.fill('Cloud Composer');
+    await expect(authedPage.getByText('Cloud Composer and Airflow sign-in options', { exact: true })).toBeVisible();
   });
 
   test('search includes section, CLI, and UI mockup metadata', async ({ authedPage }) => {
