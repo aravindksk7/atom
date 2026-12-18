@@ -154,3 +154,16 @@ def test_matrix_compare_returns_202_and_creates_run(client, monkeypatch):
     assert req.source_a.source_type == "sql"
     assert req.source_b.source_type == "file"
     assert run_id == data["run_id"]
+
+
+def test_glue_source_accepts_dataframe_without_truthiness_error():
+    import pandas as pd
+    from etl_framework.reconciliation.data_sources import extract_data_source
+
+    non_empty = pd.DataFrame({"id": [1, 2], "val": ["a", "b"]})
+    out = extract_data_source({"source_type": "aws_glue", "df": non_empty})
+    assert out.equals(non_empty)
+
+    empty = pd.DataFrame({"id": pd.Series([], dtype="int64")})
+    out_empty = extract_data_source({"source_type": "aws_glue", "df": empty})
+    assert len(out_empty) == 0

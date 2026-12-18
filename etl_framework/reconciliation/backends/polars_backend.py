@@ -50,54 +50,59 @@ class PolarsBackend:
         joined = src.join(tgt, on=self._key_columns, how="full", coalesce=True, suffix="_tgt")
         in_src = pl.col("__in_src__").fill_null(False)
         in_tgt = pl.col("__in_tgt__").fill_null(False)
+        both_sides = in_src & in_tgt
 
-        matched_count, missing_in_target_count, missing_in_source_count = joined.select(
-            (in_src & in_tgt).sum().alias("matched"),
+        col_specs = [
+            (
+                col,
+                col,
+                f"{col}_tgt",
+                both_sides & self._value_mismatch_expr(col, col, f"{col}_tgt", df_source[col], df_target[col]),
+            )
+            for col in value_cols
+            if col in joined.columns and f"{col}_tgt" in joined.columns
+        ]
+
+        count_row = joined.select(
+            both_sides.sum().alias("matched"),
             (in_src & ~in_tgt).sum().alias("missing_in_target"),
             (~in_src & in_tgt).sum().alias("missing_in_source"),
+            *[expr.sum().alias(f"__diff_{idx}") for idx, (_, _, _, expr) in enumerate(col_specs)],
         ).row(0)
+        matched_count, missing_in_target_count, missing_in_source_count = count_row[:3]
+        col_counts = [int(v or 0) for v in count_row[3:]]
 
-        self._append_missing_records(
-            joined,
-            in_src & ~in_tgt,
-            "missing_in_target",
-            "present",
-            "missing",
-            mismatches,
-        )
-        self._append_missing_records(
-            joined,
-            ~in_src & in_tgt,
-            "missing_in_source",
-            "missing",
-            "present",
-            mismatches,
-        )
-
-        value_mismatch_count = 0
-        value_counts_by_column: dict[str, int] = {}
-        key_count = len(self._key_columns)
-        both_sides = in_src & in_tgt
-        for col in value_cols:
-            src_col = col
-            tgt_col = f"{col}_tgt"
-            if src_col not in joined.columns or tgt_col not in joined.columns:
-                continue
-
-            mismatch_expr = both_sides & self._value_mismatch_expr(
-                col,
-                src_col,
-                tgt_col,
-                df_source[col],
-                df_target[col],
+        if missing_in_target_count:
+            self._append_missing_records(
+                joined,
+                in_src & ~in_tgt,
+                "missing_in_target",
+                "present",
+                "missing",
+                mismatches,
             )
-            col_count = int(joined.select(mismatch_expr.sum()).item())
-            value_mismatch_count += col_count
-            if col_count:
-                value_counts_by_column[str(col)] = col_count
+        if missing_in_source_count:
+            self._append_missing_records(
+                joined,
+                ~in_src & in_tgt,
+                "missing_in_source",
+                "missing",
+                "present",
+                mismatches,
+            )
 
+        value_mismatch_count = sum(col_counts)
+        value_counts_by_column = {
+            str(col): count
+            for (col, _, _, _), count in zip(col_specs, col_counts)
+            if count
+        }
+        key_count = len(self._key_columns)
+        for (col, src_col, tgt_col, mismatch_expr), col_count in zip(col_specs, col_counts):
             remaining = self._mismatch_row_limit - len(mismatches)
-            if remaining <= 0 or col_count == 0:
+            if remaining <= 0:
+                break
+            if col_count == 0:
                 continue
             record_cols = self._key_columns + [src_col, tgt_col]
             for row in joined.filter(mismatch_expr).select(record_cols).head(remaining).iter_rows(named=False):

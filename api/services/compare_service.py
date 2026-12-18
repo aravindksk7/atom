@@ -1605,7 +1605,7 @@ class CompareService:
         bucket, _, prefix = rest.partition("/")
         return bucket, prefix
 
-    def _read_glue_table_rows(self, config_id: int, database: str, table: str) -> list[dict[str, Any]]:
+    def _read_glue_table_df(self, config_id: int, database: str, table: str) -> pd.DataFrame:
         from api.services.aws_glue_service import AwsGlueService
         from api.services.aws_s3_runtime import AwsS3Runtime
 
@@ -1619,15 +1619,16 @@ class CompareService:
         raw = client.get_object(bucket, data_key)
         buf = io.BytesIO(raw)
         if fmt == "parquet":
-            df = pd.read_parquet(buf)
+            return pd.read_parquet(buf)
         elif fmt == "orc":
             import pyarrow.orc as orc
-            df = orc.ORCFile(buf).read().to_pandas()
+            return orc.ORCFile(buf).read().to_pandas()
         elif fmt == "json":
-            df = pd.read_json(buf, lines=True)
-        else:
-            df = pd.read_csv(buf)
-        return df.to_dict(orient="records")
+            return pd.read_json(buf, lines=True)
+        return pd.read_csv(buf)
+
+    def _read_glue_table_rows(self, config_id: int, database: str, table: str) -> list[dict[str, Any]]:
+        return self._read_glue_table_df(config_id, database, table).to_dict(orient="records")
 
     def _resolve_source_spec(self, spec: dict[str, Any]) -> dict[str, Any]:
         """Turn a config_id-bearing aws_athena/aws_glue/gcp_bigquery DataSourceSpec
@@ -1742,8 +1743,8 @@ class CompareService:
                     status_code=422,
                     detail="glue_database and glue_table are required on an aws_glue Matrix source",
                 )
-            rows = self._read_glue_table_rows(config_id, database, table)
-            return {**spec, "rows": rows}
+            df = self._read_glue_table_df(config_id, database, table)
+            return {**spec, "df": df}
 
         return spec
 

@@ -74,3 +74,23 @@ def test_empty_dataframe_handled_gracefully():
     result = TypeNormalizer().normalize(df)
     assert list(result.columns) == ["id", "val"]
     assert len(result) == 0
+
+
+def test_normalizer_decimal_nan_and_shallow_copy():
+    df = pd.DataFrame({
+        "qty": np.array([1, 2, 3], dtype=np.int64),
+        "price": pd.Series([Decimal("1.25"), Decimal("NaN"), None], dtype=object),
+        "uid": ["a1b2c3d4-e5f6-7890-abcd-ef1234567890", None, "a1b2c3d4-e5f6-7890-abcd-ef1234567891"],
+        "ts": pd.to_datetime(["2024-01-01 00:00:00", "2024-01-02 00:00:00", "2024-01-03 00:00:00"]),
+    })
+    result = TypeNormalizer().normalize(df)
+    assert result["price"].dtype == np.float64
+    assert result["price"].iloc[0] == 1.25
+    assert np.isnan(result["price"].iloc[1])
+    assert np.isnan(result["price"].iloc[2])
+    assert result["uid"].iloc[0] == "A1B2C3D4-E5F6-7890-ABCD-EF1234567890"
+    assert pd.isna(result["uid"].iloc[1])
+    assert result["ts"].dt.tz is not None
+    # Untouched column shares the backing numpy buffer (shallow copy)
+    assert np.shares_memory(df["qty"].to_numpy(), result["qty"].to_numpy())
+

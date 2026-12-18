@@ -224,3 +224,24 @@ def test_raises_import_error_when_polars_unavailable(monkeypatch):
     src = pd.DataFrame({"id": [1], "val": ["x"]})
     with pytest.raises(ImportError, match="polars is required"):
         PolarsBackend(key_columns=["id"]).compare(src, src.copy())
+
+
+def test_polars_backend_counts_all_columns_in_one_select(monkeypatch):
+    import polars as pl
+
+    cols = {f"c{i}": [f"v{i}_{r}" for r in range(5)] for i in range(10)}
+    src = pd.DataFrame({"id": [1, 2, 3, 4, 5], **cols})
+    tgt = src.copy()
+
+    calls = 0
+    real_select = pl.DataFrame.select
+
+    def spy_select(self, *args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return real_select(self, *args, **kwargs)
+
+    monkeypatch.setattr(pl.DataFrame, "select", spy_select)
+    result = _backend().compare_with_counts(src, tgt)
+    assert result.value_mismatch_count == 0
+    assert calls == 1

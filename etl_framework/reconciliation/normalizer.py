@@ -17,7 +17,7 @@ class TypeNormalizer:
     """Normalises SQL Server type edge cases before DataFrame comparison."""
 
     def normalize(self, df: pd.DataFrame) -> pd.DataFrame:
-        df = df.copy()
+        df = df.copy(deep=False)
         for col in df.columns:
             df[col] = self._normalize_column(df[col], col)
         return df
@@ -33,21 +33,29 @@ class TypeNormalizer:
             logger.debug("Normalized datetime column '%s' to UTC", col_name)
             return series
 
-        # Decimal objects → float64
-        non_null = series.dropna()
-        if len(non_null) > 0 and isinstance(non_null.iloc[0], Decimal):
-            series = series.apply(
-                lambda x: float(x) if x is not None and not _is_nan(x) else np.nan
-            ).astype(np.float64)
-            logger.debug("Normalized Decimal column '%s' to float64", col_name)
+        first_idx = series.first_valid_index()
+        if first_idx is None:
             return series
+        first_val = series.loc[first_idx]
+
+        # Decimal objects → float64
+        if isinstance(first_val, Decimal):
+            arr = np.fromiter(
+                (
+                    np.nan if (x is None or _is_nan(x) or (isinstance(x, Decimal) and x.is_nan())) else float(x)
+                    for x in series
+                ),
+                dtype=np.float64,
+                count=len(series),
+            )
+            logger.debug("Normalized Decimal column '%s' to float64", col_name)
+            return pd.Series(arr, index=series.index, name=series.name)
 
         # String/object dtype: check for UUIDs and normalise to uppercase
         # pandas 3.x uses StringDtype ('str') instead of object for string columns;
         # is_object_dtype returns False there, so we check is_string_dtype as well.
         if pd.api.types.is_object_dtype(series) or pd.api.types.is_string_dtype(series):
-            sample = series.dropna()
-            if len(sample) > 0 and isinstance(sample.iloc[0], str) and _looks_like_uuid(sample.iloc[0]):
+            if isinstance(first_val, str) and _looks_like_uuid(first_val):
                 series = series.str.upper()
                 logger.debug("Normalized UUID column '%s' to uppercase", col_name)
             return series

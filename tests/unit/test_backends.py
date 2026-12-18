@@ -372,3 +372,47 @@ def test_rule_backend_materializes_diff_table_for_multi_column_and_samples():
     assert len(join_queries) <= 2
 
 
+def test_pandas_backend_skips_renormalize_when_already_normalized(monkeypatch):
+    from types import SimpleNamespace
+    from etl_framework.reconciliation.engine import ReconciliationEngine
+
+    backend = PandasBackend(
+        key_columns=["id"],
+        case_insensitive_columns=["name"],
+        whitespace_normalize_columns=["name"],
+    )
+    calls = 0
+    real_norm = backend._normalize_df
+
+    def spy_norm(df):
+        nonlocal calls
+        calls += 1
+        return real_norm(df)
+
+    monkeypatch.setattr(backend, "_normalize_df", spy_norm)
+    src = pd.DataFrame({"id": [1], "name": ["  Alice  "]})
+    tgt = pd.DataFrame({"id": [1], "name": ["alice"]})
+
+    res = backend.compare_with_counts(src, tgt, already_normalized=True)
+    assert calls == 0
+    assert res.value_mismatch_count == 1  # un-normalized because caller claimed already_normalized
+
+    class _MemDB:
+        _env = SimpleNamespace(name="mem")
+        def __init__(self, frame):
+            self._frame = frame
+        def execute_query(self, *a, **k):
+            return self._frame
+
+    eng = ReconciliationEngine(
+        _MemDB(src), _MemDB(tgt), ["id"],
+        case_insensitive_columns=["name"],
+        whitespace_normalize_columns=["name"],
+        backend=backend,
+    )
+    res2 = eng.reconcile("SELECT 1", "norm_test")
+    assert calls == 0
+    assert res2.value_mismatch_count == 0
+
+
+

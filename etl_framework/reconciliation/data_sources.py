@@ -155,9 +155,11 @@ def _extract_athena_source(spec: dict[str, Any]) -> pd.DataFrame:
         elif isinstance(res, (list, dict)):
             return pd.DataFrame(res)
 
-    if "df" in spec or "data" in spec or "rows" in spec:
-        raw_data = spec.get("df") or spec.get("data") or spec.get("rows")
-        return pd.DataFrame(raw_data)
+    if isinstance(spec.get("df"), pd.DataFrame):
+        return spec["df"]
+    for key in ("df", "data", "rows"):
+        if spec.get(key) is not None:
+            return pd.DataFrame(spec[key])
 
     raise ValueError("AWS Athena data source requires 'query_runner', 'query', or mock data in spec")
 
@@ -168,9 +170,11 @@ def _extract_glue_source(spec: dict[str, Any]) -> pd.DataFrame:
     branch — real Glue/S3 resolution is deferred to a later task in
     api/services/compare_service.py. This function only ever sees pre-resolved rows.
     """
-    if "df" in spec or "data" in spec or "rows" in spec:
-        raw_data = spec.get("df") or spec.get("data") or spec.get("rows")
-        return pd.DataFrame(raw_data)
+    if isinstance(spec.get("df"), pd.DataFrame):
+        return spec["df"]
+    for key in ("df", "data", "rows"):
+        if spec.get(key) is not None:
+            return pd.DataFrame(spec[key])
 
     raise ValueError(
         "AWS Glue data source requires pre-resolved 'rows'/'data' "
@@ -292,8 +296,10 @@ def _extract_sap_bo_source(spec: dict[str, Any]) -> pd.DataFrame:
         elif isinstance(res, (list, dict)):
             return pd.DataFrame(res)
 
-    if "df" in spec or "data" in spec or "rows" in spec:
-        raw_data = spec.get("df") or spec.get("data") or spec.get("rows")
-        return pd.DataFrame(raw_data)
+    if isinstance(spec.get("df"), pd.DataFrame):
+        return spec["df"]
+    for key in ("df", "data", "rows"):
+        if spec.get(key) is not None:
+            return pd.DataFrame(spec[key])
 
     raise ValueError("SAP BO data source requires 'snapshot_path', 'bo_client', or report specification")

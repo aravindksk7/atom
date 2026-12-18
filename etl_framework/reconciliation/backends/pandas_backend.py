@@ -42,9 +42,9 @@ class PandasBackend:
     def compare(self, df_source: pd.DataFrame, df_target: pd.DataFrame) -> list[MismatchRecord]:
         return self.compare_with_counts(df_source, df_target).mismatches
 
-    def compare_with_counts(self, df_source: pd.DataFrame, df_target: pd.DataFrame) -> BackendCompareResult:
-        df_source = self._normalize_df(df_source)
-        df_target = self._normalize_df(df_target)
+    def compare_with_counts(self, df_source: pd.DataFrame, df_target: pd.DataFrame, *, already_normalized: bool = False) -> BackendCompareResult:
+        if not already_normalized: df_source = self._normalize_df(df_source)
+        if not already_normalized: df_target = self._normalize_df(df_target)
         merged = pd.merge(
             df_source, df_target,
             on=self._key_columns, how="outer", indicator=True, suffixes=("_src", "_tgt"),
@@ -78,7 +78,7 @@ class PandasBackend:
                 ))
 
         # --- value mismatches (vectorized per column) ---
-        both = merged[merged["_merge"] == "both"].copy()
+        both = merged[merged["_merge"] == "both"]
         if both.empty:
             return BackendCompareResult(
                 matched_count=0,

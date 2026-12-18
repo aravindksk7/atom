@@ -233,7 +233,10 @@ class ReconciliationEngine:
             if self._backend is not None:
                 compare_with_counts = getattr(self._backend, "compare_with_counts", None)
                 if callable(compare_with_counts):
-                    backend_result = compare_with_counts(df_source_norm, df_target_norm)
+                    if isinstance(self._backend, PandasBackend):
+                        backend_result = compare_with_counts(df_source_norm, df_target_norm, already_normalized=True)
+                    else:
+                        backend_result = compare_with_counts(df_source_norm, df_target_norm)
                     mismatch_list = backend_result.mismatches
                     matched_count = backend_result.matched_count
                     mit_count = backend_result.missing_in_target_count
