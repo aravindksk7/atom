@@ -39,6 +39,7 @@ from etl_framework.reconciliation.file_mapping import (
     DiscoveredFile,
     FileSourceSpec,
     discover_crushftp_files,
+    discover_gcs_files,
     discover_local_files,
     discover_s3_files,
     discover_sftp_files,
@@ -286,6 +287,34 @@ def build_s3_client(profile: ResolvedFileServerProfile, spec: FileSourceSpec):
     return boto3.client("s3", **client_kwargs)
 
 
+def build_gcs_client(profile: ResolvedFileServerProfile | None, spec: FileSourceSpec):
+    if profile is None:
+        raise ValueError(f"'{spec.kind}' source requires credentials_ref, but none was set")
+    from etl_framework.gcp.config import GcpConfig
+    from etl_framework.gcp.credentials import build_credentials
+    from etl_framework.gcp.storage import GcsClient
+
+    auth_map = {
+        None: "adc",
+        "": "adc",
+        "gcp_adc": "adc",
+        "gcp_json": "credentials_json",
+        "anonymous": "anonymous",
+    }
+    if profile.auth_method not in auth_map:
+        raise ValueError(f"Unsupported GCS auth_method: {profile.auth_method!r}")
+    endpoint_url = (profile.endpoint_url or "").strip()
+    cfg = GcpConfig(
+        auth=auth_map[profile.auth_method],
+        project=profile.gcp_project or "",
+        credentials_json=profile.gcp_credentials_json or "",
+        impersonate_service_account=profile.gcp_impersonate_service_account or "",
+        storage_endpoint_url=endpoint_url,
+    )
+    creds = build_credentials(cfg, endpoint_url=endpoint_url)
+    return GcsClient(creds, project=cfg.project, endpoint_url=endpoint_url)
+
+
 def _load_sftp_private_key(private_key_text: str, password: str | None):
     """Parse PEM/OpenSSH private key text into the matching paramiko key
     subclass. ``paramiko.PKey.from_private_key`` only works when called on a
@@ -468,6 +497,8 @@ class RemoteFileSourceSession:
                     self._clients[key] = reused_client
                 else:
                     self._clients[key] = connect_smb_share(profile, spec, lock_timeout_seconds)
+            elif spec.kind == "gcs":
+                self._clients[key] = build_gcs_client(profile, spec)
             elif spec.kind == "crushftp":
                 # The profile picks the transport: its sftp protocol is the
                 # ordinary paramiko path, its https protocol the HTTP API.
@@ -540,7 +571,7 @@ class RemoteFileSourceSession:
         ``crushftp`` location on the sftp protocol gets the sftp key, so it
         compares equal to a plain sftp profile for the same account).
         None for local specs or a spec with no resolved profile."""
-        if spec.kind not in ("s3", "sftp", "smb", "crushftp"):
+        if spec.kind not in ("s3", "sftp", "smb", "crushftp", "gcs"):
             return None
         if spec.kind == "smb":
             # Computing the smb location key only needs the resolved profile
@@ -575,6 +606,8 @@ class RemoteFileSourceSession:
             # MinIO); tenant-scoped gateways such as Ceph RGW would need the
             # tenant in this key.
             return ("s3", (profile.endpoint_url or "").rstrip("/").lower())
+        if spec.kind == "gcs":
+            return ("gcs", (profile.endpoint_url or "").rstrip("/").lower())
         if self.transport_for(spec) == "crushftp":
             # The account is part of the location, as for sftp: each CrushFTP
             # user has its own virtual file system. An API-key-only profile
@@ -600,6 +633,8 @@ class RemoteFileSourceSession:
             return discover_local_files(root, spec.pattern, recursive=recursive)
         if spec.kind == "s3":
             return discover_s3_files(self._client_for(spec), spec.root, spec.pattern, recursive=recursive)
+        if spec.kind == "gcs":
+            return discover_gcs_files(self._client_for(spec), spec.root, spec.pattern, recursive=recursive)
         transport = self.transport_for(spec)
         if transport == "sftp":
             return discover_sftp_files(self._client_for(spec), spec.root, spec.pattern, recursive=recursive)
@@ -631,6 +666,10 @@ class RemoteFileSourceSession:
             parsed = urlparse(file.path)
             obj = self._client_for(spec).get_object(Bucket=parsed.netloc, Key=unquote(parsed.path.lstrip("/")))
             return parse(obj["Body"].read())
+        if spec.kind == "gcs":
+            parsed = urlparse(file.path)
+            raw = self._client_for(spec).get_object(parsed.netloc, unquote(parsed.path.lstrip("/")))
+            return parse(raw)
         transport = self.transport_for(spec)
         if transport == "sftp":
             client = self._client_for(spec)
@@ -681,6 +720,13 @@ class RemoteFileSourceSession:
                     return b""
                 raise
             return obj["Body"].read()
+        if spec.kind == "gcs":
+            parsed = urlparse(file.path)
+            return self._client_for(spec).read_prefix(
+                parsed.netloc,
+                unquote(parsed.path.lstrip("/")),
+                _CONTENT_MATCH_READ_LIMIT,
+            )
         transport = self.transport_for(spec)
         if transport == "sftp":
             client = self._client_for(spec)

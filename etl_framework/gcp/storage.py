@@ -116,8 +116,17 @@ class GcsClient:
             raise GcsObjectNotFoundError(bucket, key) from exc
 
     def check_access(self) -> str:
+        from google.api_core.exceptions import Forbidden
+        from google.auth.credentials import AnonymousCredentials
+        from google.auth.transport.requests import Request
+
+        if not isinstance(self._credentials, AnonymousCredentials):
+            self._credentials.refresh(Request())
         client = self._client()
         if not client.project:
             return "No GCP project configured; bucket listing skipped"
-        next(iter(client.list_buckets(max_results=1)), None)
+        try:
+            next(iter(client.list_buckets(max_results=1)), None)
+        except Forbidden:
+            return "Signed in. This account cannot list buckets, which is normal for object-only access."
         return ""

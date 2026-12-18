@@ -488,7 +488,7 @@
         },
         {
           title: 'Scenario 6: File Watcher Gating a Sequence on a Nightly Drop',
-          text: 'Create a file_watcher job with local, S3, SFTP, SCP, SMB, or CrushFTP location, folder or bucket path, file-name pattern such as SALES_*.csv, credentials_ref for remote storage, and a bounded max tries or window end. Put it first in a sequence and make processing depend on it so timeout blocks downstream work.',
+          text: 'Create a file_watcher job with local, S3, GCS, SFTP, SCP, SMB, or CrushFTP location, folder or bucket path, file-name pattern such as SALES_*.csv, credentials_ref for remote storage, and a bounded max tries or window end. Put it first in a sequence and make processing depend on it so timeout blocks downstream work.',
           where: 'Launch -> Job Editor -> file_watcher, then Sequences -> dependencies',
           when: 'A nightly workflow must wait for a bounded external file arrival.',
           uiMockup: { title: 'Nightly drop gate', elements: [
@@ -510,7 +510,7 @@
         },
         {
           title: 'Scenario 7: Staging Files with File Transfer Before a Reconciliation',
-          text: 'Create a file_transfer job with a source (local, S3, SFTP, SCP, or SMB folder plus a file-name pattern) and a destination (local, S3, SFTP, SCP, or SMB folder). Files stream from source to destination and are size-checked; a .part temp name means watchers never see half-written files. Point a multi_file reconciliation at the same destination. on_exists controls collisions: fail (default) stops before writing anything, skip resumes idempotently after a restart, overwrite replaces. Retries inside a run resume automatically whatever on_exists says: files this run already copied in an earlier attempt are not treated as collisions, so the original error still surfaces. A restart as a new run starts fresh, so choose skip if you expect to restart one. Include subfolders walks nested folders; Preserve subfolder structure keeps their relative paths. SCP is really SFTP, and the destination file server needs write permission.',
+          text: 'Create a file_transfer job with a source (local, S3, GCS, SFTP, SCP, SMB, or CrushFTP folder plus a file-name pattern) and a destination (local, S3, GCS, SFTP, SCP, SMB, or CrushFTP folder). Files stream from source to destination and are size-checked; a .part temp name means watchers never see half-written files. Point a multi_file reconciliation at the same destination. on_exists controls collisions: fail (default) stops before writing anything, skip resumes idempotently after a restart, overwrite replaces. Retries inside a run resume automatically whatever on_exists says: files this run already copied in an earlier attempt are not treated as collisions, so the original error still surfaces. A restart as a new run starts fresh, so choose skip if you expect to restart one. Include subfolders walks nested folders; Preserve subfolder structure keeps their relative paths. SCP is really SFTP, and the destination file server needs write permission.',
           where: 'Launch -> Job Editor -> file_transfer, then Sequences -> dependencies',
           when: 'Reconciliation or another job needs files copied from one server or bucket to another first.',
           uiMockup: { title: 'Stage vendor files to S3', elements: [
@@ -533,7 +533,7 @@
         },
         {
           title: 'Which Job Type When?',
-          text: 'Choose reconciliation for authoritative source-target SQL or file matching, with Input Source set to Multiple Files for folder or object batches; bo_report for SAP BO exports and prompts; compare for a comparison saved from the Compare tab; api_reconciliation for REST datasets; freshness, profile, schema_snapshot and cross_job_assertion to watch data over time; bo_job, ds_job, automic_job and dbt_artifact for work in other tools; file_watcher to gate on arrival; file_transfer to copy files between local, S3, SFTP/SCP, SMB, and CrushFTP locations; the types created on the AWS tab: s3_row_count, s3_format_validation, s3_partition_check, aws_glue_catalog_compare, aws_glue_job_run, aws_athena_query and airflow_dag_run; and the Cloud Storage job types: gcs_row_count, gcs_format_validation and gcs_partition_check.',
+          text: 'Choose reconciliation for authoritative source-target SQL or file matching, with Input Source set to Multiple Files for folder or object batches; bo_report for SAP BO exports and prompts; compare for a comparison saved from the Compare tab; api_reconciliation for REST datasets; freshness, profile, schema_snapshot and cross_job_assertion to watch data over time; bo_job, ds_job, automic_job and dbt_artifact for work in other tools; file_watcher to gate on arrival; file_transfer to copy files between local, S3, GCS, SFTP/SCP, SMB, and CrushFTP locations; the types created on the AWS tab: s3_row_count, s3_format_validation, s3_partition_check, aws_glue_catalog_compare, aws_glue_job_run, aws_athena_query and airflow_dag_run; and the Cloud Storage job types: gcs_row_count, gcs_format_validation and gcs_partition_check.',
           where: 'Launch -> Job Editor -> Job Type',
           when: 'Choosing the execution engine and required fields for a new job.',
           uiMockup: { title: 'Job type decision matrix', elements: [
@@ -1589,11 +1589,11 @@
       id: 'file-servers',
       category: 'Storage',
       title: 'File Servers & Storage',
-      intro: 'Create reusable SFTP, SCP, S3, and CrushFTP profiles (CrushFTP over HTTPS with a login or an API-key header, or over SFTP — on-premises or cloud); test connectivity; browse files; and feed masked secure profiles into file jobs.',
+      intro: 'Create reusable SFTP, SCP, S3, SMB, CrushFTP, and Cloud Storage (GCS) profiles (CrushFTP over HTTPS with a login or an API-key header, or over SFTP — on-premises or cloud); test connectivity; browse files; and feed masked secure profiles into file jobs.',
       steps: [
         {
           title: 'Configure and test storage profiles',
-          text: 'Profiles centralize credentials for file watcher and multi-file jobs. The supported profile kinds are exactly sftp, scp, s3, and smb. SFTP/SCP profiles can pin host fingerprints and use password or private-key authentication; S3 profiles use encrypted AWS credentials, region, and optional endpoint URL; SMB profiles take a host, Windows credentials, and a port (445 unless the server listens on an alternative SMB port, which needs Windows 11 24H2 / Server 2025 on the atom server).',
+          text: 'Profiles centralize credentials for file watcher and multi-file jobs. The supported profile kinds are sftp, scp, s3, smb, crushftp, and gcs. SFTP/SCP profiles can pin host fingerprints and use password or private-key authentication; S3 profiles use encrypted AWS credentials, region, and optional endpoint URL; GCS profiles use Application Default Credentials, pasted credential JSON, or anonymous emulator access with optional project, service account impersonation, and endpoint URL; SMB profiles take a host, Windows credentials, and a port (445 unless the server listens on an alternative SMB port, which needs Windows 11 24H2 / Server 2025 on the atom server).',
           where: 'File Servers -> Add Profile -> Test Connection',
           when: 'Jobs need reusable remote storage access without inline credentials.',
           uiMockup: { title: 'File server profile', badge: 'Fingerprint pinned', elements: [

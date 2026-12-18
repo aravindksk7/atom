@@ -343,7 +343,7 @@ class FileServerProfile(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(255), nullable=False, unique=True, index=True)
-    kind = Column(String(10), nullable=False)  # "sftp" | "scp" | "s3" | "smb" | "crushftp" -- scp uses the sftp client/fields too
+    kind = Column(String(10), nullable=False)  # "sftp" | "scp" | "s3" | "smb" | "crushftp" | "gcs" -- scp uses the sftp client/fields too
     description = Column(Text, nullable=False, default="")
 
     # sftp / scp -- password/private_key/key_passphrase encrypted at rest, see
@@ -351,7 +351,7 @@ class FileServerProfile(Base):
     host = Column(String(255), nullable=True)
     port = Column(Integer, nullable=False, default=22)
     username = Column(String(255), nullable=True)
-    auth_method = Column(String(20), nullable=True)   # "password" | "private_key"
+    auth_method = Column(String(20), nullable=True)   # "password" | "private_key" | "api_key" | "gcp_adc" | "gcp_json" | "anonymous"
     password = Column(Text, nullable=True)
     private_key = Column(Text, nullable=True)
     key_passphrase = Column(Text, nullable=True)
@@ -371,6 +371,11 @@ class FileServerProfile(Base):
     api_key_header = Column(String(255), nullable=True)
     api_key = Column(Text, nullable=True)
     tls_ca_bundle = Column(Text, nullable=True)  # PEM of a private CA, not a secret
+
+    # gcs -- gcp_credentials_json encrypted at rest, same repository; endpoint_url reused
+    gcp_credentials_json = Column(Text, nullable=True)
+    gcp_project = Column(String(255), nullable=True)
+    gcp_impersonate_service_account = Column(String(255), nullable=True)
 
     created_at = Column(DateTime(timezone=True), default=_utcnow, nullable=False)
     updated_at = Column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False)

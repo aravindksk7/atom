@@ -36,12 +36,12 @@ class ConfigOut(BaseModel):
 
 class FileServerProfileCreate(BaseModel):
     name: str = Field(min_length=1, max_length=255)
-    kind: Literal["sftp", "scp", "s3", "smb", "crushftp"]
+    kind: Literal["sftp", "scp", "s3", "smb", "crushftp", "gcs"]
     description: str = ""
     host: str | None = None
     port: int = 22
     username: str | None = None
-    auth_method: Literal["password", "private_key", "api_key"] | None = None
+    auth_method: Literal["password", "private_key", "api_key", "gcp_adc", "gcp_json", "anonymous"] | None = None
     password: str | None = None
     private_key: str | None = None
     key_passphrase: str | None = None
@@ -55,16 +55,19 @@ class FileServerProfileCreate(BaseModel):
     api_key_header: str | None = None
     api_key: str | None = None
     tls_ca_bundle: str | None = None
+    gcp_credentials_json: str | None = None
+    gcp_project: str | None = None
+    gcp_impersonate_service_account: str | None = None
 
 
 class FileServerProfileUpdate(BaseModel):
     name: str | None = None
-    kind: Literal["sftp", "scp", "s3", "smb", "crushftp"] | None = None
+    kind: Literal["sftp", "scp", "s3", "smb", "crushftp", "gcs"] | None = None
     description: str | None = None
     host: str | None = None
     port: int | None = None
     username: str | None = None
-    auth_method: Literal["password", "private_key", "api_key"] | None = None
+    auth_method: Literal["password", "private_key", "api_key", "gcp_adc", "gcp_json", "anonymous"] | None = None
     password: str | None = None
     private_key: str | None = None
     key_passphrase: str | None = None
@@ -78,6 +81,9 @@ class FileServerProfileUpdate(BaseModel):
     api_key_header: str | None = None
     api_key: str | None = None
     tls_ca_bundle: str | None = None
+    gcp_credentials_json: str | None = None
+    gcp_project: str | None = None
+    gcp_impersonate_service_account: str | None = None
 
 
 class FileServerProfileOut(BaseModel):
@@ -102,6 +108,9 @@ class FileServerProfileOut(BaseModel):
     api_key_header: str | None = None
     api_key: str | None = None
     tls_ca_bundle: str | None = None
+    gcp_credentials_json: str | None = None
+    gcp_project: str | None = None
+    gcp_impersonate_service_account: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -1109,11 +1118,11 @@ class JobDefinition(BaseModel):
             if not isinstance(location, dict):
                 raise ValueError("file_watcher jobs require a 'location' object in params")
             kind = location.get("kind")
-            if kind not in ("local", "s3", "sftp", "scp", "smb", "crushftp"):
-                raise ValueError("file_watcher location.kind must be 'local', 's3', 'sftp', 'scp', 'smb', or 'crushftp'")
+            if kind not in ("local", "s3", "sftp", "scp", "smb", "crushftp", "gcs"):
+                raise ValueError("file_watcher location.kind must be 'local', 's3', 'sftp', 'scp', 'smb', 'crushftp', or 'gcs'")
             if not location.get("root") or not location.get("pattern"):
                 raise ValueError("file_watcher location requires 'root' and 'pattern'")
-            if kind in ("s3", "sftp", "scp", "smb", "crushftp") and not location.get("credentials_ref"):
+            if kind in ("s3", "sftp", "scp", "smb", "crushftp", "gcs") and not location.get("credentials_ref"):
                 raise ValueError(f"file_watcher location.kind '{kind}' requires 'credentials_ref'")
             max_tries = self.params.get("max_tries")
             window_end = self.params.get("window_end")

@@ -2176,19 +2176,20 @@
               <select x-model="jobModal.mf_source_kind" class="field-input field-select" data-testid="job-modal-mf-source-kind-select" aria-label="job modal mf source kind select">
                 <option value="local">local</option>
                 <option value="s3">s3</option>
+                <option value="gcs">gcs</option>
                 <option value="sftp">sftp</option>
                 <option value="smb">smb</option>
                 <option value="crushftp">crushftp</option>
               </select>
-              <input x-model="jobModal.mf_source_root" class="field-input" placeholder="/spool/exports or s3://bucket/prefix or \\server\share\path"
-                     data-testid="job-modal-mf-source-root-input" aria-label="spool exports or s3 bucket prefix" />
+              <input x-model="jobModal.mf_source_root" class="field-input" placeholder="/spool/exports or s3://bucket/prefix or gs://bucket/prefix or \\server\share\path"
+                     data-testid="job-modal-mf-source-root-input" aria-label="spool exports or s3 or gs bucket prefix" />
               <input x-model="jobModal.mf_source_pattern" class="field-input" placeholder="sales_{region}_{date:%Y%m%d}.csv"
                      data-testid="job-modal-mf-source-pattern-input" aria-label="sales region date y m d csv" />
               <div x-show="jobModal.mf_source_kind !== 'local'">
                 <select x-model="jobModal.mf_source_credentials_ref" class="field-input field-select"
                         data-testid="job-modal-mf-source-credentials-ref-select" aria-label="mf source file server">
                   <option value="">— select a file server —</option>
-                  <template x-for="fs in fileServers.filter(f => jobModal.mf_source_kind === 's3' ? f.kind === 's3' : jobModal.mf_source_kind === 'smb' ? f.kind === 'smb' : jobModal.mf_source_kind === 'crushftp' ? f.kind === 'crushftp' : (f.kind === 'sftp' || f.kind === 'scp'))" :key="fs.id">
+                  <template x-for="fs in fileServersForKind(jobModal.mf_source_kind)" :key="fs.id">
                     <option :value="fs.name" x-text="fs.name"></option>
                   </template>
                 </select>
@@ -2201,19 +2202,20 @@
               <select x-model="jobModal.mf_target_kind" class="field-input field-select" data-testid="job-modal-mf-target-kind-select" aria-label="job modal mf target kind select">
                 <option value="local">local</option>
                 <option value="s3">s3</option>
+                <option value="gcs">gcs</option>
                 <option value="sftp">sftp</option>
                 <option value="smb">smb</option>
                 <option value="crushftp">crushftp</option>
               </select>
-              <input x-model="jobModal.mf_target_root" class="field-input" placeholder="/exports/finance or s3://bucket/prefix or \\server\share\path"
-                     data-testid="job-modal-mf-target-root-input" aria-label="exports finance or s3 bucket prefix" />
+              <input x-model="jobModal.mf_target_root" class="field-input" placeholder="/exports/finance or s3://bucket/prefix or gs://bucket/prefix or \\server\share\path"
+                     data-testid="job-modal-mf-target-root-input" aria-label="exports finance or s3 or gs bucket prefix" />
               <input x-model="jobModal.mf_target_pattern" class="field-input" placeholder="financials_{region}_{date:%Y%m%d}.dat"
                      data-testid="job-modal-mf-target-pattern-input" aria-label="financials region date y m d dat" />
               <div x-show="jobModal.mf_target_kind !== 'local'">
                 <select x-model="jobModal.mf_target_credentials_ref" class="field-input field-select"
                         data-testid="job-modal-mf-target-credentials-ref-select" aria-label="mf target file server">
                   <option value="">— select a file server —</option>
-                  <template x-for="fs in fileServers.filter(f => jobModal.mf_target_kind === 's3' ? f.kind === 's3' : jobModal.mf_target_kind === 'smb' ? f.kind === 'smb' : jobModal.mf_target_kind === 'crushftp' ? f.kind === 'crushftp' : (f.kind === 'sftp' || f.kind === 'scp'))" :key="fs.id">
+                  <template x-for="fs in fileServersForKind(jobModal.mf_target_kind)" :key="fs.id">
                     <option :value="fs.name" x-text="fs.name"></option>
                   </template>
                 </select>
@@ -2488,6 +2490,7 @@
               <select x-model="jobModal.fw_location_kind" class="field-input field-select" data-testid="job-modal-fw-location-kind-select" id="a11y-launch-fw-location-kind">
                 <option value="local">local</option>
                 <option value="s3">s3</option>
+                <option value="gcs">gcs</option>
                 <option value="sftp">sftp</option>
                 <option value="scp">scp</option>
                 <option value="smb">smb</option>
@@ -2496,7 +2499,7 @@
             </div>
             <div>
               <label  class="field-label" for="a11y-launch-fw-root">Folder / Bucket Path</label>
-              <input x-model="jobModal.fw_location_root" class="field-input" placeholder="/data/inbound or s3://bucket/prefix or \\server\share\path"
+              <input x-model="jobModal.fw_location_root" class="field-input" placeholder="/data/inbound or s3://bucket/prefix or gs://bucket/prefix or \\server\share\path"
                      data-testid="job-modal-fw-root-input" id="a11y-launch-fw-root" />
             </div>
             <div>
@@ -2509,7 +2512,7 @@
               <select x-model="jobModal.fw_credentials_ref" class="field-input field-select"
                       data-testid="job-modal-fw-credentials-ref-select" id="a11y-launch-fw-credentials-ref">
                 <option value="">— select a file server —</option>
-                <template x-for="fs in fileServers.filter(f => jobModal.fw_location_kind === 's3' ? f.kind === 's3' : jobModal.fw_location_kind === 'smb' ? f.kind === 'smb' : jobModal.fw_location_kind === 'crushftp' ? f.kind === 'crushftp' : (f.kind === 'sftp' || f.kind === 'scp'))" :key="fs.id">
+                <template x-for="fs in fileServersForKind(jobModal.fw_location_kind)" :key="fs.id">
                   <option :value="fs.name" x-text="fs.name"></option>
                 </template>
               </select>
@@ -2558,6 +2561,7 @@
               <select x-model="jobModal.ft_source_kind" @change="jobModal.ft_source_credentials_ref = ''" class="field-input field-select" data-testid="job-modal-ft-source-kind-select" id="a11y-launch-ft-source-kind">
                 <option value="local">local</option>
                 <option value="s3">s3</option>
+                <option value="gcs">gcs</option>
                 <option value="sftp">sftp</option>
                 <option value="scp">scp</option>
                 <option value="smb">smb</option>
@@ -2566,7 +2570,7 @@
             </div>
             <div>
               <label class="field-label" for="a11y-launch-ft-source-root">Folder / Bucket Path</label>
-              <input x-model="jobModal.ft_source_root" class="field-input" placeholder="/data/inbound or s3://bucket/prefix or \\server\share\path"
+              <input x-model="jobModal.ft_source_root" class="field-input" placeholder="/data/inbound or s3://bucket/prefix or gs://bucket/prefix or \\server\share\path"
                      data-testid="job-modal-ft-source-root-input" id="a11y-launch-ft-source-root" />
             </div>
             <div>
@@ -2579,7 +2583,7 @@
               <select x-model="jobModal.ft_source_credentials_ref" class="field-input field-select"
                       data-testid="job-modal-ft-source-credentials-ref-select" id="a11y-launch-ft-source-credentials-ref">
                 <option value="">— select a file server —</option>
-                <template x-for="fs in fileServers.filter(f => jobModal.ft_source_kind === 's3' ? f.kind === 's3' : jobModal.ft_source_kind === 'smb' ? f.kind === 'smb' : jobModal.ft_source_kind === 'crushftp' ? f.kind === 'crushftp' : (f.kind === 'sftp' || f.kind === 'scp'))" :key="fs.id">
+                <template x-for="fs in fileServersForKind(jobModal.ft_source_kind)" :key="fs.id">
                   <option :value="fs.name" x-text="fs.name"></option>
                 </template>
               </select>
@@ -2593,6 +2597,7 @@
                 <select x-model="jobModal.ft_dest_kind" @change="jobModal.ft_dest_credentials_ref = ''" class="field-input field-select" data-testid="job-modal-ft-dest-kind-select" id="a11y-launch-ft-dest-kind">
                   <option value="local">local</option>
                   <option value="s3">s3</option>
+                  <option value="gcs">gcs</option>
                   <option value="sftp">sftp</option>
                   <option value="scp">scp</option>
                   <option value="smb">smb</option>
@@ -2601,7 +2606,7 @@
               </div>
               <div>
                 <label class="field-label" for="a11y-launch-ft-dest-root">Folder / Bucket Path</label>
-                <input x-model="jobModal.ft_dest_root" class="field-input" placeholder="/data/staged or s3://bucket/prefix or \\server\share\path"
+                <input x-model="jobModal.ft_dest_root" class="field-input" placeholder="/data/staged or s3://bucket/prefix or gs://bucket/prefix or \\server\share\path"
                        data-testid="job-modal-ft-dest-root-input" id="a11y-launch-ft-dest-root" />
               </div>
               <div x-show="jobModal.ft_dest_kind !== 'local'">
@@ -2609,7 +2614,7 @@
                 <select x-model="jobModal.ft_dest_credentials_ref" class="field-input field-select"
                         data-testid="job-modal-ft-dest-credentials-ref-select" id="a11y-launch-ft-dest-credentials-ref">
                   <option value="">— select a file server —</option>
-                  <template x-for="fs in fileServers.filter(f => jobModal.ft_dest_kind === 's3' ? f.kind === 's3' : jobModal.ft_dest_kind === 'smb' ? f.kind === 'smb' : jobModal.ft_dest_kind === 'crushftp' ? f.kind === 'crushftp' : (f.kind === 'sftp' || f.kind === 'scp'))" :key="fs.id">
+                  <template x-for="fs in fileServersForKind(jobModal.ft_dest_kind)" :key="fs.id">
                     <option :value="fs.name" x-text="fs.name"></option>
                   </template>
                 </select>
@@ -9830,7 +9835,7 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
   <div class="section-header">
     <div>
       <div class="section-title">File Servers</div>
-      <div class="section-sub">SFTP / SCP / S3 / SMB / CrushFTP authentication profiles for file_watcher, file_transfer and multi-file jobs</div>
+      <div class="section-sub">SFTP / SCP / S3 / SMB / CrushFTP / Cloud Storage (GCS) authentication profiles for file_watcher, file_transfer and multi-file jobs</div>
     </div>
     <button @click="openFileServerModal(null)" class="btn-primary" data-testid="file-server-add-btn">Add File Server</button>
   </div>
@@ -9838,7 +9843,7 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
   <div x-show="fileServers.length === 0" class="card empty-state" data-testid="file-servers-empty-state">
     <div class="empty-state-icon">🗄️</div>
     <div class="empty-state-title">No file servers yet</div>
-    <div class="empty-state-sub">Add an SFTP, SCP, S3, SMB, or CrushFTP profile to use with file_watcher, file_transfer and multi-file jobs (file_transfer destinations need write access)</div>
+    <div class="empty-state-sub">Add an SFTP, SCP, S3, SMB, CrushFTP, or Cloud Storage (GCS) profile to use with file_watcher, file_transfer and multi-file jobs (file_transfer destinations need write access)</div>
   </div>
 
   <div class="space-y-3">
@@ -9847,7 +9852,7 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
         <div class="flex items-start justify-between">
           <div>
             <div class="font-semibold" x-text="fs.name"></div>
-            <div class="text-muted text-sm" x-text="fs.kind + (fs.kind === 'crushftp' && fs.protocol === 'https' ? (fs.endpoint_url ? (' · ' + fs.endpoint_url) : '') : (fs.host ? (' · ' + fs.host) : ''))"></div>
+            <div class="text-muted text-sm" x-text="fs.kind + (fs.kind === 'crushftp' && fs.protocol === 'https' ? (fs.endpoint_url ? (' · ' + fs.endpoint_url) : '') : fs.kind === 'gcs' ? ((fs.gcp_project || fs.endpoint_url) ? (' · ' + (fs.gcp_project || fs.endpoint_url)) : '') : (fs.host ? (' · ' + fs.host) : ''))"></div>
           </div>
           <div class="flex gap-2">
             <button @click="testFileServer(fs.id)" class="btn-secondary btn-sm" :data-testid="'file-server-test-' + fs.id">Test Connection</button>
@@ -9867,7 +9872,7 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
               <div class="text-rose-700">Host key mismatch — presented <code x-text="fileServerTestResult[fs.id].presented_fingerprint"></code>, pinned <code x-text="fileServerTestResult[fs.id].pinned_fingerprint"></code></div>
             </template>
             <template x-if="fileServerTestResult[fs.id].status === 'ok'">
-              <div class="text-emerald-700">Connection OK</div>
+              <div class="text-emerald-700" x-text="fileServerTestResult[fs.id].message || 'Connection OK'"></div>
             </template>
             <template x-if="fileServerTestResult[fs.id].status === 'error'">
               <div class="text-rose-700" x-text="fileServerTestResult[fs.id].message"></div>
@@ -9883,9 +9888,9 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
       <h2 class="text-lg font-bold mb-4" x-text="fileServerModal.editingId ? 'Edit File Server' : 'Add File Server'"></h2>
       <div class="space-y-3">
         <div><label class="field-label">Name</label><input x-model="fileServerModal.data.name" class="field-input" data-testid="file-server-name-input" /></div>
-        <div><label class="field-label">Kind</label>
-          <select x-model="fileServerModal.data.kind" @change="onFileServerKindChange()" class="field-input field-select" data-testid="file-server-kind-select">
-            <option value="sftp">SFTP</option><option value="scp">SCP</option><option value="s3">S3</option><option value="smb">SMB / UNC Share</option><option value="crushftp">CrushFTP</option>
+        <div><label class="field-label" for="a11y-file-server-kind">Kind</label>
+          <select x-model="fileServerModal.data.kind" @change="onFileServerKindChange()" class="field-input field-select" data-testid="file-server-kind-select" id="a11y-file-server-kind">
+            <option value="sftp">SFTP</option><option value="scp">SCP</option><option value="s3">S3</option><option value="smb">SMB / UNC Share</option><option value="crushftp">CrushFTP</option><option value="gcs">Cloud Storage (GCS)</option>
           </select>
         </div>
         <template x-if="fileServerModal.data.kind === 'sftp' || fileServerModal.data.kind === 'scp'">
@@ -9968,6 +9973,34 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
             <div><label class="field-label">Secret Access Key</label><input type="password" x-model="fileServerModal.data.aws_secret_access_key" class="field-input" /></div>
             <div><label class="field-label">Region</label><input x-model="fileServerModal.data.region_name" class="field-input" /></div>
             <div><label class="field-label">Endpoint URL (optional, for MinIO/on-prem)</label><input x-model="fileServerModal.data.endpoint_url" class="field-input" /></div>
+          </div>
+        </template>
+        <template x-if="fileServerModal.data.kind === 'gcs'">
+          <div class="space-y-3">
+            <div>
+              <label class="field-label" for="a11y-file-server-gcs-auth">Sign-in</label>
+              <select x-model="fileServerModal.data.auth_method" class="field-input field-select" data-testid="file-server-gcs-auth-select" id="a11y-file-server-gcs-auth">
+                <option value="gcp_adc">Application Default Credentials</option>
+                <option value="gcp_json">Pasted credential (JSON)</option>
+                <option value="anonymous">None (emulator only)</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="a11y-file-server-gcs-project">Project (optional)</label>
+              <input x-model="fileServerModal.data.gcp_project" class="field-input" placeholder="my-gcp-project" data-testid="file-server-gcs-project-input" id="a11y-file-server-gcs-project" />
+            </div>
+            <div x-show="fileServerModal.data.auth_method !== 'anonymous'">
+              <label class="field-label" for="a11y-file-server-gcs-impersonate">Service Account to Impersonate (optional)</label>
+              <input x-model="fileServerModal.data.gcp_impersonate_service_account" class="field-input" placeholder="sa@project.iam.gserviceaccount.com" data-testid="file-server-gcs-impersonate-input" id="a11y-file-server-gcs-impersonate" />
+            </div>
+            <div x-show="fileServerModal.data.auth_method === 'gcp_json'">
+              <label class="field-label" for="a11y-file-server-gcs-credentials-json">Credential JSON</label>
+              <textarea x-model="fileServerModal.data.gcp_credentials_json" class="field-input font-mono text-xs" rows="4" placeholder='{"type": "service_account", ...}' data-testid="file-server-gcs-credentials-input" id="a11y-file-server-gcs-credentials-json"></textarea>
+            </div>
+            <div>
+              <label class="field-label" for="a11y-file-server-gcs-endpoint">Endpoint URL (optional, for fake-gcs / emulator)</label>
+              <input x-model="fileServerModal.data.endpoint_url" class="field-input" placeholder="http://127.0.0.1:14443" data-testid="file-server-gcs-endpoint-input" id="a11y-file-server-gcs-endpoint" />
+            </div>
           </div>
         </template>
       </div>

@@ -21,11 +21,35 @@ def insecure_http_allowed() -> bool:
     return os.environ.get("CRUSHFTP_ALLOW_INSECURE_HTTP") == "1"
 
 
+def _gcs_profile_errors(data: dict[str, Any]) -> list[str]:
+    errors: list[str] = []
+    auth_method = data.get("auth_method") or "gcp_adc"
+    if auth_method not in ("gcp_adc", "gcp_json", "anonymous"):
+        errors.append("gcs profile auth_method must be 'gcp_adc', 'gcp_json', or 'anonymous'")
+    endpoint_url = (data.get("endpoint_url") or "").strip()
+    if endpoint_url:
+        parts = urlsplit(endpoint_url)
+        if parts.scheme not in ("http", "https") or not parts.netloc:
+            errors.append("gcs endpoint_url must be an http:// or https:// URL")
+    if auth_method == "anonymous":
+        if not endpoint_url:
+            errors.append("gcs anonymous auth requires endpoint_url")
+        if (data.get("gcp_impersonate_service_account") or "").strip():
+            errors.append("gcs anonymous auth cannot be combined with service account impersonation")
+    elif auth_method == "gcp_json":
+        if not (data.get("gcp_credentials_json") or "").strip():
+            errors.append("gcs gcp_json auth requires gcp_credentials_json")
+    return errors
+
+
 def file_server_profile_errors(data: dict[str, Any]) -> list[str]:
     errors: list[str] = []
-    if data.get("kind") != "crushftp":
+    kind = data.get("kind")
+    if kind != "crushftp":
         if data.get("api_key") or data.get("api_key_header"):
             errors.append(_API_KEY_SCOPE_ERROR)
+        if kind == "gcs":
+            errors.extend(_gcs_profile_errors(data))
         return errors
 
     protocol = data.get("protocol")

@@ -11,9 +11,11 @@ import os
 import time
 import uuid
 
+import boto3
+from botocore.config import Config as BotoConfig
 import pytest
 from sqlalchemy import create_engine
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from api.schemas import JobDefinition, RunSettings
@@ -23,8 +25,9 @@ from etl_framework.gcp.config import GcpConfig
 from etl_framework.gcp.credentials import build_credentials
 from etl_framework.gcp.row_count import count_rows
 from etl_framework.gcp.storage import GcsClient
+from etl_framework.repository import database as _db_module
 from etl_framework.repository.database import Base
-from etl_framework.repository.repository import ConfigRepository
+from etl_framework.repository.repository import ConfigRepository, FileServerProfileRepository
 from etl_framework.runner.state import TestStatus
 from tests.helpers.s3_fixtures import SAMPLE_ROWS, write_parquet
 
@@ -67,7 +70,7 @@ def _wait_for_emulator(client: GcsClient, bucket_name: str) -> None:
 
 
 @pytest.fixture
-def live_env(tmp_path):
+def live_env(tmp_path, monkeypatch):
     endpoint = os.environ.get("GCP_STORAGE_ENDPOINT_URL", "http://127.0.0.1:14443")
     project = os.environ.get("GCP_PROJECT", "atom-test")
     cfg = GcpConfig(auth="anonymous", project=project, storage_endpoint_url=endpoint)
@@ -79,6 +82,7 @@ def live_env(tmp_path):
 
     engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(engine)
+    monkeypatch.setattr(_db_module, "SessionLocal", sessionmaker(bind=engine))
 
     try:
         with Session(engine) as db:
@@ -205,3 +209,148 @@ def test_live_gcs_12mb_upload_download_sha256_and_abort(live_env):
 
     with pytest.raises(GcsObjectNotFoundError):
         gcs.head_object(bucket, "large/aborted.bin")
+
+
+def _wait_for_floci_s3(s3_client, bucket_name: str) -> None:
+    deadline = time.monotonic() + 30.0
+    last_exc: Exception | None = None
+    while time.monotonic() < deadline:
+        try:
+            s3_client.list_buckets()
+            s3_client.create_bucket(Bucket=bucket_name)
+            return
+        except Exception as exc:
+            last_exc = exc
+            time.sleep(1.0)
+    raise RuntimeError(f"floci S3 emulator did not become ready: {last_exc}")
+
+
+@pytest.fixture
+def live_s3_and_gcs(live_env):
+    gcs, gcs_bucket, db, _config_id, tmp_path = live_env
+    s3_endpoint = os.environ.get("AWS_S3_ENDPOINT_URL", "http://127.0.0.1:4566")
+    s3_client = boto3.client(
+        "s3",
+        endpoint_url=s3_endpoint,
+        aws_access_key_id="test",
+        aws_secret_access_key="test",
+        region_name="us-east-1",
+        config=BotoConfig(s3={"addressing_style": "path"}),
+    )
+    s3_bucket = f"atom-s3-{uuid.uuid4().hex[:10]}"
+    _wait_for_floci_s3(s3_client, s3_bucket)
+
+    profiles = FileServerProfileRepository(db)
+    profiles.create({
+        "name": "live-s3",
+        "kind": "s3",
+        "aws_access_key_id": "test",
+        "aws_secret_access_key": "test",
+        "region_name": "us-east-1",
+        "endpoint_url": s3_endpoint,
+    })
+    profiles.create({
+        "name": "live-gcs",
+        "kind": "gcs",
+        "auth_method": "anonymous",
+        "gcp_project": os.environ.get("GCP_PROJECT", "atom-test"),
+        "endpoint_url": os.environ.get("GCP_STORAGE_ENDPOINT_URL", "http://127.0.0.1:14443"),
+    })
+
+    try:
+        yield gcs, gcs_bucket, s3_client, s3_bucket, db, tmp_path
+    finally:
+        try:
+            resp = s3_client.list_objects_v2(Bucket=s3_bucket)
+            for item in resp.get("Contents", []) or []:
+                s3_client.delete_object(Bucket=s3_bucket, Key=item["Key"])
+            s3_client.delete_bucket(Bucket=s3_bucket)
+        except Exception:
+            pass
+
+
+def test_live_s3_to_gcs_and_back_watcher_and_multi_file(live_s3_and_gcs):
+    gcs, gcs_bucket, s3, s3_bucket, db, _tmp_path = live_s3_and_gcs
+
+    pairs = {
+        "eu": b"id,region,amount\n1,eu,100\n2,eu,200\n",
+        "us": b"id,region,amount\n3,us,300\n4,us,400\n",
+        "apac": b"id,region,amount\n5,apac,500\n",
+        "latam": b"id,region,amount\n6,latam,600\n7,latam,700\n",
+    }
+    for region, payload in pairs.items():
+        s3.put_object(Bucket=s3_bucket, Key=f"source/sales_{region}.csv", Body=payload)
+
+    ex = RunExecutor(
+        db=db,
+        run_id="live-s3-gcs-run",
+        source_env="qa",
+        target_env="prod",
+        job_sequence=[],
+        run_settings=RunSettings(use_live_connections=True, max_workers=4),
+    )
+
+    # 1. Transfer S3 -> GCS
+    s3_to_gcs = ex._execute_file_transfer(JobDefinition(
+        name="s3_to_gcs",
+        job_type="file_transfer",
+        params={
+            "source": {"kind": "s3", "root": f"s3://{s3_bucket}/source", "pattern": "sales_*.csv", "credentials_ref": "live-s3"},
+            "destination": {"kind": "gcs", "root": f"gs://{gcs_bucket}/source", "credentials_ref": "live-gcs"},
+            "on_exists": "fail",
+        },
+    ))
+    assert s3_to_gcs.status == TestStatus.PASSED
+    assert s3_to_gcs.mismatch_summary["copied"] == 4
+    for region, payload in pairs.items():
+        assert gcs.get_object(gcs_bucket, f"source/sales_{region}.csv") == payload
+
+    # 2. Transfer GCS -> S3 (back)
+    gcs_to_s3 = ex._execute_file_transfer(JobDefinition(
+        name="gcs_to_s3",
+        job_type="file_transfer",
+        params={
+            "source": {"kind": "gcs", "root": f"gs://{gcs_bucket}/source", "pattern": "sales_*.csv", "credentials_ref": "live-gcs"},
+            "destination": {"kind": "s3", "root": f"s3://{s3_bucket}/roundtrip", "credentials_ref": "live-s3"},
+            "on_exists": "fail",
+        },
+    ))
+    assert gcs_to_s3.status == TestStatus.PASSED
+    assert gcs_to_s3.mismatch_summary["copied"] == 4
+    for region, payload in pairs.items():
+        assert s3.get_object(Bucket=s3_bucket, Key=f"roundtrip/sales_{region}.csv")["Body"].read() == payload
+
+    # 3. File watcher finds a file in GCS
+    watcher = ex._execute_file_watcher(JobDefinition(
+        name="watch_gcs",
+        job_type="file_watcher",
+        params={
+            "location": {"kind": "gcs", "root": f"gs://{gcs_bucket}/source", "pattern": "sales_eu.csv", "credentials_ref": "live-gcs"},
+            "content_match": {"text": "1,eu,100", "is_regex": False},
+            "max_tries": 2,
+            "poll_interval_seconds": 0.1,
+        },
+    ))
+    assert watcher.status == TestStatus.PASSED
+    assert watcher.source_file_name == "sales_eu.csv"
+
+    # 4. Multi-file job comparing S3 source/ with GCS source/ using >= 4 concurrent pairs
+    mf = ex._build_case(JobDefinition(
+        name="reconcile_s3_vs_gcs",
+        job_type="reconciliation",
+        key_columns=["id"],
+        params={
+            "source_mode": "multi_file",
+            "file_mapping": {
+                "strategy": "explicit",
+                "match_on": ["region"],
+                "source": {"kind": "s3", "root": f"s3://{s3_bucket}/source", "pattern": "sales_{region}.csv", "credentials_ref": "live-s3"},
+                "target": {"kind": "gcs", "root": f"gs://{gcs_bucket}/source", "pattern": "sales_{region}.csv", "credentials_ref": "live-gcs"},
+            },
+        },
+    ))()
+    assert mf.status == TestStatus.PASSED
+    assert mf.mismatch_summary["pairs_total"] == 4
+    assert mf.mismatch_summary["pairs_passed"] == 4
+    assert mf.source_row_count == 7
+    assert mf.target_row_count == 7

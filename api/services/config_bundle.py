@@ -78,6 +78,9 @@ def _export_file_server(profile) -> dict:
         "region_name": profile.region_name, "endpoint_url": profile.endpoint_url,
         "protocol": profile.protocol, "api_key_header": profile.api_key_header,
         "api_key": profile.api_key, "tls_ca_bundle": profile.tls_ca_bundle,
+        "gcp_credentials_json": profile.gcp_credentials_json,
+        "gcp_project": profile.gcp_project,
+        "gcp_impersonate_service_account": profile.gcp_impersonate_service_account,
     }
     return _strip_file_server_secrets(data)
 

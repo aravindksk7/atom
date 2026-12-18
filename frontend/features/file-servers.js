@@ -39,6 +39,14 @@
           if (!allowed.includes(d.auth_method)) d.auth_method = 'password';
           if (d.protocol === 'sftp' && (!port || port === 445)) d.port = 22;
         }
+        else if (d.kind === 'gcs') {
+          if (!['gcp_adc', 'gcp_json', 'anonymous'].includes(d.auth_method)) d.auth_method = 'gcp_adc';
+        }
+      },
+
+      fileServersForKind(kind) {
+        const allowed = (kind === 'sftp' || kind === 'scp') ? ['sftp', 'scp'] : [kind];
+        return (this.fileServers || []).filter(f => allowed.includes(f.kind));
       },
 
       async saveFileServer() {
@@ -71,7 +79,7 @@
         try {
           const result = await api('POST', `/api/file-servers/${id}/test`, { accept_fingerprint: Boolean(acceptFingerprint) });
           this.fileServerTestResult = { ...this.fileServerTestResult, [id]: result };
-          if (result.status === 'ok') this.toast('success', 'Connection OK');
+          if (result.status === 'ok') this.toast('success', result.message || 'Connection OK');
         } catch (e) {
           this.toast('error', 'Test failed', e.message);
         }
