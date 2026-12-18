@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from api.main import app
-from etl_framework.config.models import EnvironmentConfig, SECRET_FIELDS
+from etl_framework.config.models import ApiEndpointEntry, EnvironmentConfig, SECRET_FIELDS
 from etl_framework.repository import database as _db_module
 from etl_framework.repository.database import Base
 import etl_framework.repository.models  # noqa: F401
@@ -263,3 +263,21 @@ def test_environment_config_validates_literals_and_max_bytes_billed():
 
     with pytest.raises(ValidationError):
         EnvironmentConfig(db_host="localhost", db_password="pw", gcp_auth="iam")
+
+
+def test_secrets_blanked_by_a_bundle_export_read_as_empty():
+    """A bundle import stores null for each secret it left out."""
+    secrets = SECRET_FIELDS & set(EnvironmentConfig.model_fields)
+    env = EnvironmentConfig(db_host="h", **dict.fromkeys(secrets))
+    assert {getattr(env, field) for field in secrets} == {""}
+
+    endpoint_secrets = SECRET_FIELDS & set(ApiEndpointEntry.model_fields)
+    endpoint = ApiEndpointEntry(**dict.fromkeys(endpoint_secrets))
+    assert {getattr(endpoint, field) for field in endpoint_secrets} == {""}
+
+
+def test_validation_errors_never_quote_the_rejected_settings():
+    with pytest.raises(ValidationError) as err:
+        EnvironmentConfig(db_password="hunter2", gcp_credentials_json={"private_key": "hunter2"})
+    assert "db_host" in str(err.value)
+    assert "hunter2" not in str(err.value)

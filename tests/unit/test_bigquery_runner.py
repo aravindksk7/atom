@@ -362,3 +362,79 @@ def test_backtick_quoted_keywords_and_dashes_accepted_by_bigquery_runner():
             "SELECT * FROM `unclosed",
             maximum_bytes_billed=1024,
         )
+
+
+@pytest.mark.parametrize("bad_sql", [
+    "SELECT 1 # '\n; DELETE FROM t WHERE true; SELECT 1 # '",
+    "SELECT '''a'b'''; DELETE FROM t WHERE true; SELECT '''a'b'''",
+])
+def test_statements_hidden_by_bigquery_syntax_never_reach_google(config_repo, monkeypatch, bad_sql):
+    from etl_framework.runner.job_validation import validate_job_definition
+
+    cfg = _create_gcp_config(config_repo)
+    built = []
+    monkeypatch.setattr(GcpRuntime, "bigquery_client", lambda self, ref: built.append(ref))
+    with pytest.raises(ValueError, match="read-only"):
+        BigQueryService(config_repo).run_query(cfg.id, bad_sql)
+    client = FakeBigQueryClient()
+    with pytest.raises(ValueError, match="read-only"):
+        BigQueryRunner(client).run(bad_sql, maximum_bytes_billed=1)
+    assert built == []
+    issues = validate_job_definition(
+        {"name": "j", "job_type": "bigquery_query", "params": {"config_id": cfg.id, "query": bad_sql}}
+    )
+    assert any(i.field == "params.query" for i in issues)
+
+
+def test_missing_project_names_the_field_to_fill(config_repo, monkeypatch):
+    import google.auth
+    from google.auth.exceptions import DefaultCredentialsError
+
+    def no_adc(*args, **kwargs):
+        raise DefaultCredentialsError("no ADC")
+
+    monkeypatch.setattr(google.auth, "default", no_adc)
+    monkeypatch.delenv("GOOGLE_CLOUD_PROJECT", raising=False)
+    cfg = _create_gcp_config(
+        config_repo, gcp_auth="anonymous", gcp_project="", gcp_bigquery_endpoint_url="http://127.0.0.1:19050",
+    )
+    with pytest.raises(GCPCredentialError, match="gcp_project"):
+        GcpRuntime(config_repo).bigquery_client(cfg.id)
+
+
+class _JobFailingWhileRunning(FakeQueryJob):
+    """Like the library: the job's error is known only once result() raises."""
+
+    def __init__(self, reason, exc):
+        super().__init__(result_exc=exc)
+        self._reason = reason
+
+    def result(self, timeout=None, **kwargs):
+        self.error_result = {"reason": self._reason, "message": str(self._result_exc)}
+        return super().result(timeout=timeout, **kwargs)
+
+
+def test_query_over_its_byte_limit_fails_instead_of_erroring():
+    from google.api_core.exceptions import InternalServerError
+
+    job = _JobFailingWhileRunning(
+        "bytesBilledLimitExceeded", InternalServerError("Query exceeded limit for bytes billed: 10"),
+    )
+    result = BigQueryRunner(FakeBigQueryClient(job)).run("SELECT 1", maximum_bytes_billed=10)
+    assert result.state == "FAILED"
+    assert "bytes billed" in result.error
+
+
+def test_a_google_outage_still_raises():
+    from google.api_core.exceptions import InternalServerError
+
+    job = _JobFailingWhileRunning("backendError", InternalServerError("try again"))
+    with pytest.raises(InternalServerError):
+        BigQueryRunner(FakeBigQueryClient(job)).run("SELECT 1", maximum_bytes_billed=10)
+
+
+def test_long_decimals_keep_every_digit():
+    long = Decimal("12345678901234567.89")
+    job = FakeQueryJob(rows=[{"amount": long, "parts": [{"v": long}], "short": Decimal("12.34")}])
+    row = BigQueryRunner(FakeBigQueryClient(job)).run("SELECT 1", maximum_bytes_billed=10).rows[0]
+    assert row == {"amount": str(long), "parts": [{"v": str(long)}], "short": 12.34}

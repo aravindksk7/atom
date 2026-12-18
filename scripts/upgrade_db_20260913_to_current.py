@@ -111,7 +111,10 @@ FILE_SERVER_PROFILE_COLUMNS = {
 # upgrade's target schema (etl_framework.repository.database._ensure_file_server_columns).
 # Tolerated when present so a database the newer application has already
 # opened is not rejected as incompatible.
-FILE_SERVER_PROFILE_LATER_COLUMNS = frozenset({"protocol", "api_key_header", "api_key", "tls_ca_bundle"})
+FILE_SERVER_PROFILE_LATER_COLUMNS = frozenset({
+    "protocol", "api_key_header", "api_key", "tls_ca_bundle",
+    "gcp_credentials_json", "gcp_project", "gcp_impersonate_service_account",
+})
 
 ADDED_COLUMN_SPECS = {
     "test_runs.run_batch_id": ColumnSpec("TEXT"),

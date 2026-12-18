@@ -277,3 +277,33 @@ def test_airflow_runtime_missing_config_maps_to_404(config_repo):
     with pytest.raises(HTTPException) as err:
         AwsAirflowRuntime(config_repo).client(999)
     assert err.value.status_code == 404
+
+
+def test_run_dag_to_completion_signs_in_once(monkeypatch):
+    fake_client = MagicMock()
+    fake_client.trigger_dag_run_sync.return_value = _run("run_1", "test_dag", "queued")
+    fake_client.get_dag_run_sync.side_effect = [_run("run_1", "test_dag", s) for s in ("queued", "running", "success")]
+    fake_client.list_task_instances_sync.return_value = []
+    runtime = MagicMock()
+    runtime.client.return_value = fake_client
+    monkeypatch.setattr("api.services.aws_airflow_service.time.sleep", lambda _: None)
+
+    AwsAirflowService(runtime=runtime).run_dag_to_completion(1, "test_dag", max_attempts=5)
+
+    runtime.client.assert_called_once_with(1)
+
+
+@pytest.mark.asyncio
+async def test_run_dag_to_completion_async_signs_in_once():
+    fake_client = AsyncMock()
+    fake_client.trigger_dag_run.return_value = _run("run_1", "test_dag", "queued")
+    fake_client.get_dag_run.side_effect = [_run("run_1", "test_dag", s) for s in ("queued", "running", "success")]
+    fake_client.list_task_instances.return_value = []
+    runtime = MagicMock()
+    runtime.client.return_value = fake_client
+
+    await AwsAirflowService(runtime=runtime).run_dag_to_completion_async(
+        1, "test_dag", poll_interval_seconds=0, max_attempts=5,
+    )
+
+    runtime.client.assert_called_once_with(1)

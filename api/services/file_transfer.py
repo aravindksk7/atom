@@ -695,6 +695,13 @@ def is_transport_error(exc: BaseException | None) -> bool:
     except ImportError:
         pass
     try:
+        from google.cloud.storage.exceptions import InvalidResponse
+
+        if isinstance(exc, InvalidResponse):  # a refused upload, e.g. 403
+            return True
+    except ImportError:
+        pass
+    try:
         import requests.exceptions
 
         if isinstance(exc, requests.exceptions.ConnectionError):

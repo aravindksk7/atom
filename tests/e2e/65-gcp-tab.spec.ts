@@ -331,6 +331,8 @@ test.describe('65 Google Cloud tab', () => {
     await authedPage.locator('[data-testid="gcp-bigquery-assertion-operator"]').nth(0).selectOption('==');
     await authedPage.locator('[data-testid="gcp-bigquery-assertion-value"]').nth(0).fill('0');
 
+    await authedPage.locator('[data-testid="gcp-bigquery-expected-status-select"]').selectOption('FAILED');
+
     await authedPage.locator('[data-testid="gcp-bigquery-create-job-btn"]').click();
     await expect.poll(() => jobBody).not.toBeNull();
     expect(jobBody.job_type).toBe('bigquery_query');
@@ -341,6 +343,7 @@ test.describe('65 Google Cloud tab', () => {
       maximum_bytes_billed: 50000000,
       min_rows: 100,
       max_rows_assert: 1000,
+      expected_status: 'FAILED',
       metric_assertions: {
         'null_counts.amount': 0,
       },

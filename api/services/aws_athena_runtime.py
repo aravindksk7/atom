@@ -46,7 +46,7 @@ def _is_custom_emulator_endpoint(endpoint_url: str) -> bool:
     if not endpoint_url:
         return False
     host = (urlparse(endpoint_url).hostname or "").lower()
-    return bool(host) and not host.endswith(".amazonaws.com")
+    return bool(host) and not host.endswith((".amazonaws.com", ".amazonaws.com.cn"))
 
 
 class AwsAthenaRuntime:

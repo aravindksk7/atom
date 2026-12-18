@@ -240,6 +240,15 @@ def test_is_transport_error_recognizes_google_and_requests_errors():
     assert ft.is_transport_error(GcsObjectNotFoundError("bkt", "k")) is False
 
 
+def test_a_refused_upload_is_a_transport_error():
+    import requests
+    from google.cloud.storage.exceptions import InvalidResponse
+
+    refused = requests.Response()
+    refused.status_code = 403
+    assert ft.is_transport_error(InvalidResponse(refused, "Request failed with status code", 403)) is True
+
+
 def test_gcs_kind_accepted_in_all_specs_and_validation():
     assert "gcs" in LOCATION_KINDS
     assert "gcs" in REMOTE_KINDS

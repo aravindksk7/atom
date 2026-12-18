@@ -228,6 +228,14 @@
         </div>
       </div>
 
+      <div class="mb-3">
+        <label class="field-label" for="a11y-gcp-bigquery-expected-status">Expected Query Status</label>
+        <select x-model="gcpBigqueryExpectedStatus" class="field-input field-select" data-testid="gcp-bigquery-expected-status-select" id="a11y-gcp-bigquery-expected-status">
+          <option value="SUCCEEDED">SUCCEEDED</option>
+          <option value="FAILED">FAILED</option>
+        </select>
+      </div>
+
       <div class="mt-4 mb-3">
         <div class="block text-sm font-medium text-slate-700 mb-2">Metric Assertions</div>
         <template x-for="(ast, index) in gcpBigqueryMetricAssertions" :key="index">

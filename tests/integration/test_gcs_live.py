@@ -16,7 +16,6 @@ from botocore.config import Config as BotoConfig
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy.pool import StaticPool
 
 from api.schemas import JobDefinition, RunSettings
 from api.services.run_executor import RunExecutor
@@ -80,7 +79,9 @@ def live_env(tmp_path, monkeypatch):
     bucket_name = f"atom-live-{uuid.uuid4().hex[:10]}"
     _wait_for_emulator(gcs, bucket_name)
 
-    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    # A file, not :memory: with StaticPool: multi_file pairs look up profiles from several
+    # threads at once, and one shared connection makes those lookups fail at random.
+    engine = create_engine(f"sqlite:///{(tmp_path / 'live.db').as_posix()}", connect_args={"check_same_thread": False})
     Base.metadata.create_all(engine)
     monkeypatch.setattr(_db_module, "SessionLocal", sessionmaker(bind=engine))
 
@@ -99,6 +100,7 @@ def live_env(tmp_path, monkeypatch):
             )
             yield gcs, bucket_name, db, rec.id, tmp_path
     finally:
+        engine.dispose()
         try:
             raw = gcs._client()
             for blob in list(raw.list_blobs(bucket_name)):

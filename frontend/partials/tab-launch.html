@@ -638,6 +638,17 @@
             <option value="api_reconciliation">api_reconciliation</option>
             <option value="file_watcher">file_watcher</option>
             <option value="file_transfer">file_transfer</option>
+            <option value="gcs_row_count">gcs_row_count</option>
+            <option value="gcs_format_validation">gcs_format_validation</option>
+            <option value="gcs_partition_check">gcs_partition_check</option>
+            <option value="bigquery_query">bigquery_query</option>
+            <option value="s3_row_count">s3_row_count</option>
+            <option value="s3_format_validation">s3_format_validation</option>
+            <option value="s3_partition_check">s3_partition_check</option>
+            <option value="aws_glue_catalog_compare">aws_glue_catalog_compare</option>
+            <option value="aws_glue_job_run">aws_glue_job_run</option>
+            <option value="aws_athena_query">aws_athena_query</option>
+            <option value="airflow_dag_run">airflow_dag_run</option>
           </select>
         </div>
         <div x-show="['reconciliation','freshness','schema_snapshot','profile'].includes(jobModal.job_type)">
@@ -1328,6 +1339,13 @@
           <p class="text-xs text-slate-400">
             Copies every file under the source that matches the pattern. The destination file server needs write permission. "scp" targets are treated as SFTP under the hood. Use "skip" to make a restarted sequence resume without failing on files already copied. Point a downstream reconciliation job at the same destination.
           </p>
+        </div>
+        <!-- AWS / Google Cloud / Airflow params -->
+        <div x-show="isCloudJobType(jobModal.job_type)">
+          <label class="field-label" for="a11y-launch-cloud-params">Parameters (JSON)</label>
+          <textarea x-model="jobModal.cloud_params_raw" rows="12" class="field-input font-mono text-xs"
+                    data-testid="job-modal-cloud-params-input" id="a11y-launch-cloud-params"></textarea>
+          <p class="text-xs text-slate-500">To build this job with a form, use the AWS or Google Cloud tab. Change its parameters here.</p>
         </div>
         <!-- Freshness params -->
         <div x-show="jobModal.job_type === 'freshness'" class="space-y-3">

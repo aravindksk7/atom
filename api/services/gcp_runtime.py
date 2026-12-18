@@ -5,6 +5,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from etl_framework.config.models import EnvironmentConfig
+from etl_framework.exceptions import GCPCredentialError
 from etl_framework.gcp.config import GcpConfig, gcp_config_from_env
 from etl_framework.gcp.credentials import build_credentials, validate_gcp_endpoint_url
 from etl_framework.gcp.storage import GcsClient
@@ -60,4 +61,13 @@ class GcpRuntime:
             kwargs["location"] = cfg.location
         if cfg.bigquery_endpoint_url:
             kwargs["client_options"] = {"api_endpoint": cfg.bigquery_endpoint_url}
-        return bigquery.Client(**kwargs)
+        if project:
+            return bigquery.Client(**kwargs)
+        from google.auth.exceptions import GoogleAuthError
+
+        try:
+            return bigquery.Client(**kwargs)  # falls back to the environment's project
+        except (GoogleAuthError, OSError):
+            raise GCPCredentialError(
+                "No Google Cloud project found. Set Project (gcp_project) in the config's Google Cloud section."
+            ) from None

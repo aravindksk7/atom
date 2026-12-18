@@ -203,6 +203,28 @@ test.describe('64 config cloud settings', () => {
     await testId(page, 'config-modal-cancel-btn').click();
   });
 
+  test('refuses a byte limit BigQuery cannot use, and drops a hidden impersonation account', async ({ authedPage: page }) => {
+    const cfgName = `e2e-cloud-anon-${STAMP}`;
+    await openConfigTab(page);
+    await testId(page, 'config-new-btn').click();
+    await testId(page, 'config-modal-name-input').fill(cfgName);
+    await testId(page, 'config-gcp-section').locator('button').first().click();
+    await testId(page, 'config-gcp-impersonate-service-account').fill('etl@p.iam.gserviceaccount.com');
+    await testId(page, 'config-gcp-auth').selectOption('anonymous');
+    await testId(page, 'config-gcp-max-bytes-billed').fill('-5');
+    await testId(page, 'config-modal-save-btn').click();
+    await expect(page.getByText('must be > 0, got -5').first()).toBeVisible();
+    await expect(testId(page, 'config-modal')).toBeVisible();
+
+    await testId(page, 'config-gcp-max-bytes-billed').fill('5');
+    await testId(page, 'config-modal-save-btn').click();
+    await expect(testId(page, 'config-modal')).toBeHidden();
+    const all = (await (await ctx.get('/api/configs')).json()) as Array<{ name: string; config_data: Record<string, unknown> }>;
+    const saved = all.find((cfg) => cfg.name === cfgName)!;
+    expect(saved.config_data.gcp_max_bytes_billed).toBe(5);
+    expect(saved.config_data.gcp_impersonate_service_account).toBe('');
+  });
+
   test('credentials field only shows for a pasted credential', async ({ authedPage: page }) => {
     await openConfigTab(page);
     await testId(page, 'config-new-btn').click();

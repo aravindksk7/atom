@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import concurrent.futures
 from dataclasses import dataclass, field
+from decimal import Decimal
 import math
 import re
 from typing import Any
@@ -95,12 +96,23 @@ def _schema_column_types(row_iter: Any, job: Any) -> dict[str, str]:
     return types
 
 
+def _long_decimals_as_text(value: Any) -> Any:
+    """A decimal with more digits than a float holds stays exact as text."""
+    if isinstance(value, Decimal):
+        return value if Decimal(repr(float(value))) == value else str(value)
+    if isinstance(value, dict):
+        return {k: _long_decimals_as_text(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_long_decimals_as_text(v) for v in value]
+    return value
+
+
 def _row_to_dict(row: Any) -> dict[str, Any]:
     if hasattr(row, "items"):
         raw = dict(row.items())
     else:
         raw = dict(row)
-    return {str(k): json_safe(v) for k, v in raw.items()}
+    return {str(k): json_safe(_long_decimals_as_text(v)) for k, v in raw.items()}
 
 
 class BigQueryRunner:
@@ -119,7 +131,7 @@ class BigQueryRunner:
         timeout_seconds: float = 300,
         dry_run: bool = False,
     ) -> BigQueryResult:
-        cleaned_sql = reject_mutating_sql(query)
+        cleaned_sql = reject_mutating_sql(query, dialect="bigquery")
         billed_limit = validate_maximum_bytes_billed(maximum_bytes_billed)
         row_limit = _validate_max_rows(max_rows)
         timeout = _validate_timeout(timeout_seconds)
@@ -188,7 +200,12 @@ class BigQueryRunner:
             except Exception:
                 pass
             raise
-        except query_failure_types as exc:
+        except Exception as exc:
+            # Going over the byte limit arrives as a server error; only the job
+            # says that the query, not Google, is at fault.
+            reason = (getattr(job, "error_result", None) or {}).get("reason")
+            if not isinstance(exc, query_failure_types) and reason != "bytesBilledLimitExceeded":
+                raise
             return BigQueryResult(
                 job_id=getattr(job, "job_id", None),
                 state="FAILED",

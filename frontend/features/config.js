@@ -359,7 +359,8 @@
         gcp_project: m.gcp_project || '',
         gcp_location: m.gcp_location || '',
         gcp_credentials_json: m.gcp_credentials_json || '',
-        gcp_impersonate_service_account: m.gcp_impersonate_service_account || '',
+        // Hidden in the form when there is no sign-in to impersonate from.
+        gcp_impersonate_service_account: m.gcp_auth === 'anonymous' ? '' : (m.gcp_impersonate_service_account || ''),
         gcp_storage_endpoint_url: m.gcp_storage_endpoint_url || '',
         gcp_bigquery_endpoint_url: m.gcp_bigquery_endpoint_url || '',
         gcp_max_bytes_billed: (m.gcp_max_bytes_billed !== '' && m.gcp_max_bytes_billed !== null && m.gcp_max_bytes_billed !== undefined)

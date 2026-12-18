@@ -91,13 +91,12 @@ class AwsAirflowService:
         poll_interval_seconds: float = 1.0,
         max_attempts: int = 60,
     ) -> dict[str, Any]:
-        started = self.trigger_dag_run(config_id, dag_id, conf=conf)
-        dag_run_id = started["dag_run_id"]
-        status: dict[str, Any] | None = None
+        client = self._client(config_id)  # one sign-in; the client renews it on a 401
+        dag_run_id = client.trigger_dag_run_sync(dag_id, conf=conf).dag_run_id
         for attempt in range(max_attempts):
-            status = self.get_dag_run_status(config_id, dag_id, dag_run_id)
-            if status["state"] in TERMINAL_STATES:
-                return status
+            run = client.get_dag_run_sync(dag_id, dag_run_id)
+            if run.state in TERMINAL_STATES:
+                return _status_dict(run, client.list_task_instances_sync(dag_id, dag_run_id))
             if poll_interval_seconds and attempt < max_attempts - 1:
                 time.sleep(poll_interval_seconds)
         raise TimeoutError(
@@ -145,13 +144,12 @@ class AwsAirflowService:
         poll_interval_seconds: float = 1.0,
         max_attempts: int = 60,
     ) -> dict[str, Any]:
-        started = await self.trigger_dag_run_async(config_id, dag_id, conf=conf)
-        dag_run_id = started["dag_run_id"]
-        status: dict[str, Any] | None = None
+        client = self._client(config_id)
+        dag_run_id = (await client.trigger_dag_run(dag_id, conf=conf)).dag_run_id
         for attempt in range(max_attempts):
-            status = await self.get_dag_run_status_async(config_id, dag_id, dag_run_id)
-            if status["state"] in TERMINAL_STATES:
-                return status
+            run = await client.get_dag_run(dag_id, dag_run_id)
+            if run.state in TERMINAL_STATES:
+                return _status_dict(run, await client.list_task_instances(dag_id, dag_run_id))
             if poll_interval_seconds and attempt < max_attempts - 1:
                 await asyncio.sleep(poll_interval_seconds)
         raise TimeoutError(

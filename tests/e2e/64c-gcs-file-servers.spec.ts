@@ -12,7 +12,7 @@ const FAKE_SA_JSON = JSON.stringify({
   token_uri: 'https://oauth2.googleapis.com/token',
 });
 
-test.describe('65 gcs file server and job editor', () => {
+test.describe('64c gcs file server and job editor', () => {
   const createdJobNames: string[] = [];
   const createdFileServerNames: string[] = [];
 
@@ -67,6 +67,77 @@ test.describe('65 gcs file server and job editor', () => {
     await expect(authedPage.locator('[data-testid="file-server-gcs-credentials-input"]')).toHaveValue('********');
     await authedPage.locator('[data-testid="file-server-save-btn"]').click();
     await expect(authedPage.locator('[data-testid="file-server-save-btn"]')).toBeHidden();
+  });
+
+  test('switching kind away from GCS drops the Google sign-in method', async ({ authedPage }) => {
+    const name = `e2e-gcs-switch-${Date.now()}`;
+    createdFileServerNames.push(name);
+    await openAddGcsModal(authedPage, name);
+    await authedPage.locator('[data-testid="file-server-kind-select"]').selectOption('s3');
+    const [request] = await Promise.all([
+      authedPage.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/api/file-servers')),
+      authedPage.locator('[data-testid="file-server-save-btn"]').click(),
+    ]);
+    expect(request.postDataJSON()).toMatchObject({ kind: 's3', auth_method: 'password' });
+  });
+
+  test('an account to impersonate is not saved once sign-in is off', async ({ authedPage }) => {
+    const name = `e2e-gcs-anon-${Date.now()}`;
+    createdFileServerNames.push(name);
+    await openAddGcsModal(authedPage, name);
+    await authedPage.locator('[data-testid="file-server-gcs-impersonate-input"]').fill('sa@p.iam.gserviceaccount.com');
+    await authedPage.locator('[data-testid="file-server-gcs-auth-select"]').selectOption('anonymous');
+    await expect(authedPage.locator('[data-testid="file-server-gcs-impersonate-input"]')).toBeHidden();
+    const [request] = await Promise.all([
+      authedPage.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/api/file-servers')),
+      authedPage.locator('[data-testid="file-server-save-btn"]').click(),
+    ]);
+    expect(request.postDataJSON()).toMatchObject({ auth_method: 'anonymous', gcp_impersonate_service_account: '' });
+  });
+
+  test('cloud jobs open in the job editor with their parameters and save changes', async ({ authedPage, adminToken }) => {
+    const stamp = Date.now();
+    const cases = [
+      { job_type: 'gcs_row_count', params: { config_id: 1, bucket: 'b', key: 'k.csv', fmt: 'csv', min_rows: 2 } },
+      { job_type: 'bigquery_query', params: { config_id: 1, query: 'SELECT 1 AS n', max_rows: 100 } },
+      { job_type: 's3_partition_check', params: { config_id: 1, bucket: 'b', prefix: 'p/' } },
+      { job_type: 'airflow_dag_run', params: { config_id: 1, dag_id: 'd', conf: {} } },
+    ];
+    const ctx = await authedContext(adminToken);
+    try {
+      for (const c of cases) {
+        const name = `e2e-edit-${c.job_type}-${stamp}`;
+        createdJobNames.push(name);
+        const made = await ctx.post('/api/jobs', { data: { name, job_type: c.job_type, params: c.params, key_columns: [] } });
+        expect(made.ok()).toBeTruthy();
+      }
+      await authedPage.goto('/');
+      await authedPage.locator('[data-testid="nav-tab-jobs"]').click();
+      const params = authedPage.locator('[data-testid="job-modal-cloud-params-input"]');
+      for (const c of cases) {
+        const name = `e2e-edit-${c.job_type}-${stamp}`;
+        await authedPage.locator(`[data-testid="job-row-${name}-edit-btn"]`).click();
+        await expect(authedPage.locator('[data-testid="job-modal-type-select"]')).toHaveValue(c.job_type);
+        await authedPage.locator('[data-testid="job-modal-tab-settings"]').click();
+        expect(JSON.parse(await params.inputValue())).toEqual(c.params);
+
+        // Invalid JSON is refused and the dialog stays open.
+        await params.fill('{');
+        await authedPage.locator('[data-testid="job-modal-save-btn"]').click();
+        await expect(authedPage.getByText('Parameters must be a valid JSON object').first()).toBeVisible();
+
+        const changed = { ...c.params, config_id: 2 };
+        await params.fill(JSON.stringify(changed));
+        await authedPage.locator('[data-testid="job-modal-save-btn"]').click();
+        await expect(authedPage.locator('[data-testid="job-modal"]')).toBeHidden();
+        const all = (await (await ctx.get('/api/jobs')).json()) as Array<{ name: string; job_type: string; params: unknown }>;
+        const saved = all.find((j) => j.name === name)!;
+        expect(saved.job_type).toBe(c.job_type);
+        expect(saved.params).toEqual(changed);
+      }
+    } finally {
+      await ctx.dispose();
+    }
   });
 
   test('GCS anonymous profile without endpoint_url is rejected and stays unsaved', async ({ authedPage }) => {

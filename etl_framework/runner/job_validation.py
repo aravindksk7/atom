@@ -196,7 +196,7 @@ def _validate_bigquery_query(params: dict[str, Any], issues: list[ValidationIssu
     query = params.get("query")
     if not query:
         issues.append(ValidationIssue("params.query", "BigQuery jobs require 'query' in params"))
-    elif not is_read_only_sql(str(query)):
+    elif not is_read_only_sql(str(query), dialect="bigquery"):
         issues.append(ValidationIssue("params.query", "BigQuery query must be a single read-only SELECT or WITH query"))
     min_rows = _non_negative_int(params, "min_rows", issues)
     max_rows_assert = _non_negative_int(params, "max_rows_assert", issues)

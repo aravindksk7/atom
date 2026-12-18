@@ -33,6 +33,7 @@
       gcpBigqueryMaxRows: '100',
       gcpBigqueryMinRows: '',
       gcpBigqueryMaxRowsAssert: '',
+      gcpBigqueryExpectedStatus: 'SUCCEEDED',
       gcpBigqueryMetricAssertions: [],
       gcpBigqueryJobName: '',
       gcpBigqueryResult: null,
@@ -270,6 +271,7 @@
         const maxRowsAssert = String(this.gcpBigqueryMaxRowsAssert || '').trim();
         if (minRows !== '') params.min_rows = Number(minRows);
         if (maxRowsAssert !== '') params.max_rows_assert = Number(maxRowsAssert);
+        params.expected_status = this.gcpBigqueryExpectedStatus || 'SUCCEEDED';
 
         const metric_assertions = {};
         for (const ast of (this.gcpBigqueryMetricAssertions || [])) {

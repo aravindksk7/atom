@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 from unittest.mock import MagicMock
 
 import pytest
@@ -204,3 +205,18 @@ def test_gcp_runtime_storage_client_rejects_non_google_endpoint_with_oauth(db_an
         runtime = GcpRuntime(repo)
         with pytest.raises(GCPCredentialError, match=r"googleapis\.com"):
             runtime.storage_client(rec.id)
+
+
+@pytest.mark.parametrize("exc", [
+    UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"),
+    csv.Error("field larger than field limit (131072)"),
+    ValueError("bucket is required"),
+])
+def test_unreadable_files_and_bad_input_give_a_readable_400(db_and_client, mock_service, exc):
+    _, client = db_and_client
+    mock_service.row_count.side_effect = exc
+    r = client.post(
+        "/api/gcp/storage/row-count", json={"config_id": 1, "bucket": "b", "key": "k", "fmt": "csv"},
+    )
+    assert r.status_code == 400
+    assert r.json()["detail"] == {"error_type": type(exc).__name__, "message": str(exc)}

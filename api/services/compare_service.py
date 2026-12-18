@@ -6,11 +6,12 @@ import os
 import re
 import time
 from datetime import date, datetime, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Context, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Sequence
 
 import duckdb
+import numpy as np
 import pandas as pd
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
@@ -67,8 +68,7 @@ MATRIX_MAX_ROWS = 1_000_000
 def _expand_bare_table_query(query_or_table: str, *, backtick_quote: bool = False) -> str:
     """Convert a bare table name into ``SELECT * FROM ...`` while leaving SQL queries untouched."""
     stripped = str(query_or_table).strip()
-    upper = stripped.upper()
-    if not upper.startswith(("SELECT", "WITH", "(")):
+    if stripped.upper() not in ("SELECT", "WITH"):
         candidate = stripped.strip("`") if backtick_quote else stripped
         pattern = _BQ_BARE_TABLE_NAME if backtick_quote else _BARE_TABLE_NAME
         if candidate and pattern.fullmatch(candidate):
@@ -143,6 +143,75 @@ def _coerce_bigquery_rows(rows: list[dict[str, Any]], column_types: dict[str, st
         {col: _coerce_bigquery_cell(val, column_types.get(col)) for col, val in row.items()}
         for row in rows
     ]
+
+
+def _rows_frame(rows: list[dict[str, Any]]) -> pd.DataFrame:
+    """``pd.DataFrame(rows)``, which turns whole numbers with a blank among them
+    into floats, without the rounding that does to long ones."""
+    df = pd.DataFrame(rows)
+    for col in df.columns:
+        if not (pd.api.types.is_float_dtype(df[col]) and (df[col].abs() >= 2**53).any()):
+            continue
+        values = [row.get(col) for row in rows]
+        if all(v is None or isinstance(v, int) for v in values):
+            df[col] = pd.array(values, dtype="Int64")
+    return df
+
+
+_MAX_DECIMAL = Context(prec=200)  # an Oracle NUMBER has up to 126 digits before its point
+
+
+def _is_exact_number(series: pd.Series) -> bool:
+    return pd.api.types.is_integer_dtype(series) or (
+        pd.api.types.is_object_dtype(series) and pd.api.types.infer_dtype(series, skipna=True) == "decimal"
+    )
+
+
+def _rounds_as_float(series: pd.Series, tolerance: float) -> bool:
+    """Would a float lose more of some value than ``tolerance`` forgives?"""
+    values = series.dropna()
+    floats = values.astype("float64").to_numpy()
+    risky = np.isfinite(floats) & (np.spacing(np.abs(floats)) > tolerance)
+    limit = Decimal(tolerance) / 2
+    return any(
+        abs(_MAX_DECIMAL.subtract(Decimal(repr(float(f))), v if isinstance(v, Decimal) else Decimal(int(v)))) > limit
+        for f, v in zip(floats[risky], values[risky])
+    )
+
+
+def _keep_long_decimals_exact(
+    df_a: pd.DataFrame, df_b: pd.DataFrame, numeric_tolerance: float,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Comparison reads decimals as floats, which hold about 16 digits. Where
+    that would hide a difference, give both sides the same exact text instead.
+
+    Not with a tolerance of the user's own: text cannot be nearly equal. The
+    built-in one is kept by rounding to its nine places.
+    """
+    if numeric_tolerance > 0 or not (df_a.columns.is_unique and df_b.columns.is_unique):
+        return df_a, df_b
+    step = Decimal("1e-9")
+
+    def text(value: Any) -> str | None:
+        if pd.isna(value):
+            return None
+        exact = value if isinstance(value, Decimal) else Decimal(int(value))
+        if not exact.is_finite():
+            return str(exact)
+        exact = _MAX_DECIMAL.normalize(_MAX_DECIMAL.quantize(exact, step))
+        return format(exact or Decimal(0), "f")  # "or": no "-0"
+
+    exact_a, exact_b = df_a.copy(deep=False), df_b.copy(deep=False)
+    for col in df_a.columns.intersection(df_b.columns):
+        a, b = df_a[col], df_b[col]
+        if not (_is_exact_number(a) and _is_exact_number(b)):
+            continue
+        if pd.api.types.is_integer_dtype(a) and pd.api.types.is_integer_dtype(b):
+            continue  # compared as whole numbers
+        if _rounds_as_float(a, float(step)) or _rounds_as_float(b, float(step)):
+            exact_a[col] = pd.Series([text(v) for v in a], index=a.index, dtype=object)
+            exact_b[col] = pd.Series([text(v) for v in b], index=b.index, dtype=object)
+    return exact_a, exact_b
 
 
 _DEFAULT_PDF_PREVIEW_TIMEOUT_S = 60
@@ -1606,7 +1675,7 @@ class CompareService:
                     coerced = _coerce_athena_rows(results.rows, results.column_types)
                     if not coerced and results.columns:
                         return pd.DataFrame([], columns=results.columns)
-                    return pd.DataFrame(coerced)
+                    return _rows_frame(coerced)
 
             return {**spec, "query_or_table": expanded_query, "query_runner": _Runner()}
 
@@ -1649,7 +1718,7 @@ class CompareService:
             if not rows and getattr(res, "columns", None):
                 df = pd.DataFrame([], columns=res.columns)
             else:
-                df = pd.DataFrame(rows)
+                df = _rows_frame(rows)
             return {**spec, "query_or_table": expanded_query, "df": df}
 
         if source_type == "aws_glue" and not any(k in spec for k in ("df", "data", "rows")):
@@ -1718,9 +1787,10 @@ class CompareService:
     def _load_matrix_frames(self, req: MatrixCompareRequest) -> tuple["pd.DataFrame", "pd.DataFrame"]:
         spec_a = req.source_a.model_dump() if hasattr(req.source_a, "model_dump") else req.source_a
         spec_b = req.source_b.model_dump() if hasattr(req.source_b, "model_dump") else req.source_b
-        return (
+        return _keep_long_decimals_exact(
             extract_data_source(self._resolve_source_spec(spec_a)),
             extract_data_source(self._resolve_source_spec(spec_b)),
+            req.numeric_tolerance,
         )
 
     def compare_matrix(self, req: MatrixCompareRequest) -> "ReconciliationResult":

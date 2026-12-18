@@ -31,6 +31,8 @@
       onFileServerKindChange() {
         const d = this.fileServerModal.data;
         const port = Number(d.port);
+        // The Google sign-in methods exist only for gcs.
+        if (d.kind !== 'gcs' && ['gcp_adc', 'gcp_json', 'anonymous'].includes(d.auth_method)) d.auth_method = 'password';
         if (d.kind === 'smb' && (!port || port === 22)) d.port = 445;
         else if ((d.kind === 'sftp' || d.kind === 'scp') && (!port || port === 445)) d.port = 22;
         else if (d.kind === 'crushftp') {
@@ -51,6 +53,8 @@
 
       async saveFileServer() {
         const m = this.fileServerModal;
+        // Hidden in the form when there is no sign-in to impersonate from.
+        if (m.data.kind === 'gcs' && m.data.auth_method === 'anonymous') m.data.gcp_impersonate_service_account = '';
         try {
           if (m.editingId) {
             await api('PUT', `/api/file-servers/${m.editingId}`, m.data);

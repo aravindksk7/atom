@@ -25,7 +25,7 @@ class BigQueryService:
         timeout_seconds: float = 300,
         dry_run: bool = False,
     ) -> BigQueryResult:
-        reject_mutating_sql(query)
+        reject_mutating_sql(query, dialect="bigquery")
         if maximum_bytes_billed is not None:
             billed_limit = validate_maximum_bytes_billed(maximum_bytes_billed)
         else:

@@ -17,6 +17,7 @@ from api.services import compare_service as compare_service_module
 from api.services.compare_service import CompareService
 from etl_framework.gcp.bigquery import BigQueryResult
 from etl_framework.reconciliation.data_sources import extract_data_source
+from etl_framework.reconciliation.pass_rules import ActiveRule, ActiveRules, PassRuleDefinition
 from etl_framework.repository.database import Base
 from etl_framework.repository.repository import ConfigRepository
 
@@ -528,6 +529,7 @@ def test_athena_runtime_registers_json11_bridge_only_for_non_aws_endpoints() -> 
     assert _is_custom_emulator_endpoint("http://127.0.0.1:4566") is True
     assert _is_custom_emulator_endpoint("http://floci:4566") is True
     assert _is_custom_emulator_endpoint("https://athena.us-east-1.amazonaws.com") is False
+    assert _is_custom_emulator_endpoint("https://athena.cn-north-1.amazonaws.com.cn") is False
     assert _is_custom_emulator_endpoint("") is False
 
     req = SimpleNamespace(
@@ -547,3 +549,148 @@ def test_athena_runtime_registers_json11_bridge_only_for_non_aws_endpoints() -> 
         "MaxResults": 250,
         "NextToken": "tok-2",
     }
+
+
+@pytest.mark.parametrize("name", ["withdrawals", "selections.daily", "WITH_totals", "select_list"])
+def test_table_names_that_start_like_sql_are_still_tables(name) -> None:
+    expand = compare_service_module._expand_bare_table_query
+    assert expand(name) == f"SELECT * FROM {name}"
+    assert expand(name, backtick_quote=True) == f"SELECT * FROM `{name}`"
+
+
+@pytest.mark.parametrize("query", ["SELECT 1", "with x AS (SELECT 1) SELECT * FROM x", "(SELECT 1)", "SELECT", "with"])
+def test_queries_are_left_as_written(query) -> None:
+    expand = compare_service_module._expand_bare_table_query
+    assert expand(query) == query
+    assert expand(query, backtick_quote=True) == query
+
+
+LONG_ID = 9_007_199_254_740_993  # the first whole number a float cannot hold
+LONG_AMOUNT = "12345678901234567.89"
+
+
+@pytest.fixture(params=["pandas", "polars", "pass rule"])
+def compare_clouds(request, monkeypatch):
+    """Compare column ``v`` of BigQuery with Athena, both read through their real services."""
+    db = _make_db()
+    repo = ConfigRepository(db)
+    bq_cfg = repo.create(
+        "gcp", "qa", {"db_host": "h", "db_password": "pw", "gcp_auth": "anonymous", "gcp_project": "proj"},
+    )
+    athena_cfg = repo.create("aws", "qa", {"aws_region": "us-east-1"})
+
+    def compare(bq_type, bq_values, athena_type, athena_values, *, key="id", **options):
+        class Rows:
+            schema = [SimpleNamespace(name="id", field_type="INTEGER"), SimpleNamespace(name="v", field_type=bq_type)]
+            total_rows = len(bq_values)
+
+            def __iter__(self):
+                return iter([{"id": i, "v": v} for i, v in enumerate(bq_values)])
+
+        job = SimpleNamespace(job_id="j", error_result=None, result=lambda timeout=None: Rows())
+        monkeypatch.setattr(
+            "api.services.gcp_runtime.GcpRuntime.bigquery_client",
+            lambda self, config_ref: SimpleNamespace(query=lambda *a, **k: job),
+        )
+        athena = _SlowFakeAthenaClient(
+            [{"id": str(i), "v": v} for i, v in enumerate(athena_values)],
+            column_types={"id": "bigint", "v": athena_type},
+        )
+        monkeypatch.setattr("api.services.aws_athena_service.AwsAthenaService._client", lambda self, config_id: athena)
+        req = MatrixCompareRequest(
+            source_a=DataSourceSpec(source_type="gcp_bigquery", config_id=bq_cfg.id, query_or_table="ds.t"),
+            source_b=DataSourceSpec(
+                source_type="aws_athena", config_id=athena_cfg.id, query_or_table="ds.t",
+                athena_database="ds", athena_output_location="s3://b/o/",
+            ),
+            key_columns=[key],
+            comparison_backend="polars" if request.param == "polars" else "pandas",
+            **options,
+        )
+        if request.param == "pass rule":
+            unused = ActiveRules((ActiveRule("Unused", PassRuleDefinition.model_validate({
+                "scope": "value", "columns": ["other"], "check": {"type": "always"},
+            })),))
+            monkeypatch.setattr("etl_framework.reconciliation.engine.current_pass_rules", lambda: unused)
+        return CompareService(db, repo).compare_matrix(req)
+
+    yield compare
+    db.close()
+
+
+@pytest.mark.parametrize("bq_type, bq, athena_type, same, different", [
+    ("INTEGER", LONG_ID, "bigint", str(LONG_ID), str(LONG_ID - 1)),
+    ("NUMERIC", Decimal(LONG_AMOUNT), "decimal(38,4)", LONG_AMOUNT + "00", "12345678901234567.90"),
+    ("NUMERIC", Decimal(LONG_ID), "bigint", str(LONG_ID), str(LONG_ID - 1)),
+    ("INTEGER", LONG_ID, "decimal(38,0)", str(LONG_ID), str(LONG_ID - 1)),
+    ("BIGNUMERIC", Decimal("1" * 38 + ".5"), "decimal(38,1)", "1" * 38 + ".5", "1" * 38 + ".4"),
+], ids=["integer", "decimal", "decimal-integer", "integer-decimal", "wide"])
+def test_long_numbers_are_compared_to_the_last_digit(compare_clouds, bq_type, bq, athena_type, same, different) -> None:
+    # A blank in the column is what turned whole numbers into floats.
+    equal = compare_clouds(bq_type, [bq, None], athena_type, [same, None])
+    assert (equal.matched_count, equal.value_mismatch_count) == (2, 0)
+    unequal = compare_clouds(bq_type, [bq, None], athena_type, [different, None])
+    assert unequal.value_mismatch_count == 1
+    shown = unequal.mismatches[0]
+    assert str(shown.source_value) != str(shown.target_value)
+
+
+def test_long_numbers_pair_rows_to_the_last_digit(compare_clouds) -> None:
+    ids = [LONG_ID, LONG_ID + 1, LONG_ID + 2]
+    for bq_type, athena_type, values in (
+        ("INTEGER", "bigint", ids), ("NUMERIC", "decimal(38,0)", [Decimal(i) for i in ids]),
+        ("NUMERIC", "bigint", [Decimal(i) for i in ids]),
+    ):
+        result = compare_clouds(bq_type, values, athena_type, [str(i) for i in ids], key="v")
+        assert (result.matched_count, result.value_mismatch_count) == (3, 0)
+        assert (result.missing_in_source_count, result.missing_in_target_count) == (0, 0)
+
+
+def test_short_decimals_next_to_a_long_one_keep_their_small_tolerance(compare_clouds) -> None:
+    result = compare_clouds(
+        "BIGNUMERIC", [Decimal(LONG_AMOUNT), Decimal("25.50"), Decimal("0.33333333333333333333"), Decimal("0")],
+        "decimal(38,10)", [LONG_AMOUNT, "25.5", "0.3333333333", "0.0000000000"],
+    )
+    assert result.value_mismatch_count == 0
+
+
+def test_a_chosen_tolerance_still_applies_to_decimals(compare_clouds) -> None:
+    short = compare_clouds("NUMERIC", [Decimal("10.00")], "decimal(10,2)", ["10.04"], numeric_tolerance=0.05)
+    assert short.value_mismatch_count == 0
+    long = compare_clouds(
+        "NUMERIC", [Decimal(LONG_AMOUNT)], "decimal(38,2)", ["12345678901234567.91"], numeric_tolerance=0.05,
+    )
+    assert long.value_mismatch_count == 0
+
+
+def test_a_decimal_still_equals_the_same_float(compare_clouds) -> None:
+    result = compare_clouds("NUMERIC", [Decimal("0.1"), Decimal(LONG_AMOUNT)], "double", ["0.1", LONG_AMOUNT])
+    assert result.value_mismatch_count == 0
+
+
+def test_a_column_of_short_integers_with_blanks_still_compares(compare_clouds) -> None:
+    assert compare_clouds("INTEGER", [1, None], "double", ["1.0", None]).value_mismatch_count == 0
+    assert compare_clouds("INTEGER", [LONG_ID, None, 3], "bigint", ["5", "6", "3"]).value_mismatch_count == 2
+
+
+def test_difference_export_reads_the_same_exact_values(compare_clouds, monkeypatch) -> None:
+    seen = {}
+    original = CompareService._load_matrix_frames
+
+    def record(self, req):
+        seen["frames"] = original(self, req)
+        return seen["frames"]
+
+    monkeypatch.setattr(CompareService, "_load_matrix_frames", record)
+    compare_clouds("NUMERIC", [Decimal(LONG_AMOUNT)], "decimal(38,2)", ["12345678901234567.90"])
+    source, target = seen["frames"]
+    assert (source["v"][0], target["v"][0]) == (LONG_AMOUNT, "12345678901234567.9")
+
+
+def test_exact_numbers_survive_unusual_values_and_column_names() -> None:
+    values = [Decimal(LONG_AMOUNT), Decimal("9.9E125"), Decimal("Infinity"), None]
+    frame = pd.DataFrame({0: pd.Series(values, dtype=object)})
+    source, target = compare_service_module._keep_long_decimals_exact(frame, frame.copy(), 0.0)
+    assert source[0].tolist() == target[0].tolist()
+    assert source[0][0] == LONG_AMOUNT and source[0][2] == "Infinity" and source[0][3] is None
+    assert compare_service_module._rows_frame([]).empty

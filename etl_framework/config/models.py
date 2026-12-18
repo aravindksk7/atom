@@ -29,8 +29,16 @@ def _validate_sslmode(value: str) -> str:
     return value
 
 
+def _null_secrets_as_empty(data: Any) -> Any:
+    """A bundle export leaves secrets out as null; read that as "not set"."""
+    if not isinstance(data, dict):
+        return data
+    return {k: "" if v is None and k in SECRET_FIELDS else v for k, v in data.items()}
+
+
 class EnvironmentConfig(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    # Validation errors reach API responses and logs: never quote the settings.
+    model_config = ConfigDict(str_strip_whitespace=True, hide_input_in_errors=True)
 
     name: str = ""
     db_type: DbType = "mssql"
@@ -99,6 +107,7 @@ class EnvironmentConfig(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def set_db_type_defaults(cls, data: Any) -> Any:
+        data = _null_secrets_as_empty(data)
         if isinstance(data, dict):
             if data.get("db_type") == "netezza":
                 if "db_port" not in data or data.get("db_port") == 1433:
@@ -256,7 +265,12 @@ def resolve_connection(
 
 
 class ApiEndpointEntry(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, hide_input_in_errors=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def accept_null_secrets(cls, data: Any) -> Any:
+        return _null_secrets_as_empty(data)
 
     name: str = ""
     base_url: str = ""

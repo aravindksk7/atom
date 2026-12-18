@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import csv
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
@@ -69,6 +71,11 @@ def _handle(fn, *args):
                 "bucket": getattr(exc, "bucket", None),
                 "key": getattr(exc, "key", None),
             },
+        ) from exc
+    except (ValueError, csv.Error) as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"error_type": type(exc).__name__, "message": str(exc)},
         ) from exc
     except Exception as exc:
         google_errors = _google_error_types()
