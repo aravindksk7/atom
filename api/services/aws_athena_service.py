@@ -6,7 +6,7 @@ import time
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from api.services.aws_athena_runtime import AwsAthenaRuntime
 from etl_framework.repository.repository import ConfigRepository
@@ -32,6 +32,7 @@ class AthenaQueryStatusResponse(BaseModel):
 class AthenaQueryResultsResponse(BaseModel):
     columns: list[str]
     rows: list[dict[str, str | None]]
+    column_types: dict[str, str] = Field(default_factory=dict)
 
 
 class AthenaRunQueryResponse(BaseModel):
@@ -135,6 +136,7 @@ class AwsAthenaService:
     def get_query_results(self, config_id: int, query_execution_id: str, max_rows: int = 100) -> AthenaQueryResultsResponse:
         client = self._client(config_id)
         columns: list[str] = []
+        column_types: dict[str, str] = {}
         rows: list[dict[str, str | None]] = []
         next_token: str | None = None
         while len(rows) < max_rows or (max_rows <= 0 and not columns):
@@ -144,7 +146,15 @@ class AwsAthenaService:
             if next_token:
                 kwargs["NextToken"] = next_token
             response = client.get_query_results(**kwargs)
-            raw_rows = (response.get("ResultSet") or {}).get("Rows") or []
+            result_set = response.get("ResultSet") or {}
+            if not column_types:
+                col_info = (result_set.get("ResultSetMetadata") or {}).get("ColumnInfo") or []
+                for info in col_info:
+                    name = info.get("Name") or info.get("Label")
+                    col_type = info.get("Type")
+                    if name and col_type:
+                        column_types[str(name)] = str(col_type)
+            raw_rows = result_set.get("Rows") or []
             if not raw_rows:
                 break
             start_idx = 0
@@ -158,7 +168,7 @@ class AwsAthenaService:
             next_token = response.get("NextToken")
             if not next_token:
                 break
-        return AthenaQueryResultsResponse(columns=columns, rows=rows)
+        return AthenaQueryResultsResponse(columns=columns, rows=rows, column_types=column_types)
 
     def run_query(
         self,

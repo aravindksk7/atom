@@ -15,6 +15,7 @@ const MODE_FIELDS: Record<string, string[]> = {
   sql: ['config-select', 'query-textarea'],
   file: ['path-input', 'upload-input'],
   athena: ['athena-config', 'athena-query-textarea', 'athena-database-input', 'athena-output-location-input', 'athena-workgroup-input'],
+  bigquery: ['bigquery-config', 'bigquery-query-textarea', 'bigquery-max-bytes-input'],
   glue: ['glue-config', 'glue-database-input', 'glue-table-input'],
   bo: ['bo-config', 'bo-doc', 'bo-report'],
   api: ['api-url-input'],

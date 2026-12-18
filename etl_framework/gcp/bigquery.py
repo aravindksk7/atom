@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import concurrent.futures
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 import re
 from typing import Any
@@ -23,6 +23,7 @@ class BigQueryResult:
     columns: list[str]
     rows: list[dict[str, Any]]
     total_rows: int
+    column_types: dict[str, str] = field(default_factory=dict)
 
 
 def validate_maximum_bytes_billed(value: Any) -> int:
@@ -76,11 +77,22 @@ def _format_error_result(error_result: Any) -> str:
 def _schema_columns(row_iter: Any, job: Any) -> list[str]:
     schema = getattr(row_iter, "schema", None) or getattr(job, "schema", None) or []
     cols: list[str] = []
-    for field in schema:
-        name = getattr(field, "name", None)
+    for field_obj in schema:
+        name = getattr(field_obj, "name", None)
         if name:
             cols.append(str(name))
     return cols
+
+
+def _schema_column_types(row_iter: Any, job: Any) -> dict[str, str]:
+    schema = getattr(row_iter, "schema", None) or getattr(job, "schema", None) or []
+    types: dict[str, str] = {}
+    for field_obj in schema:
+        name = getattr(field_obj, "name", None)
+        field_type = getattr(field_obj, "field_type", None)
+        if name and field_type:
+            types[str(name)] = str(field_type)
+    return types
 
 
 def _row_to_dict(row: Any) -> dict[str, Any]:
@@ -204,6 +216,7 @@ class BigQueryRunner:
             )
 
         columns = _schema_columns(row_iter, job)
+        column_types = _schema_column_types(row_iter, job)
         raw_total = getattr(row_iter, "total_rows", None)
         rows: list[dict[str, Any]] = []
         seen_count = 0
@@ -230,4 +243,5 @@ class BigQueryRunner:
             columns=columns,
             rows=rows,
             total_rows=total_rows,
+            column_types=column_types,
         )

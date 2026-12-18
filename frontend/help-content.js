@@ -988,7 +988,7 @@
         },
         {
           title: 'Compare two sources of different kinds with Matrix',
-          text: 'The Matrix sub-tab compares any two of database, file, API, SAP BO, AWS Glue Catalog and Athena. Choose Source A and Source B and enter the key columns. Ignore Case and Trim Whitespace clean text before the comparison, and Numeric Tolerance allows small number differences.',
+          text: 'The Matrix sub-tab compares any two of database, file, API, SAP BO, AWS Glue Catalog, Athena and BigQuery. Choose Source A and Source B and enter the key columns. Ignore Case and Trim Whitespace clean text before the comparison, and Numeric Tolerance allows small number differences.',
           where: 'Compare -> Matrix',
           when: 'The two sides live in different systems, for example a report and a database.',
           uiMockup: { title: 'Matrix', elements: [

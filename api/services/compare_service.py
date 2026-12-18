@@ -5,7 +5,8 @@ import base64
 import os
 import re
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -59,6 +60,89 @@ logger = logging.getLogger("api.services.compare_service")
 
 _SENTINEL_QUERY = "__file_source__"
 _BARE_TABLE_NAME = re.compile(r"[A-Za-z_][\w$#]*(\.[A-Za-z_][\w$#]*)*")
+_BQ_BARE_TABLE_NAME = re.compile(r"[A-Za-z_][\w$-]*(?:\.[A-Za-z_][\w$-]*)*")
+MATRIX_MAX_ROWS = 1_000_000
+
+
+def _expand_bare_table_query(query_or_table: str, *, backtick_quote: bool = False) -> str:
+    """Convert a bare table name into ``SELECT * FROM ...`` while leaving SQL queries untouched."""
+    stripped = str(query_or_table).strip()
+    upper = stripped.upper()
+    if not upper.startswith(("SELECT", "WITH", "(")):
+        candidate = stripped.strip("`") if backtick_quote else stripped
+        pattern = _BQ_BARE_TABLE_NAME if backtick_quote else _BARE_TABLE_NAME
+        if candidate and pattern.fullmatch(candidate):
+            return f"SELECT * FROM `{candidate}`" if backtick_quote else f"SELECT * FROM {candidate}"
+    return stripped
+
+
+def _coerce_athena_cell(value: Any, raw_type: str | None) -> Any:
+    """Convert an Athena VarCharValue cell to a Python scalar using ColumnInfo.Type."""
+    if value is None or not isinstance(value, str):
+        return value
+    if not raw_type:
+        return value
+    base = raw_type.strip().lower().split("(", 1)[0].strip()
+    if base in ("", "varchar", "string", "char"):
+        return value
+    text_val = value.strip()
+    if text_val == "":
+        return None
+    try:
+        if base in ("integer", "int", "bigint", "smallint", "tinyint"):
+            return int(text_val)
+        if base in ("decimal", "numeric"):
+            return Decimal(text_val)
+        if base in ("double", "float", "real"):
+            return float(text_val)
+        if base == "date":
+            return date.fromisoformat(text_val)
+        if base in ("timestamp", "timestamp with time zone"):
+            return pd.Timestamp(text_val).to_pydatetime()
+        if base in ("boolean", "bool"):
+            lowered = text_val.lower()
+            if lowered in ("true", "1", "t"):
+                return True
+            if lowered in ("false", "0", "f"):
+                return False
+    except (ValueError, InvalidOperation):
+        return value
+    return value
+
+
+def _coerce_athena_rows(rows: list[dict[str, Any]], column_types: dict[str, str]) -> list[dict[str, Any]]:
+    if not column_types or not rows:
+        return rows
+    return [
+        {col: _coerce_athena_cell(val, column_types.get(col)) for col, val in row.items()}
+        for row in rows
+    ]
+
+
+def _coerce_bigquery_cell(value: Any, raw_type: str | None) -> Any:
+    """Restore DATE/DATETIME/TIMESTAMP/NUMERIC values serialized by BigQueryRunner.json_safe."""
+    if value is None or not raw_type:
+        return value
+    upper = raw_type.strip().upper()
+    try:
+        if upper == "DATE" and isinstance(value, str):
+            return date.fromisoformat(value.strip())
+        if upper in ("DATETIME", "TIMESTAMP") and isinstance(value, str):
+            return pd.Timestamp(value.strip()).to_pydatetime()
+        if upper in ("NUMERIC", "BIGNUMERIC", "DECIMAL", "BIGDECIMAL") and isinstance(value, (str, int, float)) and not isinstance(value, bool):
+            return Decimal(str(value))
+    except (ValueError, InvalidOperation):
+        return value
+    return value
+
+
+def _coerce_bigquery_rows(rows: list[dict[str, Any]], column_types: dict[str, str]) -> list[dict[str, Any]]:
+    if not column_types or not rows:
+        return rows
+    return [
+        {col: _coerce_bigquery_cell(val, column_types.get(col)) for col, val in row.items()}
+        for row in rows
+    ]
 
 
 _DEFAULT_PDF_PREVIEW_TIMEOUT_S = 60
@@ -1464,8 +1548,8 @@ class CompareService:
         return df.to_dict(orient="records")
 
     def _resolve_source_spec(self, spec: dict[str, Any]) -> dict[str, Any]:
-        """Turn a config_id-bearing aws_athena/aws_glue DataSourceSpec dict into
-        the query_runner/rows shape etl_framework.reconciliation.data_sources
+        """Turn a config_id-bearing aws_athena/aws_glue/gcp_bigquery DataSourceSpec
+        dict into the query_runner/rows/df shape etl_framework.reconciliation.data_sources
         already knows how to consume. A spec that already carries a query_runner
         (or df/data/rows) is left untouched -- this only fills the gap for the
         real, config_id-driven path the Matrix UI actually sends.
@@ -1495,15 +1579,78 @@ class CompareService:
                     status_code=422,
                     detail="query_or_table is required on an aws_athena Matrix source using config_id",
                 )
+            expanded_query = _expand_bare_table_query(query, backtick_quote=False)
             service = AwsAthenaService(self._config_repo)
             database = spec.get("athena_database")
             workgroup = spec.get("athena_workgroup")
+            max_rows = MATRIX_MAX_ROWS
 
             class _Runner:
-                def run_query(_self, q: str) -> list[dict[str, Any]]:
-                    return service.run_query(config_id, database, q, output_location, workgroup).results.rows
+                def run_query(_self, q: str) -> pd.DataFrame:
+                    run_q = _expand_bare_table_query(q, backtick_quote=False)
+                    results = service.run_query(
+                        config_id,
+                        database,
+                        run_q,
+                        output_location,
+                        workgroup,
+                        poll_interval_seconds=1.0,
+                        max_attempts=600,
+                        max_rows=max_rows + 1,
+                    ).results
+                    if len(results.rows) > max_rows:
+                        raise HTTPException(
+                            status_code=422,
+                            detail=f"Athena Matrix source exceeded the {max_rows:,} row limit ({max_rows} rows max)",
+                        )
+                    coerced = _coerce_athena_rows(results.rows, results.column_types)
+                    if not coerced and results.columns:
+                        return pd.DataFrame([], columns=results.columns)
+                    return pd.DataFrame(coerced)
 
-            return {**spec, "query_runner": _Runner()}
+            return {**spec, "query_or_table": expanded_query, "query_runner": _Runner()}
+
+        if source_type == "gcp_bigquery" and not any(
+            k in spec for k in ("query_runner", "bigquery_service", "runner", "df", "data", "rows")
+        ):
+            from api.services.bigquery_service import BigQueryService
+
+            query = spec.get("query_or_table") or spec.get("query")
+            if not query or not str(query).strip():
+                raise HTTPException(
+                    status_code=422,
+                    detail="query_or_table is required on a gcp_bigquery Matrix source using config_id",
+                )
+            expanded_query = _expand_bare_table_query(query, backtick_quote=True)
+            max_bytes = spec.get("maximum_bytes_billed")
+            if max_bytes == "":
+                max_bytes = None
+            max_rows = MATRIX_MAX_ROWS
+            try:
+                res = BigQueryService(self._config_repo).run_query(
+                    config_id,
+                    expanded_query,
+                    max_rows=max_rows + 1,
+                    maximum_bytes_billed=max_bytes,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            if res.state != "SUCCEEDED":
+                raise HTTPException(
+                    status_code=422,
+                    detail=res.error or f"BigQuery query ended with {res.state}",
+                )
+            if len(res.rows) > max_rows or (res.total_rows is not None and res.total_rows > max_rows):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"BigQuery Matrix source exceeded the {max_rows:,} row limit ({max_rows} rows max)",
+                )
+            rows = _coerce_bigquery_rows(res.rows, getattr(res, "column_types", {}) or {})
+            if not rows and getattr(res, "columns", None):
+                df = pd.DataFrame([], columns=res.columns)
+            else:
+                df = pd.DataFrame(rows)
+            return {**spec, "query_or_table": expanded_query, "df": df}
 
         if source_type == "aws_glue" and not any(k in spec for k in ("df", "data", "rows")):
             database = spec.get("glue_database")

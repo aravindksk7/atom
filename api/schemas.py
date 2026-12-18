@@ -1804,7 +1804,7 @@ class SQLCompareRequest(BaseModel):
 class DataSourceSpec(BaseModel):
     model_config = ConfigDict(extra="allow")
 
-    source_type: Literal["sql", "file", "aws_athena", "aws_glue", "sap_bo", "api"] | str
+    source_type: Literal["sql", "file", "aws_athena", "aws_glue", "gcp_bigquery", "sap_bo", "api"] | str
     config_id: int | None = None
     connection_name: str | None = None
     query_or_table: str | None = None
@@ -1821,6 +1821,7 @@ class DataSourceSpec(BaseModel):
     athena_workgroup: str | None = None
     glue_database: str | None = None
     glue_table: str | None = None
+    maximum_bytes_billed: int | None = None
 
 
 class MatrixCompareRequest(BaseModel):

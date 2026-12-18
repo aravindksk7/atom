@@ -14,6 +14,7 @@ import pandas as pd
 from etl_framework.exceptions import CompareRowLimitExceeded, SchemaValidationError
 from etl_framework.reconciliation.backends.base import ComparisonBackend
 from etl_framework.reconciliation.backends.pandas_backend import PandasBackend
+from etl_framework.reconciliation.compare_utils import normalize_string_columns
 from etl_framework.reconciliation.chunker import build_hash_query, hashes_match, load_in_chunks
 from etl_framework.reconciliation.large_table import STRATEGIES, LargeTableReconciler
 from etl_framework.reconciliation.models import MismatchRecord, ReconciliationResult
@@ -355,18 +356,11 @@ class ReconciliationEngine:
         return self._preprocess_frame(df_source), self._preprocess_frame(df_target)
 
     def _preprocess_frame(self, df: pd.DataFrame) -> pd.DataFrame:
-        if not self._case_insensitive_columns and not self._whitespace_normalize_columns:
-            return df
-        df = df.copy()
-        for col in self._case_insensitive_columns | self._whitespace_normalize_columns:
-            if col not in df.columns:
-                continue
-            if pd.api.types.is_object_dtype(df[col]) or pd.api.types.is_string_dtype(df[col]):
-                if col in self._whitespace_normalize_columns:
-                    df[col] = df[col].str.strip().str.replace(r"\s+", " ", regex=True)
-                if col in self._case_insensitive_columns:
-                    df[col] = df[col].str.lower()
-        return df
+        return normalize_string_columns(
+            df,
+            self._case_insensitive_columns,
+            self._whitespace_normalize_columns,
+        )
 
     def _hash_precheck_supported(self) -> bool:
         """The pre-check SQL is SQL Server's; DB engines on other dialects skip it.

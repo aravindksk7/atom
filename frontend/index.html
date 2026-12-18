@@ -9097,6 +9097,7 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
           <button data-testid="compare-matrix-source-a-mode-sql" @click="matrixSourceAType = 'sql'" :class="matrixSourceAType === 'sql' ? 'pill active' : 'pill'">SQL</button>
           <button data-testid="compare-matrix-source-a-mode-file" @click="matrixSourceAType = 'file'" :class="matrixSourceAType === 'file' ? 'pill active' : 'pill'">File</button>
           <button data-testid="compare-matrix-source-a-mode-athena" @click="matrixSourceAType = 'aws_athena'" :class="matrixSourceAType === 'aws_athena' ? 'pill active' : 'pill'">Athena</button>
+          <button data-testid="compare-matrix-source-a-mode-bigquery" @click="matrixSourceAType = 'gcp_bigquery'" :class="matrixSourceAType === 'gcp_bigquery' ? 'pill active' : 'pill'">BigQuery</button>
           <button data-testid="compare-matrix-source-a-mode-glue" @click="matrixSourceAType = 'aws_glue'" :class="matrixSourceAType === 'aws_glue' ? 'pill active' : 'pill'">Glue</button>
           <button data-testid="compare-matrix-source-a-mode-bo" @click="matrixSourceAType = 'sap_bo'" :class="matrixSourceAType === 'sap_bo' ? 'pill active' : 'pill'">SAP BO</button>
           <button data-testid="compare-matrix-source-a-mode-api" @click="matrixSourceAType = 'api'" :class="matrixSourceAType === 'api' ? 'pill active' : 'pill'">API</button>
@@ -9131,6 +9132,17 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
             <textarea data-testid="compare-matrix-source-a-athena-query-textarea" x-model="matrixSourceA.athenaQuery" class="field-input mb-2" rows="3" placeholder="SELECT * FROM athena_db.table_a" aria-label="athena query a"></textarea>
             <input data-testid="compare-matrix-source-a-athena-output-location-input" x-model="matrixSourceA.athenaOutputLocation" class="field-input mb-2" placeholder="s3://bucket/athena-output/" aria-label="athena output location a" />
             <input data-testid="compare-matrix-source-a-athena-workgroup-input" x-model="matrixSourceA.athenaWorkgroup" class="field-input" placeholder="primary" aria-label="athena workgroup a" />
+          </div>
+        </template>
+
+        <template x-if="matrixSourceAType === 'gcp_bigquery'">
+          <div class="space-y-2">
+            <select data-testid="compare-matrix-source-a-bigquery-config" x-model="matrixSourceA.configId" class="field-input field-select mb-2" aria-label="bigquery config a">
+              <option value="">Select BigQuery config</option>
+              <template x-for="cfg in configs" :key="cfg.id"><option :value="cfg.id" x-text="cfg.name"></option></template>
+            </select>
+            <textarea data-testid="compare-matrix-source-a-bigquery-query-textarea" x-model="matrixSourceA.bigqueryQuery" class="field-input mb-2" rows="3" placeholder="SELECT * FROM `project.dataset.table`" aria-label="bigquery query a"></textarea>
+            <input data-testid="compare-matrix-source-a-bigquery-max-bytes-input" x-model="matrixSourceA.bigqueryMaxBytesBilled" type="number" min="1" class="field-input" placeholder="Maximum bytes billed (optional)" aria-label="bigquery maximum bytes billed a" />
           </div>
         </template>
 
@@ -9176,6 +9188,7 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
           <button data-testid="compare-matrix-source-b-mode-sql" @click="matrixSourceBType = 'sql'" :class="matrixSourceBType === 'sql' ? 'pill active' : 'pill'">SQL</button>
           <button data-testid="compare-matrix-source-b-mode-file" @click="matrixSourceBType = 'file'" :class="matrixSourceBType === 'file' ? 'pill active' : 'pill'">File</button>
           <button data-testid="compare-matrix-source-b-mode-athena" @click="matrixSourceBType = 'aws_athena'" :class="matrixSourceBType === 'aws_athena' ? 'pill active' : 'pill'">Athena</button>
+          <button data-testid="compare-matrix-source-b-mode-bigquery" @click="matrixSourceBType = 'gcp_bigquery'" :class="matrixSourceBType === 'gcp_bigquery' ? 'pill active' : 'pill'">BigQuery</button>
           <button data-testid="compare-matrix-source-b-mode-glue" @click="matrixSourceBType = 'aws_glue'" :class="matrixSourceBType === 'aws_glue' ? 'pill active' : 'pill'">Glue</button>
           <button data-testid="compare-matrix-source-b-mode-bo" @click="matrixSourceBType = 'sap_bo'" :class="matrixSourceBType === 'sap_bo' ? 'pill active' : 'pill'">SAP BO</button>
           <button data-testid="compare-matrix-source-b-mode-api" @click="matrixSourceBType = 'api'" :class="matrixSourceBType === 'api' ? 'pill active' : 'pill'">API</button>
@@ -9210,6 +9223,17 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
             <textarea data-testid="compare-matrix-source-b-athena-query-textarea" x-model="matrixSourceB.athenaQuery" class="field-input mb-2" rows="3" placeholder="SELECT * FROM athena_db.table_b" aria-label="athena query b"></textarea>
             <input data-testid="compare-matrix-source-b-athena-output-location-input" x-model="matrixSourceB.athenaOutputLocation" class="field-input mb-2" placeholder="s3://bucket/athena-output/" aria-label="athena output location b" />
             <input data-testid="compare-matrix-source-b-athena-workgroup-input" x-model="matrixSourceB.athenaWorkgroup" class="field-input" placeholder="primary" aria-label="athena workgroup b" />
+          </div>
+        </template>
+
+        <template x-if="matrixSourceBType === 'gcp_bigquery'">
+          <div class="space-y-2">
+            <select data-testid="compare-matrix-source-b-bigquery-config" x-model="matrixSourceB.configId" class="field-input field-select mb-2" aria-label="bigquery config b">
+              <option value="">Select BigQuery config</option>
+              <template x-for="cfg in configs" :key="cfg.id"><option :value="cfg.id" x-text="cfg.name"></option></template>
+            </select>
+            <textarea data-testid="compare-matrix-source-b-bigquery-query-textarea" x-model="matrixSourceB.bigqueryQuery" class="field-input mb-2" rows="3" placeholder="SELECT * FROM `project.dataset.table`" aria-label="bigquery query b"></textarea>
+            <input data-testid="compare-matrix-source-b-bigquery-max-bytes-input" x-model="matrixSourceB.bigqueryMaxBytesBilled" type="number" min="1" class="field-input" placeholder="Maximum bytes billed (optional)" aria-label="bigquery maximum bytes billed b" />
           </div>
         </template>
 
