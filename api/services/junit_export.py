@@ -5,6 +5,8 @@ import re
 from datetime import timezone
 from xml.etree import ElementTree as ET
 
+from api.services.pass_rule_report import pass_rule_lines
+
 # XML 1.0 disallows most C0 control characters. Tab (\x09), newline (\x0A),
 # and carriage return (\x0D) are valid; everything else in \x00-\x1F is not.
 # ElementTree does not sanitize these, so error/failure text sourced from
@@ -117,6 +119,9 @@ def render_junit_xml(run) -> str:
             node.text = _sanitize(f"{message}\n{pair_rollup}" if pair_rollup else message)
         elif status == "CANCELLED":
             ET.SubElement(case, "skipped")
+        rule_lines = pass_rule_lines(result)
+        if rule_lines:
+            ET.SubElement(case, "system-out").text = _sanitize("\n".join(rule_lines))
 
     root = ET.Element("testsuites")
     root.append(suite)

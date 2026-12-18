@@ -23,11 +23,12 @@ from etl_framework.runner.state import TestStatus
 GROUPED_HEADER = (
     "job_seq,job_name,job_status,row_type,source_rows,target_rows,difference_count,"
     "value_mismatches,missing_in_target,missing_in_source,key_values,column_name,"
-    "source_value,target_value,mismatch_type,delta,relative_delta"
+    "source_value,target_value,mismatch_type,delta,relative_delta,"
+    "passed_by_rules,rule_violations,pass_rules"
 )
 SUMMARY_HEADER = (
     "job_seq,job_name,job_status,source_rows,target_rows,difference_count,"
-    "value_mismatches,missing_in_target,missing_in_source,file"
+    "value_mismatches,missing_in_target,missing_in_source,file,passed_by_rules,rule_violations,pass_rules"
 )
 
 JOBS = [
@@ -339,7 +340,7 @@ def test_run_export_csv_leads_with_job_seq(session, monkeypatch):
         body = asyncio.run(_collect())
     rows = _read_csv(body)
     assert body.splitlines()[0].startswith("run_id,query_name,")
-    assert body.splitlines()[0].endswith(",executed_at,job_seq")
+    assert body.splitlines()[0].endswith(",executed_at,job_seq,passed_by_rules,rule_violations,pass_rules")
     assert [(r["job_seq"], r["query_name"]) for r in rows] == [("1", "orders"), ("2", "gl")]
 
 

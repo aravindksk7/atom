@@ -566,6 +566,7 @@ class RunExecutor:
         rules_raw = params.pop("rules", [])
         depends_on = params.pop("depends_on", [])
         pass_condition_raw = params.pop("pass_condition", None)
+        pass_rules = params.pop("pass_rules", None) or []
         from api.schemas import DQRule, PassCondition
         rules = [DQRule.model_validate(r) for r in (rules_raw or [])]
         pass_condition = PassCondition.model_validate(pass_condition_raw) if pass_condition_raw else None
@@ -584,9 +585,16 @@ class RunExecutor:
             rules=rules,
             depends_on=depends_on,
             pass_condition=pass_condition,
+            pass_rules=pass_rules,
         )
 
     def _build_case(self, job: JobDefinition):
+        from api.services.pass_rule_service import with_pass_rules
+
+        variables = self._config_snapshot.get("variables") or {}
+        return with_pass_rules(self._db, job, variables, self._build_case_for_type(job))
+
+    def _build_case_for_type(self, job: JobDefinition):
         if job.job_type == "s3_row_count":
             return self._build_case_s3_row_count(job)
         if job.job_type == "s3_format_validation":
@@ -996,6 +1004,7 @@ class RunExecutor:
             pushdown_buckets=self._settings.pushdown_buckets,
             stream_batch_size=self._settings.stream_batch_size,
             duckdb_memory_limit=self._settings.duckdb_memory_limit or None,
+            auto_stream_rows=self._settings.auto_stream_rows,
         )
         result = engine.reconcile(
             query=query,
@@ -1127,6 +1136,7 @@ class RunExecutor:
             by_type[mtype] = int(by_type.get(mtype, 0) or 0) + 1
             by_type["value_diff"] = int(by_type.get("value_diff", 0) or 0) + 1
         return {
+            **summary,
             "by_column": by_column,
             "compared_rows_by_column": compared,
             "by_type": by_type,
@@ -2470,15 +2480,17 @@ class RunExecutor:
         return run_job
 
     def _with_run_strategy(self, req):
-        """A SQL compare job saved without its own large-table strategy uses
+        """A SQL compare job saved without its own large-table settings uses
         the run's, so one Launch setting covers every job in a selection."""
         from api.schemas import LARGE_TABLE_SETTING_NAMES
 
         if req.advanced.reconciliation_strategy != "in_memory":
             return req
+        names = LARGE_TABLE_SETTING_NAMES
         if self._settings.reconciliation_strategy == "in_memory":
-            return req
-        update = {name: getattr(self._settings, name) for name in LARGE_TABLE_SETTING_NAMES}
+            defaults = type(req.advanced)()
+            names = [n for n in names if getattr(req.advanced, n) == getattr(defaults, n)]
+        update = {name: getattr(self._settings, name) for name in names}
         return req.model_copy(update={"advanced": req.advanced.model_copy(update=update)})
 
     def _build_case_dbt(self, job: JobDefinition):

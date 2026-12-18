@@ -13,13 +13,15 @@ from api.dependencies import get_session, is_admin_request
 from api.schemas import JobDefinition, JobRunSummaryOut, PreviewFileMappingRequest, RunSettings
 from api.services import compare_bulk_import, legacy_import
 from api.services.variable_resolution import resolve_variables
+from etl_framework.reconciliation.pass_rules import PASS_RULE_JOB_TYPES
 from etl_framework.reconciliation.tabular_read import decode_text
 from etl_framework.repository.models import SavedJob
 from etl_framework.repository.repository import (
     ConfigRepository, CustomVariableRepository, JobRepository, JobSelectionRepository, RunRepository,
 )
 from api.services.audit_service import AuditService
-from etl_framework.runner.job_validation import validate_job_definition
+from api.services.pass_rule_service import unknown_rule_names
+from etl_framework.runner.job_validation import ValidationIssue, validate_job_definition
 
 router = APIRouter(tags=["jobs"])
 
@@ -109,6 +111,7 @@ def _job_to_schema(job: SavedJob) -> JobDefinition:
     rules_raw = params.pop("rules", [])
     depends_on = params.pop("depends_on", [])
     pass_condition_raw = params.pop("pass_condition", None)
+    pass_rules = params.pop("pass_rules", None) or []
     from api.schemas import DQRule, PassCondition
     rules = [DQRule.model_validate(r) for r in (rules_raw or [])]
     pass_condition = PassCondition.model_validate(pass_condition_raw) if pass_condition_raw else None
@@ -127,11 +130,15 @@ def _job_to_schema(job: SavedJob) -> JobDefinition:
         rules=rules,
         depends_on=depends_on,
         pass_condition=pass_condition,
+        pass_rules=pass_rules,
     )
 
 
-def _job_to_data(job: JobDefinition) -> dict:
-    data = job.model_dump(exclude={"rules", "depends_on", "pass_condition"})
+def _job_to_data(job: JobDefinition, stored: SavedJob | None = None) -> dict:
+    """``stored`` is the job being replaced. A client that does not send
+    ``pass_rules`` (an older script, a template) keeps the attached rules; an
+    empty list detaches them."""
+    data = job.model_dump(exclude={"rules", "depends_on", "pass_condition", "pass_rules"})
     params = dict(data.get("params") or {})
     if job.rules:
         params["rules"] = [r.model_dump(mode="json") for r in job.rules]
@@ -139,6 +146,11 @@ def _job_to_data(job: JobDefinition) -> dict:
         params["depends_on"] = list(job.depends_on)
     if job.pass_condition:
         params["pass_condition"] = job.pass_condition.model_dump(exclude_none=True)
+    pass_rules = job.pass_rules
+    if stored and "pass_rules" not in job.model_fields_set and job.job_type in PASS_RULE_JOB_TYPES:
+        pass_rules = (stored.params or {}).get("pass_rules")
+    if pass_rules:
+        params["pass_rules"] = list(pass_rules)
     data["params"] = params
     return data
 
@@ -171,7 +183,7 @@ def list_job_runs(name: str, limit: int = 20, db: Session = Depends(get_session)
 def create_job(body: JobDefinition, request: Request, db: Session = Depends(get_session)):
     repo = JobRepository(db)
     require_admin_for_write_capable_job(request, body.job_type)
-    _raise_validation_errors(body)
+    _raise_validation_errors(body, db)
     if repo.get(body.name) is not None:
         raise HTTPException(status_code=409, detail="Job already exists")
     job = repo.create(_job_to_data(body))
@@ -182,14 +194,25 @@ def create_job(body: JobDefinition, request: Request, db: Session = Depends(get_
     return _job_to_schema(job)
 
 
+def _unknown_pass_rule_issues(names: list[str], db: Session) -> list[ValidationIssue]:
+    return [
+        ValidationIssue("pass_rules", f"pass rule '{name}' does not exist")
+        for name in unknown_rule_names(db, names)
+    ]
+
+
 @router.post("/validate")
-def validate_job_definition_body(body: dict):
+def validate_job_definition_body(body: dict, db: Session = Depends(get_session)):
     issues = [
         {"field": issue.field, "message": issue.message, "severity": issue.severity.value}
         for issue in validate_job_definition(body)
     ]
     try:
-        JobDefinition.model_validate(body)
+        job = JobDefinition.model_validate(body)
+        issues += [
+            {"field": issue.field, "message": issue.message, "severity": issue.severity.value}
+            for issue in _unknown_pass_rule_issues(job.pass_rules, db)
+        ]
     except ValidationError as exc:
         for err in exc.errors():
             issues.append({
@@ -309,11 +332,12 @@ def _save_job_definitions(
             request, job_def.job_type, existing.job_type if existing else None,
         )
     for job_def in jobs:
-        _raise_validation_errors(job_def)
+        _raise_validation_errors(job_def, db)
     saved = []
     for job_def in jobs:
-        existed = repo.get(job_def.name) is not None
-        job = repo.upsert(_job_to_data(job_def))
+        stored = repo.get(job_def.name)
+        existed = stored is not None
+        job = repo.upsert(_job_to_data(job_def, stored))
         AuditService(db).log(
             request,
             "job.updated" if existed else "job.created",
@@ -687,8 +711,8 @@ def update_job(name: str, body: JobDefinition, request: Request, db: Session = D
     require_admin_for_write_capable_job(
         request, body.job_type, before.job_type if before else None,
     )
-    _raise_validation_errors(body)
-    data = _job_to_data(body)
+    _raise_validation_errors(body, db)
+    data = _job_to_data(body, before)
     data["name"] = name
     job = repo.update(name, data)
     if job is None:
@@ -706,8 +730,8 @@ def update_job(name: str, body: JobDefinition, request: Request, db: Session = D
     return _job_to_schema(job)
 
 
-def _raise_validation_errors(job: JobDefinition) -> None:
-    issues = validate_job_definition(job)
+def _raise_validation_errors(job: JobDefinition, db: Session) -> None:
+    issues = [*validate_job_definition(job), *_unknown_pass_rule_issues(job.pass_rules, db)]
     errors = [issue for issue in issues if issue.severity.value == "error"]
     if errors:
         raise HTTPException(

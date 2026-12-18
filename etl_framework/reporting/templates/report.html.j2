@@ -345,6 +345,7 @@
         <select id="filter-type" onchange="filterState.type=this.value;applyFilters()">
           <option value="">All types</option>
           <option value="value_diff">Value diff</option>
+          <option value="rule_violation">Rule violation</option>
           <option value="missing_in_target">Missing →</option>
           <option value="missing_in_source">Missing ←</option>
         </select>
@@ -406,7 +407,7 @@
                       <div>{{ status_badge(pair.status) }} {% if pair.key %}{% for k, v in pair.key.items() %}{{ k }}={{ v }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</div>
                       <div>Source: {{ pair.source_files | join(', ') }}</div>
                       <div>Target: {{ pair.target_files | join(', ') }}</div>
-                      <div>Rows: {{ pair.source_row_count or 0 }} / {{ pair.target_row_count or 0 }}; mismatches: {{ pair.value_mismatch_count or 0 }}</div>
+                      <div>Rows: {{ pair.source_row_count or 0 }} / {{ pair.target_row_count or 0 }}; mismatches: {{ pair.value_mismatch_count or 0 }}{% if pair.rule_passed_count %}; passed by rules: {{ pair.rule_passed_count }}{% endif %}</div>
                       {% if pair.profile %}
                       {% if pair.profile.applied %}
                       <div data-testid="pair-profile-applied">Matchers applied: {% for column, matcher in pair.profile.applied.items() %}{{ column }}: {{ matcher }}{% if not loop.last %} &middot; {% endif %}{% endfor %}</div>
@@ -493,6 +494,31 @@
             <td>{{ result.target_row_count }}</td>
             <td style="{% if result.total_issues > 0 %}color: #fda4af; font-weight: bold;{% endif %}">{{ result.total_issues }}</td>
           </tr>
+          {% if result.mismatch_summary is defined and result.mismatch_summary and result.mismatch_summary.pass_rules %}
+          {% set pr = result.mismatch_summary.pass_rules %}
+          <tr>
+            <td colspan="7" style="font-size:0.86em; color:var(--soft);">
+              <details data-testid="pass-rules-details"{% if pr.warnings or pr.violations %} open{% endif %}>
+                <summary style="cursor:pointer;color:var(--accent);font-family:var(--font-display);">Pass rules: {{ pr.total_passed }} expected difference(s) passed{% if pr.violations %} &middot; {{ pr.violations }} rule violation(s){% endif %}{% if pr.disabled %} &middot; {{ pr.disabled | length }} rule(s) off{% endif %}{% if pr.warnings %} &middot; {{ pr.warnings | length }} warning(s){% endif %}</summary>
+                <div style="margin-top:6px;display:grid;gap:6px;font-family:monospace;">
+                  {% for rule in pr.rules %}
+                  {% set rule_passed = rule.passed_values + rule.passed_missing_in_target + rule.passed_missing_in_source %}
+                  <div data-testid="pass-rule-row">
+                    <div>{{ rule.name }}: {{ rule_passed }} passed &middot; {{ rule.description }}</div>
+                    {% for sample in rule.samples %}
+                    <div>{% for k, v in sample.key_values.items() %}{{ k }}={{ v }}{% if not loop.last %}, {% endif %}{% endfor %} &middot; {{ sample.column }}: {{ sample.source_value if sample.source_value not in (none, '') else '(blank)' }} &rarr; {{ sample.target_value if sample.target_value not in (none, '') else '(blank)' }}</div>
+                    {% endfor %}
+                    {% if rule_passed > rule.samples | length %}<div style="color:var(--muted);">First {{ rule.samples | length }} shown.</div>{% endif %}
+                  </div>
+                  {% endfor %}
+                  {% if pr.violations %}<div style="color:#fda4af;">{{ pr.violations }} value(s) are equal on both sides but break a rule, so they count as differences.</div>{% endif %}
+                  {% for name in pr.disabled %}<div>{{ name }}: off, not applied</div>{% endfor %}
+                  {% for warning in pr.warnings %}<div style="color:#fbbf24;">{{ warning }}</div>{% endfor %}
+                </div>
+              </details>
+            </td>
+          </tr>
+          {% endif %}
           {% if result.schema_diff %}
           <tr>
             <td colspan="7" style="padding: 0; border: none;">
@@ -582,7 +608,7 @@
                     {% if mm.target_value is none %}data-tgt-null="1"{% endif %}
                     data-accepted="{{ 'true' if mm.accepted else 'false' }}"
                     data-rejected="{{ 'true' if mm.rejected else 'false' }}">
-                  <td><span class="badge {% if mm.mismatch_type in ('value_diff', 'value_mismatch') %}badge-amber{% elif is_presence %}badge-fail{% else %}badge-gray{% endif %}">{{ mm.mismatch_type }}</span></td>
+                  <td><span class="badge {% if mm.mismatch_type in ('value_diff', 'value_mismatch', 'rule_violation') %}badge-amber{% elif is_presence %}badge-fail{% else %}badge-gray{% endif %}">{{ mm.mismatch_type }}</span></td>
                   <td>{{ mm.column_name }}</td>
                   <td style="font-family: monospace; font-size: 0.85em;">
                     {% if pair_label %}<span class="pair-chip" title="File pair this row came from">{{ pair_label }}</span> {% endif %}{{ row_key | tojson }}
@@ -731,7 +757,7 @@
   }
 
   function aggregateTypeCounts() {
-    var counts = {value_diff:0, missing_in_target:0, missing_in_source:0};
+    var counts = {value_diff:0, missing_in_target:0, missing_in_source:0, rule_violation:0};
     aggregateMismatchData.forEach(function(item) {
       Object.entries(item.byType || {}).forEach(function(entry) {
         var key = entry[0] === 'value_mismatch' ? 'value_diff' : entry[0];
@@ -1086,7 +1112,7 @@
   }
 
   function mismatchTypeBadgeClass(type){
-    if(type === 'value_diff' || type === 'value_mismatch') return 'badge-amber';
+    if(type === 'value_diff' || type === 'value_mismatch' || type === 'rule_violation') return 'badge-amber';
     // A wholly missing row/column outranks a single drifted value -- it must not
     // read calmer than one.
     if(isPresenceType(type)) return 'badge-fail';
@@ -1305,8 +1331,8 @@
       total=Object.values(counts).reduce(function(a,b){return a+b;},0);
     }
     if(!total) return;
-    var colors={value_diff:'#fbbf24',missing_in_target:'#38bdf8',missing_in_source:'#a78bfa'};
-    var labels={value_diff:'Value diff',missing_in_target:'Missing →',missing_in_source:'Missing ←'};
+    var colors={value_diff:'#fbbf24',missing_in_target:'#38bdf8',missing_in_source:'#a78bfa',rule_violation:'#fb923c'};
+    var labels={value_diff:'Value diff',missing_in_target:'Missing →',missing_in_source:'Missing ←',rule_violation:'Rule violation'};
     var cx=80,cy=80,r=60,ir=36;
     var angle=-Math.PI/2, paths='';
     Object.entries(counts).forEach(function(entry){

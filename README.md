@@ -100,6 +100,10 @@ A pass means the configured conditions were met, not that two systems are magica
 
 A reconciliation compares two datasets; a **DQ rule** checks whether one dataset obeys a promise. Examples include “`customer_id` is never null,” “invoice IDs are unique,” “amount is between 0 and 1,000,000,” and “freshness is under 24 hours.” Use `error` severity for release-blocking promises and `warn` for useful signals that should not block the run.
 
+### Pass Rules
+
+A **pass rule** describes a difference you expect between source and target, such as a run date, a masked name or a trimmed text. While it is on and attached to a job, those differences count as pass on every run, including runs started from GitLab. See [docs/pass-rules.md](docs/pass-rules.md).
+
 ### Hash Prechecks
 
 A hash precheck creates a compact fingerprint of each side before doing expensive row-by-row work. Equal fingerprints provide a fast pass path. Different fingerprints do **not** explain the problem; they tell the framework to continue to the detailed comparison. Disable it only while diagnosing hashing behavior or when a backend cannot provide stable hashes.
@@ -680,6 +684,7 @@ Do not remove the existing examples below when updating this guide; they are the
 - **Shadow run profile** — set `run_settings.run_profile` to `"shadow"` (default `"full"`) to reconcile a `shadow_sample_frac` sample (default `0.02`) of rows instead of the full dataset, wrapping the comparison backend in `SamplingBackend` for cheap, fast per-PR checks.
 - **Rules-as-code** — export job DQ rules to versioned YAML suites in `expectations/`, review them in PRs, and sync them back with `POST /api/expectations/sync`. Schema snapshot diffs now include a `compatibility` verdict (`full` / `non_breaking` / `risky` / `breaking`).
 - **Multi-file reconciliation** — a `reconciliation` job can compare many files per side (`params.source_mode: "multi_file"`) instead of one query/file: pair files by filename token (`match_on`) or let the framework guess pairs by structural similarity (`strategy: "automated"`), read from local disk, S3, or SFTP, poll for a live spool to finish writing, and run every matched pair in parallel with per-pair failure isolation. See [Multi-File Reconciliation](#multi-file-reconciliation).
+- **Pass rules** — reusable rules for expected differences (dates, masking, text clean-up, numbers, mapped values, formulas, missing rows), attached to jobs and applied on every run. See [docs/pass-rules.md](docs/pass-rules.md).
 - **Comparison profiles and legacy result import** — compare multi-file report pairs with per-column matchers (equals, same(N), substring), INFO columns, banner-line handling, sub-folder search and date-pinned file filters; import jobs from a legacy tool's result files. See [docs/comparison-profiles.md](docs/comparison-profiles.md).
 - **Ad-hoc multi-file compare** — the Compare tab's **Multi-File** sub-tab runs the same file-pairing/reconciliation logic as a one-off comparison, no saved job required — `POST /api/compare/multi-file` (local sources only). See [Multi-File](#multi-file).
 - **Encrypted config secrets at rest** — `db_password`, `bo_password`, `automic_password`, and REST API endpoint secrets (`api_key`, `bearer_token`, `basic_password`) are encrypted in the config's stored JSON using the same Fernet key as webhook signing (`WEBHOOK_ENCRYPTION_KEY`); encryption/decryption is transparent to every existing API/UI consumer.

@@ -27,6 +27,7 @@ from urllib.parse import quote, urlparse
 import pandas as pd
 
 from etl_framework.reconciliation.models import MismatchRecord, ReconciliationResult
+from etl_framework.reconciliation.pass_rules import merge_summaries
 from etl_framework.runner.state import TestStatus
 from etl_framework.utils.logging import get_logger
 
@@ -689,8 +690,12 @@ def aggregate_reconciliation_results(
                 else None
             ),
             "profile": pair_profile,
+            "rule_passed_count": int((pair_summary.get("pass_rules") or {}).get("total_passed", 0) or 0),
         })
 
+    pass_rules = merge_summaries(
+        r.mismatch_summary.get("pass_rules") for r in pair_results if isinstance(r.mismatch_summary, dict)
+    )
     total_pairs = len(mapping.pairs)
     total_source_files = sum(len(p.source.files) for p in mapping.pairs)
     total_target_files = sum(len(p.target.files) for p in mapping.pairs)
@@ -727,6 +732,7 @@ def aggregate_reconciliation_results(
             "by_column": by_column,
             "compared_rows_by_column": compared_rows_by_column,
             "info_difference_total": info_difference_total,
+            **({"pass_rules": pass_rules} if pass_rules is not None else {}),
         },
         source_file_name=f"{total_source_files} file(s) across {total_pairs} pair(s)",
         target_file_name=f"{total_target_files} file(s) across {total_pairs} pair(s)",

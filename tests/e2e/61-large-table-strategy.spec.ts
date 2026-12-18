@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures';
-import { authedContext, createConfig, createFileJob, deleteConfig, deleteJob, waitForTerminal } from './api-helpers';
+import { authedContext, createConfig, createFileJob, deleteConfig, deleteJob, seedBaselineRun, waitForTerminal } from './api-helpers';
 
 // Launch tab -> Run Settings -> Comparison: the Large-table Strategy control
 // (in_memory / auto / pushdown / streaming), its dependent inputs, the help
@@ -12,7 +12,16 @@ const SELECT = '[data-testid="launch-recon-strategy-select"]';
 const BATCH = '[data-testid="launch-stream-batch-size-input"]';
 const MEMORY = '[data-testid="launch-duckdb-memory-limit-input"]';
 const BUCKETS = '[data-testid="launch-pushdown-buckets-input"]';
+const ON_DISK_ABOVE = '[data-testid="launch-auto-stream-rows-input"]';
 const BACKEND = '[data-testid="launch-comparison-backend-select"]';
+
+async function openRun(page, runId: string, jobName: string) {
+  await page.goto('/');
+  await page.locator('[data-testid="nav-tab-history"]').click();
+  await page.locator('[data-testid="history-subtab-runs"]').click();
+  await page.locator(`[data-testid="history-run-row-${runId}"]`).click();
+  await expect(page.locator(`[data-testid="run-result-status-${jobName}"]`)).toBeVisible();
+}
 
 test.describe('61 large-table reconciliation strategy', () => {
   const createdJobNames: string[] = [];
@@ -36,6 +45,7 @@ test.describe('61 large-table reconciliation strategy', () => {
     await openLaunch(authedPage);
     await expect(authedPage.locator(SELECT)).toHaveValue('in_memory');
     await expect(authedPage.locator(BACKEND)).toBeEnabled();
+    await expect(authedPage.locator(ON_DISK_ABOVE)).toHaveValue('1000000');
     for (const sel of [BATCH, MEMORY, BUCKETS]) await expect(authedPage.locator(sel)).toBeHidden();
   });
 
@@ -46,8 +56,9 @@ test.describe('61 large-table reconciliation strategy', () => {
     await expect(authedPage.locator(BATCH)).toBeVisible();
     await expect(authedPage.locator(BATCH)).toHaveValue('100000');
     await expect(authedPage.locator(MEMORY)).toBeVisible();
-    await expect(authedPage.locator(MEMORY)).toHaveAttribute('placeholder', /27% of RAM/);
+    await expect(authedPage.locator(MEMORY)).toHaveAttribute('placeholder', /shared by running jobs/);
     await expect(authedPage.locator(BUCKETS)).toBeHidden();
+    await expect(authedPage.locator(ON_DISK_ABOVE)).toBeHidden();
     // pandas vs Polars no longer applies once DuckDB does the comparison.
     await expect(authedPage.locator(BACKEND)).toBeDisabled();
 
@@ -102,6 +113,61 @@ test.describe('61 large-table reconciliation strategy', () => {
     const settings = runRequest.postDataJSON().run_settings;
     expect(settings.reconciliation_strategy).toBe('in_memory');
     expect(settings.duckdb_memory_limit).toBe('');
+    expect(settings.auto_stream_rows).toBe(1000000);
+  });
+
+  test('Compare on Disk Above is sent with the run, kept after a reload and off at 0', async ({ authedPage, adminToken }) => {
+    const name = `e2e-on-disk-above-${Date.now()}`;
+    createdJobNames.push(name);
+    const ctx = await authedContext(adminToken);
+    try { await createFileJob(ctx, name); } finally { await ctx.dispose(); }
+
+    await openLaunch(authedPage);
+    await authedPage.locator(ON_DISK_ABOVE).fill('250000');
+    // Polars is an explicit choice and always compares in memory.
+    await authedPage.locator(BACKEND).selectOption('polars');
+    await expect(authedPage.locator(ON_DISK_ABOVE)).toBeHidden();
+    await authedPage.locator(BACKEND).selectOption('pandas');
+    await expect(authedPage.locator(ON_DISK_ABOVE)).toHaveValue('250000');
+    await authedPage.waitForTimeout(500);
+    await openLaunch(authedPage);
+    await expect(authedPage.locator(ON_DISK_ABOVE)).toHaveValue('250000');
+
+    for (const [typed, sent] of [['250000', 250000], ['0', 0], ['', 1000000]] as const) {
+      await openLaunch(authedPage);
+      await authedPage.locator(`[data-testid="job-row-${name}-checkbox"]`).click();
+      await authedPage.locator(ON_DISK_ABOVE).fill(typed);
+      const [response] = await Promise.all([
+        authedPage.waitForResponse((r) => r.url().endsWith('/api/runs') && r.request().method() === 'POST'),
+        authedPage.locator('[data-testid="run-tests-btn"]').click(),
+      ]);
+      expect(response.ok()).toBe(true);
+      expect(response.request().postDataJSON().run_settings.auto_stream_rows).toBe(sent);
+    }
+  });
+
+  test('run details say when a job was compared on disk by itself', async ({ authedPage, adminToken }) => {
+    const ctx = await authedContext(adminToken);
+    try {
+      const { jobName, runId } = await seedBaselineRun(ctx, 'e2e-on-disk-note');
+      createdJobNames.push(jobName);
+      const note = authedPage.locator(`[data-testid="run-result-execution-${jobName}"]`);
+      await openRun(authedPage, runId, jobName);
+      await expect(note).toHaveCount(0);
+
+      // File jobs stay in memory, so the detail of a large job is stubbed here;
+      // the live test below produces a real one.
+      await authedPage.route(`**/api/runs/${runId}`, async (route) => {
+        const response = await route.fetch();
+        const run = await response.json();
+        run.results[0].mismatch_summary.execution = { strategy: 'streaming', automatic: true, reason: 'more than 1,000,000 rows' };
+        await route.fulfill({ response, json: run });
+      });
+      await openRun(authedPage, runId, jobName);
+      await expect(note).toHaveText('Compared on disk to save memory: more than 1,000,000 rows.');
+    } finally {
+      await ctx.dispose();
+    }
   });
 
   for (const strategy of ['streaming', 'auto', 'pushdown']) {
@@ -149,6 +215,13 @@ test.describe('61 large-table reconciliation strategy', () => {
         });
         expect(resp.status(), bad).toBe(422);
       }
+      const negative = await ctx.post('/api/runs', {
+        data: {
+          source_env: 'dev', target_env: 'dev', job_names: ['__none__'],
+          run_settings: { auto_stream_rows: -1 },
+        },
+      });
+      expect(negative.status()).toBe(422);
       const unknown = await ctx.post('/api/runs', {
         data: {
           source_env: 'dev', target_env: 'dev', job_names: ['__none__'],
@@ -199,6 +272,8 @@ test.describe('61 large-table reconciliation strategy', () => {
     // Search narrows to matching steps, so each step is found by its own terms.
     await search.fill('Choose pandas, Polars or DuckDB');
     await expect(authedPage.locator('.help-step-title', { hasText: 'Choose pandas, Polars or DuckDB for the comparison' })).toBeVisible();
+    await search.fill('ATOM_COMPARE_MEMORY');
+    await expect(authedPage.locator('.help-step-title', { hasText: 'Memory for parallel jobs and GitLab pipelines' })).toBeVisible();
     await search.fill('BLOB / CLOB');
     await expect(authedPage.locator('.help-step-title', { hasText: 'BLOB / CLOB columns and memory on small servers' })).toBeVisible();
   });
@@ -213,6 +288,14 @@ async function openSqlCompare(page) {
   await page.locator('[data-testid="nav-tab-compare"]').click();
   await page.locator('[data-testid="compare-subtab-sql"]').click();
   await page.locator('[data-testid="compare-sql-advanced-toggle"]').click();
+}
+
+async function fillSqlCompare(page, configA: number, configB: number, queryA: string, queryB: string) {
+  await page.locator('[data-testid="compare-sql-config-a-select"]').selectOption(String(configA));
+  await page.locator('[data-testid="compare-sql-config-b-select"]').selectOption(String(configB));
+  await page.locator('[data-testid="compare-sql-query-a-textarea"]').fill(queryA);
+  await page.locator('[data-testid="compare-sql-query-b-textarea"]').fill(queryB);
+  await page.locator(SQL_KEYS).fill('id');
 }
 
 const SQL_KEYS = '#a11y-compare-key-columns-comma-separated-auto-inferred-if-blank';
@@ -258,7 +341,10 @@ test.describe('61 large-table strategy / Compare tab SQL', () => {
     await expect(authedPage.locator('[data-testid="compare-sql-stream-batch-size-input"]')).toBeHidden();
     await expect(warning).toBeHidden();
 
+    const onDiskAbove = authedPage.locator('[data-testid="compare-sql-auto-stream-rows-input"]');
+    await expect(onDiskAbove).toHaveValue('1000000');
     await strategy.selectOption('auto');
+    await expect(onDiskAbove).toBeHidden();
     await expect(authedPage.locator('[data-testid="compare-sql-stream-batch-size-input"]')).toBeVisible();
     await expect(authedPage.locator('[data-testid="compare-sql-duckdb-memory-limit-input"]')).toBeVisible();
     await expect(authedPage.locator('[data-testid="compare-sql-pushdown-buckets-input"]')).toBeVisible();
@@ -296,6 +382,56 @@ test.describe('61 large-table strategy / Compare tab SQL', () => {
     expect(body.advanced.duckdb_memory_limit).toBe('3GB');
     expect(body.advanced.pushdown_buckets).toBe(2048);
     expect(body.key_columns).toEqual(['id']);
+  });
+
+  test('SQL compare sends Compare on Disk Above', async ({ authedPage }) => {
+    let body: any = null;
+    await authedPage.route('**/api/compare/sql', async (route) => {
+      body = route.request().postDataJSON();
+      await route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ detail: 'stubbed' }) });
+    });
+    await openSqlCompare(authedPage);
+    await fillSqlCompare(authedPage, cfgA, cfgB, 'SELECT ID FROM T', 'SELECT id FROM t');
+    await authedPage.locator('[data-testid="compare-sql-auto-stream-rows-input"]').fill('0');
+    await authedPage.locator('[data-testid="compare-sql-run-btn"]').click();
+    await expect.poll(() => body?.advanced?.auto_stream_rows).toBe(0);
+    expect(body.advanced.reconciliation_strategy).toBe('in_memory');
+  });
+
+  test('live: a large PostgreSQL result is compared on disk by itself', async ({ authedPage, adminToken }) => {
+    test.skip(process.env.E2E_LIVE_POSTGRES !== '1',
+      'needs postgres from docker-compose.integration.yml and E2E_LIVE_POSTGRES=1');
+    const ctx = await authedContext(adminToken);
+    try {
+      const query = (changed: boolean, last: number) =>
+        `SELECT id, CASE WHEN ${changed} AND id = 42 THEN 9.99 ELSE (id * 7 % 1000) / 100.0 END AS amount, `
+        + `'name ' || id AS name FROM generate_series(1, ${last}) AS id`;
+      const seen: string[] = [];
+      for (const [limit, onDisk] of [['0', false], ['5000', true]] as const) {
+        await openSqlCompare(authedPage);
+        await fillSqlCompare(authedPage, cfgB, cfgB, query(false, 60000), query(true, 60003));
+        await authedPage.locator('[data-testid="compare-sql-auto-stream-rows-input"]').fill(limit);
+        const [response] = await Promise.all([
+          authedPage.waitForResponse((r) => r.url().endsWith('/api/compare/sql')),
+          authedPage.locator('[data-testid="compare-sql-run-btn"]').click(),
+        ]);
+        const { run_id } = await response.json();
+        expect((await waitForTerminal(ctx, run_id, 60_000)).status).toBe('FAILED');
+        const [result] = (await (await ctx.get(`/api/runs/${run_id}`)).json()).results;
+        seen.push(JSON.stringify([
+          result.source_row_count, result.target_row_count, result.value_mismatch_count,
+          result.missing_in_target_count, result.missing_in_source_count,
+        ]));
+        const note = authedPage.locator(`[data-testid="run-result-execution-${result.query_name}"]`);
+        await openRun(authedPage, run_id, result.query_name);
+        if (onDisk) await expect(note).toHaveText('Compared on disk to save memory: more than 5,000 rows.');
+        else await expect(note).toHaveCount(0);
+      }
+      expect(seen[0]).toBe(JSON.stringify([60000, 60003, 1, 0, 3]));
+      expect(seen[1]).toBe(seen[0]);
+    } finally {
+      await ctx.dispose();
+    }
   });
 
   test('a large-table SQL compare without key columns ends in ERROR', async ({ adminToken }) => {

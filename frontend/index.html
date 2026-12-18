@@ -1216,7 +1216,7 @@
      TAB 2 – JOB LAUNCHER
      ==================================================================== -->
 <!-- Partial name is historical: this tab's currentView identity is 'jobs', not 'launch'. See features/launch.js. -->
-<template x-if="currentView === 'jobs'"><div x-init="rehydrateBatchProgress(); loadFileServers()">
+<template x-if="currentView === 'jobs'"><div x-init="rehydrateBatchProgress(); loadFileServers(); loadPassRules()">
   <div class="section-header">
     <div>
       <div class="section-title">Job Launcher</div>
@@ -1358,6 +1358,12 @@
             <option value="streaming">Streaming (DuckDB on disk)</option>
           </select>
         </div>
+        <div x-show="launchSettings.reconciliation_strategy === 'in_memory' && launchSettings.comparison_backend !== 'polars'">
+          <label class="field-label" for="a11y-launch-auto-stream-rows">Compare on Disk Above (rows)</label>
+          <input type="number" min="0" step="100000" x-model.number="launchSettings.auto_stream_rows"
+                 class="field-input" data-testid="launch-auto-stream-rows-input"
+                 title="A query result above this many rows, or too large for the server's memory, is compared on disk with the same result. 0 = always in memory." id="a11y-launch-auto-stream-rows">
+        </div>
         <div x-show="launchSettings.reconciliation_strategy !== 'in_memory'">
           <label class="field-label" for="a11y-launch-stream-batch-size">Stream Batch Rows</label>
           <input type="number" min="1000" max="5000000" step="1000" x-model.number="launchSettings.stream_batch_size"
@@ -1366,9 +1372,9 @@
         </div>
         <div x-show="launchSettings.reconciliation_strategy !== 'in_memory'">
           <label class="field-label" for="a11y-launch-duckdb-memory-limit">DuckDB Memory Limit</label>
-          <input type="text" x-model.trim="launchSettings.duckdb_memory_limit" placeholder="auto (~27% of RAM)"
+          <input type="text" x-model.trim="launchSettings.duckdb_memory_limit" placeholder="auto (shared by running jobs)"
                  class="field-input font-mono text-sm" data-testid="launch-duckdb-memory-limit-input"
-                 title="Cap on DuckDB's working memory, e.g. 4GB. It spills to disk beyond this. Blank = about 27% of RAM." id="a11y-launch-duckdb-memory-limit">
+                 title="Cap on DuckDB's working memory, e.g. 4GB. It spills to disk beyond this. Blank = a share of the server's memory that all running jobs divide." id="a11y-launch-duckdb-memory-limit">
         </div>
         <div x-show="launchSettings.reconciliation_strategy === 'pushdown' || launchSettings.reconciliation_strategy === 'auto'">
           <label class="field-label" for="a11y-launch-pushdown-buckets">Pushdown Buckets</label>
@@ -2184,7 +2190,7 @@
                   <button type="button" @click="addProfileMatcher()" class="btn-secondary btn-sm text-xs"
                           data-testid="job-modal-cp-add-matcher">+ Add matcher</button>
                 </div>
-                <p class="text-xs text-muted" x-show="!jobModal.cp_matchers.length">No column-specific matchers.</p>
+                <p class="text-xs text-muted" x-show="!jobModal.cp_matchers?.length">No column-specific matchers.</p>
                 <template x-for="(row, idx) in jobModal.cp_matchers" :key="idx">
                   <div class="flex items-center gap-2 mb-1" data-testid="job-modal-cp-matcher-row">
                     <input x-model="row.column" class="field-input" placeholder="Column name"
@@ -2806,6 +2812,28 @@
         <div>
           <label class="field-label">Tags (comma-separated)</label>
           <input x-model="jobModal.tags_raw" class="field-input" placeholder="daily, finance" id="a11y-launch-data-quality-rules-add-rule-0-not-null-unique-row-count-min-row-count-max-row-count-between-column-mean-between-match-regex-custom-sql-completeness-ratio-distinct-count-between-column-sum-between-column-std-dev-between-column-percentile-column-type-check-column-value-between-cross-column-consistency-pii-mask-check-no-whitespace-referential-check-custom-sql-assert-outlier-zscore-outlier-iqr-outlier-grubbs-distribution-ks-test-distribution-chi-square-distribution-anderson-darling-hypothesis-test-proportion-anomaly-detection-sigma-int-float-date-uuid-lt-lt-gt-gt-inner-outer-normal-uniform-exp-error-warn-no-rules-job-will-skip-dq-checks-dq-rules-only-apply-to-reconciliation-jobs-tags-comma-separated" />
+        </div>
+      </div>
+
+      <div x-show="jobModalTab === 'pass-rules'" class="space-y-3">
+        <p x-show="!jobTakesPassRules(jobModal.job_type)" class="text-sm text-slate-500" data-testid="job-modal-pass-rules-na">Pass rules work only for reconciliation, api_reconciliation and compare jobs.</p>
+        <div x-show="jobTakesPassRules(jobModal.job_type)">
+          <div class="space-y-2" data-testid="job-modal-pass-rules">
+            <p class="text-xs text-slate-500">Tick the rules this job applies. If several rules fit a difference, the one ticked first gets the credit in the results.</p>
+            <p x-show="passRulesLoaded && !passRuleChoices(jobModal.pass_rules).length" class="text-sm text-slate-500">No pass rules yet. Add them under Setup, Pass Rules.</p>
+            <template x-for="rule in passRuleChoices(jobModal.pass_rules)" :key="rule.id">
+              <label class="flex items-start gap-2 text-sm">
+                <input type="checkbox" class="mt-1" :checked="(jobModal.pass_rules || []).includes(rule.name)"
+                       @change="jobModal.pass_rules = withPassRule(jobModal.pass_rules, rule.name, $event.target.checked)"
+                       :data-testid="'job-modal-pass-rule-' + rule.name" />
+                <span>
+                  <span class="font-medium" x-text="rule.name"></span>
+                  <span x-show="!rule.enabled" class="badge" :class="rule.gone ? 'badge-rose' : 'badge-gray'" x-text="rule.gone ? 'Missing' : 'Off'"></span>
+                  <span class="block text-xs text-slate-500" x-text="rule.summary"></span>
+                </span>
+              </label>
+            </template>
+          </div>
         </div>
       </div>
 
@@ -4666,6 +4694,36 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
                         x-text="'Copied ' + (r.mismatch_summary.copied ?? 0) + ' · Skipped ' + (r.mismatch_summary.skipped ?? 0) + ' · ' + (r.mismatch_summary.bytes ?? 0) + ' bytes → ' + r.mismatch_summary.destination_root + (r.mismatch_summary.failed_file ? ' · Failed on ' + r.mismatch_summary.failed_file : '') + (r.mismatch_summary.files_truncated ? ' (first 100 files listed)' : '')"></td>
                   </tr>
                 </template>
+                <!-- A large in-memory job that finished on disk by itself -->
+                <template x-if="r.mismatch_summary?.execution?.automatic">
+                  <tr>
+                    <td colspan="9" class="px-4 py-2 text-xs text-slate-600" :data-testid="'run-result-execution-' + r.query_name"
+                        x-text="'Compared on disk to save memory: ' + r.mismatch_summary.execution.reason + '.'"></td>
+                  </tr>
+                </template>
+                <!-- Pass rules: what was expected and counted as pass -->
+                <template x-if="r.mismatch_summary?.pass_rules">
+                  <tr>
+                    <td colspan="9" class="px-4 py-2 text-xs text-slate-600" :data-testid="'run-result-pass-rules-' + r.query_name">
+                      <details :open="!!(r.mismatch_summary.pass_rules.violations || r.mismatch_summary.pass_rules.warnings?.length)">
+                        <summary class="cursor-pointer text-indigo-600" x-text="passRuleHeadline(r.mismatch_summary.pass_rules)"></summary>
+                        <div class="mt-2 space-y-2">
+                          <template x-for="rule in (r.mismatch_summary.pass_rules.rules || [])" :key="rule.name">
+                            <div class="border border-slate-200 rounded p-2" :data-testid="'run-result-pass-rule-' + rule.name">
+                              <div><span class="font-semibold" x-text="rule.name"></span>: <span x-text="passRulePassed(rule) + ' passed'"></span> · <span x-text="rule.description"></span></div>
+                              <template x-for="(sample, sidx) in (rule.samples || [])" :key="sidx"><div class="font-mono" x-text="passRuleSampleText(sample)"></div></template>
+                              <div x-show="passRulePassed(rule) > (rule.samples || []).length" class="text-muted" x-text="'First ' + (rule.samples || []).length + ' shown.'"></div>
+                            </div>
+                          </template>
+                          <div x-show="r.mismatch_summary.pass_rules.violations" class="text-rose-600"
+                               x-text="r.mismatch_summary.pass_rules.violations + ' value(s) are equal on both sides but break a rule, so they count as differences.'"></div>
+                          <template x-for="name in (r.mismatch_summary.pass_rules.disabled || [])" :key="name"><div x-text="name + ': off, not applied'"></div></template>
+                          <template x-for="warning in (r.mismatch_summary.pass_rules.warnings || [])" :key="warning"><div class="text-amber-600" x-text="warning"></div></template>
+                        </div>
+                      </details>
+                    </td>
+                  </tr>
+                </template>
                 <!-- File pairs, applied profile and INFO differences (multi-file results) -->
                 <template x-if="r.mismatch_summary?.file_pairs?.length">
                   <tr>
@@ -4682,6 +4740,7 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
                                 <span class="font-mono" x-text="(pair.source_files || []).join(', ') + ' → ' + (pair.target_files || []).join(', ')"></span>
                               </div>
                               <div x-text="`rows ${pair.source_row_count ?? 0} / ${pair.target_row_count ?? 0} · only in source ${pair.missing_in_target_count ?? 0} · only in target ${pair.missing_in_source_count ?? 0} · value differences ${pair.value_mismatch_count ?? 0}`"></div>
+                              <div x-show="pair.rule_passed_count" class="text-slate-500" x-text="`${pair.rule_passed_count} expected difference(s) passed by rules`"></div>
                               <div x-show="pair.error" class="text-red-600" x-text="pair.error"></div>
                               <div x-show="filePairProfileLine(pair)" class="text-slate-500">
                                 Matchers applied: <span class="font-mono" x-text="filePairProfileLine(pair)"></span>
@@ -6896,6 +6955,7 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
           <select data-testid="diff-type-select" x-model="diffType" @change="applyDifferenceFilters()" class="field-input field-select" aria-label="diff type select">
             <option value="">All types</option>
             <option value="value_diff">Value diff</option>
+            <option value="rule_violation">Rule violation</option>
             <option value="missing_in_target">Missing →</option>
             <option value="missing_in_source">Missing ←</option>
           </select>
@@ -7997,6 +8057,7 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
                           <select x-model="(fileDiffFilter[r.query_name] ??= {type:'',col:'',search:''}).type" aria-label="filedifffilter r query name type col search type">
                             <option value="">All types</option>
                             <option value="value_diff">Value diff</option>
+                            <option value="rule_violation">Rule violation</option>
                             <option value="missing_in_target">Missing →</option>
                             <option value="missing_in_source">Missing ←</option>
                           </select>
@@ -8179,13 +8240,18 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
               Key columns are required for this strategy.
             </p>
           </div>
+          <div x-show="sqlStrategy === 'in_memory' && sqlBackend !== 'polars'">
+            <label class="field-label" for="a11y-compare-sql-auto-stream-rows">Compare on Disk Above (rows)</label>
+            <input data-testid="compare-sql-auto-stream-rows-input" x-model.number="sqlAutoStreamRows" type="number" min="0" step="100000" class="field-input" id="a11y-compare-sql-auto-stream-rows"
+                   title="A result above this many rows, or too large for the server's memory, is compared on disk with the same result. Needs key columns. 0 = always in memory." />
+          </div>
           <div x-show="sqlStrategy !== 'in_memory'">
             <label class="field-label" for="a11y-compare-sql-stream-batch">Stream Batch Rows</label>
             <input data-testid="compare-sql-stream-batch-size-input" x-model.number="sqlStreamBatchSize" type="number" min="1000" max="5000000" step="1000" class="field-input" id="a11y-compare-sql-stream-batch" />
           </div>
           <div x-show="sqlStrategy !== 'in_memory'">
             <label class="field-label" for="a11y-compare-sql-duckdb-memory">DuckDB Memory Limit</label>
-            <input data-testid="compare-sql-duckdb-memory-limit-input" x-model.trim="sqlDuckdbMemoryLimit" placeholder="auto (~27% of RAM)" class="field-input font-mono" id="a11y-compare-sql-duckdb-memory" />
+            <input data-testid="compare-sql-duckdb-memory-limit-input" x-model.trim="sqlDuckdbMemoryLimit" placeholder="auto (shared by running jobs)" class="field-input font-mono" id="a11y-compare-sql-duckdb-memory" />
           </div>
           <div x-show="sqlStrategy === 'pushdown' || sqlStrategy === 'auto'">
             <label class="field-label" for="a11y-compare-sql-pushdown-buckets">Pushdown Buckets</label>
@@ -8342,6 +8408,7 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
                         <select x-model="(sqlDiffFilter[r.query_name] ??= {type:'',col:'',search:''}).type" aria-label="sqldifffilter r query name type col search type">
                           <option value="">All types</option>
                           <option value="value_diff">Value diff</option>
+                          <option value="rule_violation">Rule violation</option>
                           <option value="missing_in_target">Missing →</option>
                           <option value="missing_in_source">Missing ←</option>
                         </select>
@@ -9214,6 +9281,25 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
           <input id="compare-save-job-tags" data-testid="compare-save-job-tags"
                  x-model="saveJobTags" class="field-input" placeholder="nightly, sales" />
         </div>
+        <div>
+          <div class="field-label">Pass rules</div>
+          <div class="space-y-2" data-testid="compare-save-job-pass-rules">
+            <p class="text-xs text-slate-500">Tick the rules this job applies. If several rules fit a difference, the one ticked first gets the credit in the results.</p>
+            <p x-show="passRulesLoaded && !passRuleChoices(saveJobPassRules).length" class="text-sm text-slate-500">No pass rules yet. Add them under Setup, Pass Rules.</p>
+            <template x-for="rule in passRuleChoices(saveJobPassRules)" :key="rule.id">
+              <label class="flex items-start gap-2 text-sm">
+                <input type="checkbox" class="mt-1" :checked="(saveJobPassRules || []).includes(rule.name)"
+                       @change="saveJobPassRules = withPassRule(saveJobPassRules, rule.name, $event.target.checked)"
+                       :data-testid="'compare-save-job-pass-rule-' + rule.name" />
+                <span>
+                  <span class="font-medium" x-text="rule.name"></span>
+                  <span x-show="!rule.enabled" class="badge" :class="rule.gone ? 'badge-rose' : 'badge-gray'" x-text="rule.gone ? 'Missing' : 'Off'"></span>
+                  <span class="block text-xs text-slate-500" x-text="rule.summary"></span>
+                </span>
+              </label>
+            </template>
+          </div>
+        </div>
         <div x-show="saveJobError" data-testid="compare-save-job-error"
              class="text-sm text-rose-600" x-text="saveJobError"></div>
       </div>
@@ -9795,17 +9881,250 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
     </div>
   </div>
 </div></template>
+<template x-if="currentView === 'pass-rules'"><div x-init="loadPassRules()" data-testid="pass-rules-tab">
+  <div class="section-header">
+    <div>
+      <div class="section-title">Pass Rules</div>
+      <div class="section-sub">Expected differences between source and target that count as pass. A rule works while it is on and attached to the job, also in GitLab pipelines.</div>
+    </div>
+    <button @click="openPassRuleModal(null)" class="btn-primary" data-testid="pass-rule-add-btn">Add Pass Rule</button>
+  </div>
+
+  <div x-show="passRulesLoaded && passRules.length === 0" class="card empty-state" data-testid="pass-rules-empty-state">
+    <div class="empty-state-title">No pass rules yet</div>
+    <div class="empty-state-sub">Add one for a run date, a masked name, a trimmed text or a calculated amount, then attach it in the job's Pass Rules tab.</div>
+  </div>
+
+  <div class="space-y-3">
+    <template x-for="rule in passRules" :key="rule.id">
+      <div class="card" :data-testid="'pass-rule-' + rule.name">
+        <div class="flex items-start justify-between gap-4">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <span class="font-semibold" x-text="rule.name"></span>
+              <span class="badge" :class="rule.enabled ? 'badge-green' : 'badge-gray'" x-text="rule.enabled ? 'On' : 'Off'" data-testid="pass-rule-state"></span>
+            </div>
+            <div class="text-sm" x-text="rule.summary" data-testid="pass-rule-summary"></div>
+            <div x-show="rule.description" class="text-muted text-sm" x-text="rule.description"></div>
+            <div class="text-muted text-xs mt-1" data-testid="pass-rule-jobs"
+                 x-text="rule.jobs.length ? 'Attached to: ' + rule.jobs.join(', ') : 'Not attached to a job, so it has no effect yet'"></div>
+          </div>
+          <div class="flex gap-2 flex-shrink-0">
+            <button @click="togglePassRule(rule)" class="btn-secondary btn-sm" data-testid="pass-rule-toggle-btn"
+                    :aria-label="(rule.enabled ? 'Turn off ' : 'Turn on ') + rule.name" x-text="rule.enabled ? 'Turn off' : 'Turn on'"></button>
+            <button @click="openPassRuleModal(rule)" class="btn-secondary btn-sm" data-testid="pass-rule-edit-btn" :aria-label="'Edit ' + rule.name">Edit</button>
+            <button @click="deletePassRule(rule)" class="btn-danger btn-sm" data-testid="pass-rule-delete-btn" :aria-label="'Delete ' + rule.name">Delete</button>
+          </div>
+        </div>
+      </div>
+    </template>
+  </div>
+
+  <div x-show="passRuleModal.show" x-cloak class="modal-backdrop" @click.self="passRuleModal.show = false">
+    <div x-ref="passRuleDialog" class="modal-box w-full max-w-2xl" role="dialog" aria-modal="true" aria-labelledby="passRuleDialogTitle" data-testid="pass-rule-modal">
+      <h2 id="passRuleDialogTitle" class="text-lg font-bold mb-4" x-text="passRuleModal.editingId ? 'Edit Pass Rule' : 'Add Pass Rule'"></h2>
+      <div class="space-y-3">
+        <div>
+          <label class="field-label" for="pass-rule-example">Start from an example</label>
+          <select id="pass-rule-example" class="field-input field-select" data-testid="pass-rule-example-select"
+                  @change="applyPassRuleExample($event.target.value); $event.target.value = ''">
+            <option value="">Choose an example (optional)</option>
+            <template x-for="(example, idx) in passRuleExamples" :key="idx"><option :value="idx" x-text="example.label"></option></template>
+          </select>
+        </div>
+        <div class="grid-2">
+          <div>
+            <label class="field-label" for="pass-rule-name">Name *</label>
+            <input id="pass-rule-name" x-model="passRuleModal.name" :disabled="!!passRuleModal.editingId" maxlength="100" class="field-input" data-testid="pass-rule-name-input" />
+          </div>
+          <div>
+            <label class="field-label" for="pass-rule-description">Why is this difference expected?</label>
+            <input id="pass-rule-description" x-model="passRuleModal.description" maxlength="2000" class="field-input" data-testid="pass-rule-description-input" />
+          </div>
+        </div>
+        <div class="grid-2">
+          <div>
+            <label class="field-label" for="pass-rule-scope">When</label>
+            <select id="pass-rule-scope" x-model="passRuleModal.form.scope" @change="onPassRuleScopeChange()" class="field-input field-select" data-testid="pass-rule-scope-select">
+              <template x-for="scope in passRuleScopes" :key="scope.id"><option :value="scope.id" x-text="scope.label"></option></template>
+            </select>
+          </div>
+          <div x-show="['value', 'key'].includes(passRuleModal.form.scope)">
+            <label class="field-label" for="pass-rule-columns" x-text="passRuleModal.form.scope === 'key' ? 'Key columns (empty = all keys)' : 'Columns, separated by commas (* = all)'"></label>
+            <input id="pass-rule-columns" x-model="passRuleModal.form.columns_raw" class="field-input" placeholder="run_date, load_time" data-testid="pass-rule-columns-input" />
+            <p class="text-xs text-slate-500 mt-1">Put a name that contains a comma in double quotes.</p>
+          </div>
+        </div>
+
+        <div x-show="passRuleModal.form.scope === 'value'">
+          <label class="field-label" for="pass-rule-check">It passes if</label>
+          <select id="pass-rule-check" x-model="passRuleModal.form.check_type" @change="onPassRuleCheckChange()" class="field-input field-select" data-testid="pass-rule-check-select">
+            <template x-for="check in passRuleChecks" :key="check.id"><option :value="check.id" x-text="check.label"></option></template>
+          </select>
+          <p class="text-xs text-slate-500 mt-1" x-text="passRuleCheckHint()"></p>
+        </div>
+
+        <template x-if="passRuleModal.form.scope === 'value' && passRuleModal.form.check_type === 'date'">
+          <div class="grid-2">
+            <div>
+              <label class="field-label" for="pass-rule-date-mode">Dates may differ</label>
+              <select id="pass-rule-date-mode" x-model="passRuleModal.form.date_mode" class="field-input field-select" data-testid="pass-rule-date-mode-select">
+                <option value="any_date">by any amount</option>
+                <option value="same_day">in time, on the same day</option>
+                <option value="within">by up to a number of hours</option>
+                <option value="offset">by a fixed number of hours</option>
+              </select>
+            </div>
+            <div x-show="['within', 'offset'].includes(passRuleModal.form.date_mode)">
+              <label class="field-label" for="pass-rule-date-hours" x-text="passRuleModal.form.date_mode === 'offset' ? 'Target minus source, in hours' : 'Hours'"></label>
+              <input id="pass-rule-date-hours" type="number" step="any" x-model="passRuleModal.form.date_hours" class="field-input" data-testid="pass-rule-date-hours-input" />
+            </div>
+            <div x-show="passRuleModal.form.date_mode === 'offset'">
+              <label class="field-label" for="pass-rule-date-tolerance">Allowed deviation, in minutes</label>
+              <input id="pass-rule-date-tolerance" type="number" min="0" step="any" x-model="passRuleModal.form.date_tolerance" class="field-input" data-testid="pass-rule-date-tolerance-input" />
+            </div>
+            <div>
+              <label class="field-label" for="pass-rule-date-format">Date format (optional)</label>
+              <input id="pass-rule-date-format" x-model="passRuleModal.form.date_format" class="field-input" placeholder="%m/%d/%Y" data-testid="pass-rule-date-format-input" />
+              <p class="text-xs text-slate-500 mt-1">Without a format, 01/02/2026 is read as 1 February.</p>
+            </div>
+          </div>
+        </template>
+
+        <template x-if="passRuleModal.form.scope === 'value' && passRuleModal.form.check_type === 'mask'">
+          <div class="space-y-2">
+            <div>
+              <label class="field-label" for="pass-rule-mask-pattern">Pattern of the masked target value (regular expression, whole value)</label>
+              <input id="pass-rule-mask-pattern" x-model="passRuleModal.form.mask_pattern" class="field-input font-mono" placeholder="X+" data-testid="pass-rule-mask-pattern-input" />
+            </div>
+            <label class="flex items-center gap-2 text-sm">
+              <input type="checkbox" x-model="passRuleModal.form.mask_same_length" data-testid="pass-rule-mask-length-check" /> Same length as source
+            </label>
+          </div>
+        </template>
+
+        <template x-if="passRuleModal.form.scope === 'key' || (passRuleModal.form.scope === 'value' && passRuleModal.form.check_type === 'same_text')">
+          <div class="space-y-2">
+            <p x-show="passRuleModal.form.scope === 'key'" class="text-xs text-slate-500">Keys are cleaned on both sides before rows are paired.</p>
+            <div class="flex flex-wrap gap-4 text-sm">
+              <label class="flex items-center gap-2"><input type="checkbox" x-model="passRuleModal.form.trim" data-testid="pass-rule-trim-check" /> Trim spaces at the ends</label>
+              <label class="flex items-center gap-2"><input type="checkbox" x-model="passRuleModal.form.collapse_spaces" data-testid="pass-rule-spaces-check" /> Treat repeated spaces as one</label>
+              <label class="flex items-center gap-2"><input type="checkbox" x-model="passRuleModal.form.ignore_case" data-testid="pass-rule-case-check" /> Ignore upper/lower case</label>
+              <label class="flex items-center gap-2"><input type="checkbox" x-model="passRuleModal.form.strip_leading_zeros" data-testid="pass-rule-zeros-check" /> Drop leading zeros</label>
+            </div>
+            <div>
+              <label class="field-label" for="pass-rule-max-length">Compare only the first characters (optional)</label>
+              <input id="pass-rule-max-length" type="number" min="1" x-model="passRuleModal.form.max_length" class="field-input" data-testid="pass-rule-max-length-input" />
+            </div>
+          </div>
+        </template>
+
+        <template x-if="passRuleModal.form.scope === 'value' && passRuleModal.form.check_type === 'number'">
+          <div class="grid-2">
+            <div><label class="field-label" for="pass-rule-factor">Multiply source by</label>
+              <input id="pass-rule-factor" type="number" step="any" x-model="passRuleModal.form.factor" class="field-input" data-testid="pass-rule-factor-input" /></div>
+            <div><label class="field-label" for="pass-rule-round">Round both sides to decimals (optional)</label>
+              <input id="pass-rule-round" type="number" min="0" max="10" x-model="passRuleModal.form.round_digits" class="field-input" data-testid="pass-rule-round-input" /></div>
+            <div><label class="field-label" for="pass-rule-tolerance">Allowed difference</label>
+              <input id="pass-rule-tolerance" type="number" min="0" step="any" x-model="passRuleModal.form.tolerance" class="field-input" data-testid="pass-rule-tolerance-input" /></div>
+            <div><label class="field-label" for="pass-rule-tolerance-percent">Allowed difference, in percent</label>
+              <input id="pass-rule-tolerance-percent" type="number" min="0" max="100" step="any" x-model="passRuleModal.form.tolerance_percent" class="field-input" data-testid="pass-rule-percent-input" /></div>
+          </div>
+        </template>
+
+        <template x-if="passRuleModal.form.scope === 'value' && passRuleModal.form.check_type === 'percent'">
+          <div>
+            <label class="field-label" for="pass-rule-threshold">Threshold, in percent of source *</label>
+            <input id="pass-rule-threshold" type="number" min="0" max="100" step="any" x-model="passRuleModal.form.percent" class="field-input" placeholder="5" data-testid="pass-rule-threshold-input" />
+            <p class="text-xs text-slate-500 mt-1">With 5, a source of 200 passes for any target from 190 to 210. A source of 0 passes only for 0.</p>
+          </div>
+        </template>
+
+        <template x-if="passRuleModal.form.scope === 'value' && passRuleModal.form.check_type === 'value_map'">
+          <div>
+            <label class="field-label" for="pass-rule-pairs">Pairs, one per line: source = target</label>
+            <textarea id="pass-rule-pairs" x-model="passRuleModal.form.pairs_raw" rows="4" class="field-input font-mono text-sm" placeholder="M = Male" data-testid="pass-rule-pairs-input"></textarea>
+            <p class="text-xs text-slate-500 mt-1">Leave a side empty for a blank value or NULL. Put text that contains = in double quotes, for example "a=b" = c.</p>
+          </div>
+        </template>
+
+        <template x-if="passRuleModal.form.scope === 'value' && passRuleModal.form.check_type === 'equivalent_values'">
+          <div>
+            <label class="field-label" for="pass-rule-equivalents">Values that mean the same, one per line; write (blank) for an empty value</label>
+            <textarea id="pass-rule-equivalents" x-model="passRuleModal.form.equivalents_raw" rows="4" class="field-input font-mono text-sm" placeholder="(blank)" data-testid="pass-rule-equivalents-input"></textarea>
+          </div>
+        </template>
+
+        <template x-if="passRuleModal.form.scope === 'value' && passRuleModal.form.check_type === 'formula'">
+          <div>
+            <label class="field-label" for="pass-rule-expression">Formula that is true when the difference is expected</label>
+            <textarea id="pass-rule-expression" x-model="passRuleModal.form.expression" rows="3" class="field-input font-mono text-sm" placeholder="target == left(trim(source), 20)" data-testid="pass-rule-expression-input"></textarea>
+            <p class="text-xs text-slate-500 mt-1">
+              <code>source</code> and <code>target</code> are the rule's column; other columns are <code>source.net</code> or <code>source['Net Amount']</code>.
+              Use == != &lt; &gt; + - * / and, or, not, in, and functions such as trim, upper, left, replace, round, number, date, days_between, is_blank, coalesce, matches.
+            </p>
+          </div>
+        </template>
+
+        <div x-show="passRuleModal.form.scope !== 'key'">
+          <label class="field-label" for="pass-rule-condition" x-text="passRuleModal.form.scope === 'value' ? 'Only for rows where (optional)' : 'Only for rows where *'"></label>
+          <input id="pass-rule-condition" x-model="passRuleModal.form.condition" class="field-input font-mono text-sm" data-testid="pass-rule-condition-input"
+                 :placeholder="passRuleModal.form.scope === 'missing_in_source' ? 'target.record_type == \'TEST\'' : 'source.region in [\'EU\', \'UK\']'" />
+        </div>
+
+        <label x-show="passRuleModal.form.scope === 'value' && passRuleModal.form.check_type !== 'always'" class="flex items-start gap-2 text-sm">
+          <input type="checkbox" x-model="passRuleModal.form.check_equal_values" class="mt-1" data-testid="pass-rule-equal-check" />
+          <span>Also check values that are equal. For a mask, this fails real data that was copied without masking.</span>
+        </label>
+        <label class="flex items-center gap-2 text-sm">
+          <input type="checkbox" x-model="passRuleModal.enabled" data-testid="pass-rule-enabled-check" /> Rule is on
+        </label>
+
+        <div class="border border-slate-200 rounded p-3 space-y-2" data-testid="pass-rule-try-panel">
+          <div class="flex items-center justify-between">
+            <span class="text-sm font-medium">Try it</span>
+            <button type="button" @click="runPassRuleTry()" class="btn-secondary btn-sm" data-testid="pass-rule-try-btn" x-text="passRuleTry.inputs.length ? 'Try these values' : 'Enter sample values'"></button>
+          </div>
+          <p x-show="passRuleTry.summary" class="text-xs text-slate-500" x-text="passRuleTry.summary" data-testid="pass-rule-try-summary"></p>
+          <div class="grid-2" x-show="passRuleTry.inputs.length">
+            <template x-for="cell in passRuleTry.inputs" :key="cell.side + '.' + cell.column">
+              <div>
+                <label class="field-label" :for="'pass-rule-try-' + cell.side + '-' + cell.column" x-text="cell.side + '.' + cell.column"></label>
+                <input :id="'pass-rule-try-' + cell.side + '-' + cell.column" x-model="cell.value" class="field-input text-sm" placeholder="(blank)"
+                       :data-testid="'pass-rule-try-' + cell.side + '-' + cell.column" />
+              </div>
+            </template>
+          </div>
+          <div x-show="passRuleTry.result" role="status" data-testid="pass-rule-try-result" class="text-sm">
+            <span class="badge" :class="{ pass: 'badge-green', fail: 'badge-rose' }[passRuleTry.result?.outcome] || 'badge-gray'" x-text="{ pass: 'Pass', fail: 'Fail', equal: 'Equal' }[passRuleTry.result?.outcome]"></span>
+            <span x-text="passRuleTry.result?.message"></span>
+            <template x-for="(failure, idx) in (passRuleTry.result?.failures || [])" :key="idx">
+              <div class="text-xs text-slate-500" x-text="failure.column + ': ' + failure.reason"></div>
+            </template>
+            <template x-for="warning in (passRuleTry.result?.warnings || [])" :key="warning"><div class="text-xs text-amber-600" x-text="warning"></div></template>
+          </div>
+        </div>
+
+        <div x-show="passRuleError" role="alert" class="text-sm text-rose-600" x-text="passRuleError" data-testid="pass-rule-error"></div>
+      </div>
+      <div class="flex justify-end gap-2 mt-4">
+        <button @click="passRuleModal.show = false" class="btn-secondary" data-testid="pass-rule-cancel-btn">Cancel</button>
+        <button @click="savePassRule()" :disabled="passRuleSaving || !passRuleModal.name.trim()" class="btn-primary" data-testid="pass-rule-save-btn">Save</button>
+      </div>
+    </div>
+  </div>
+</div></template>
 <template x-if="currentView === 'import-export'"><div data-testid="import-export-tab">
   <div class="section-header">
     <div>
       <div class="section-title">Import / Export</div>
-      <div class="section-sub">Move configs, file servers, jobs, sequences, and job selections between environments.</div>
+      <div class="section-sub">Move configs, file servers, pass rules, jobs, sequences, and job selections between environments.</div>
     </div>
   </div>
 
   <div class="card mb-4">
     <div class="section-title" style="font-size: 1rem;">Export</div>
-    <template x-for="type in ['file_servers', 'configs', 'jobs', 'sequences', 'selections']" :key="type">
+    <template x-for="type in ['file_servers', 'configs', 'pass_rules', 'jobs', 'sequences', 'selections']" :key="type">
       <div class="mb-4">
         <div class="text-sm font-semibold mb-2" x-text="type.replace('_', ' ')"></div>
         <template x-if="!bundleItemsByType(type).length">
@@ -10462,6 +10781,7 @@ ATOM_GITLAB_TOKEN = &lt;optional: GitLab project access token, Masked&gt;</pre>
     <script src="features/ci-runs.js"></script>
     <script src="features/adapters.js"></script>
     <script src="features/file-servers.js"></script>
+    <script src="features/pass-rules.js"></script>
     <script src="features/import-export.js"></script>
     <script src="features/bulk-compare.js"></script>
     <script src="features/legacy-import.js"></script>

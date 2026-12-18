@@ -33,10 +33,18 @@ import duckdb
 import pandas as pd
 from sqlalchemy import text
 
+from etl_framework.exceptions import CompareRowLimitExceeded
 from etl_framework.reconciliation import pushdown_sql as pd_sql
-from etl_framework.reconciliation.backends.duckdb_backend import DuckDBBackend, duckdb_type_kind
+from etl_framework.reconciliation.backends.duckdb_backend import (
+    HUGE_INTEGERS, DuckDBBackend, duckdb_type_kind, physical_names, register_frame,
+)
+from etl_framework.reconciliation.compare_memory import (
+    SMALLEST_UNIT, processors_available, run_with_memory, set_limits, spill_root, total_memory,
+)
 from etl_framework.reconciliation.compare_utils import build_mismatch_summary
 from etl_framework.reconciliation.models import MismatchRecord, ReconciliationResult
+from etl_framework.reconciliation.rule_backend import RuleBackend, _for_duckdb, engine_options
+from etl_framework.reconciliation.rule_formula import NUMBER, type_category
 from etl_framework.runner.state import TestStatus
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -73,6 +81,21 @@ class _Side:
     # whose spelling differs from the source's only by case.
     rename: dict[str, str] = field(default_factory=dict)
     fetched_rows: int = 0
+    # Column name -> name in the Parquet files, and the types its batches had.
+    names: dict[str, str] = field(default_factory=dict)
+    types: dict[str, set[str]] = field(default_factory=dict)
+
+    def stored(self, column: str) -> str:
+        """SQL that reads a column back from the files. Parquet has no type for
+        whole numbers above 64 bits and would round them, so they are stored
+        as text."""
+        sql = _q(self.names.get(column, column))
+        types = self.types.get(column, set())
+        if types.isdisjoint(HUGE_INTEGERS) or any(type_category(t) != NUMBER for t in types):
+            return sql
+        if any("INT" not in t for t in types):
+            return f"CAST({sql} AS DOUBLE)"
+        return sql if "UHUGEINT" in types else f"CAST({sql} AS HUGEINT)"
 
 
 @dataclass
@@ -87,11 +110,19 @@ class _Summary:
 class LargeTableReconciler:
     """Runs one reconciliation for a ``ReconciliationEngine`` whose strategy
     is not ``in_memory``. Reads the engine's settings directly so the two
-    paths cannot drift on keys, exclusions, tolerances or schema policy."""
+    paths cannot drift on keys, exclusions, tolerances or schema policy.
 
-    def __init__(self, engine: "ReconciliationEngine") -> None:
+    ``sides`` continues an in-memory comparison that turned out large. The
+    result then follows the in-memory rules: blank keys pair with each other,
+    text never equals a number, column names match exactly (unless
+    ``match_case``) and ``max_compare_rows`` applies."""
+
+    def __init__(self, engine: "ReconciliationEngine", *, sides: tuple | None = None, match_case: bool = True) -> None:
         self._e = engine
+        self._sides = sides
+        self._match_case = match_case
         self._params: dict | None = None
+        self._names: dict[str, str] = {}  # compared column -> its name in the views
 
     # ------------------------------------------------------------------
     # Entry point
@@ -108,14 +139,18 @@ class LargeTableReconciler:
         """``target_query`` runs on the target when the two sides need
         different SQL (SQL Compare); otherwise both sides run ``query``."""
         self._params = params
-        workdir = tempfile.mkdtemp(prefix="atom-recon-", dir=self._e._spill_dir or None)
+        workdir = tempfile.mkdtemp(prefix="atom-recon-", dir=self._e._spill_dir or spill_root())
         con = duckdb.connect(os.path.join(workdir, "recon.duckdb"))
         try:
             self._configure(con, workdir)
-            src = _Side("source", self._e._source_engine, SRC_REL, SRC_MARKER, query=query)
-            tgt = _Side("target", self._e._target_engine, TGT_REL, TGT_MARKER, query=target_query or query)
+            src_engine, tgt_engine = self._sides or (self._e._source_engine, self._e._target_engine)
+            src = _Side("source", src_engine, SRC_REL, SRC_MARKER, query=query)
+            tgt = _Side("target", tgt_engine, TGT_REL, TGT_MARKER, query=target_query or query)
 
-            strategy = self._e._strategy
+            strategy = "streaming" if self._sides else self._e._strategy
+            if strategy != "streaming" and self._e._pass_rules.needs_every_row:
+                logger.info("Reconciliation '%s': a pass rule needs every row; streaming.", query_name)
+                strategy = "streaming"
             if strategy in ("pushdown", "auto"):
                 try:
                     return self._pushdown(con, workdir, src, tgt, query, query_name, params, executed_at)
@@ -132,17 +167,13 @@ class LargeTableReconciler:
         con.execute("SET TimeZone = 'UTC'")
         con.execute(f"SET temp_directory = '{spill}'")
         con.execute("SET preserve_insertion_order = false")
-        if self._e._duckdb_memory_limit:
-            limit = str(self._e._duckdb_memory_limit).replace("'", "")
-            con.execute(f"SET memory_limit = '{limit}'")
-        else:
-            # DuckDB defaults to 80% of RAM, which leaves too little for the two
-            # database reads and pandas batches beside it on a small server.
-            # A third of that default (~27% of RAM) plus spilling is safer.
-            row = con.execute("SELECT current_setting('memory_limit')").fetchone()
-            default_bytes = _parse_size(row[0]) if row else None
-            if default_bytes:
-                con.execute(f"SET memory_limit = '{max(256, default_bytes // 3 // 2**20)}MB'")
+        # While loading, DuckDB only writes batches to disk, so waiting for a
+        # slow database holds no memory that others could use. The comparison
+        # itself reserves its share (``_query``).
+        set_limits(con, max(SMALLEST_UNIT, total_memory() // 2), min(4, processors_available()))
+
+    def _query(self, con, work):
+        return run_with_memory(con, work, self._e._duckdb_memory_limit)
 
     # ------------------------------------------------------------------
     # Streaming
@@ -150,11 +181,14 @@ class LargeTableReconciler:
 
     def _streaming(self, con, workdir, src, tgt, query, query_name, params, executed_at):
         self._load_sides(con, workdir, src, tgt, lambda side: (side.query, None))
+        loaded = src.fetched_rows + tgt.fetched_rows
+        if self._sides and self._e._max_compare_rows and loaded > self._e._max_compare_rows:
+            raise CompareRowLimitExceeded(query_name, loaded, self._e._max_compare_rows)
         schema_diff, common = self._schema(src, tgt, query_name)
         self._create_views(con, src, tgt, common)
-        result = self._compare(con, src, tgt, common)
-        src_count = self._count(con, SRC_REL)
-        tgt_count = self._count(con, TGT_REL)
+        result, src_count, tgt_count = self._query(con, lambda: (
+            self._compare(con, src, tgt, common), self._count(con, SRC_REL), self._count(con, TGT_REL),
+        ))
         logger.info(
             "Reconciliation '%s' (streaming): src=%d tgt=%d matched=%d mit=%d mis=%d vmc=%d",
             query_name, src_count, tgt_count, result.matched_count,
@@ -207,7 +241,9 @@ class LargeTableReconciler:
                     raise PushdownUnavailable(f"{label} column {name!r} has a type pushdown cannot hash")
         # Large objects are fetched as their MD5 unless a text option has to
         # see the real text first.
-        text_options = self._e._case_insensitive_columns | self._e._whitespace_normalize_columns
+        text_options = self._e._case_insensitive_columns | self._e._whitespace_normalize_columns | {
+            name for name in common if self._e._pass_rules.uses_column(name)
+        }
         hashed = frozenset(
             name for name in common
             if name not in keys
@@ -275,7 +311,7 @@ class LargeTableReconciler:
 
         self._load_sides(con, workdir, src, tgt, fetch_for)
         self._create_views(con, src, tgt, common)
-        result = self._compare(con, src, tgt, common)
+        result = self._query(con, lambda: self._compare(con, src, tgt, common))
 
         matched = result.matched_count + unchanged_rows
         by_column = {
@@ -290,6 +326,8 @@ class LargeTableReconciler:
             by_column,
             {str(col): matched for col in values},
         )
+        if self._e._pass_rules:
+            summary["pass_rules"] = (result.mismatch_summary or {}).get("pass_rules")
         logger.info(
             "Reconciliation '%s' (pushdown): fetched src=%d tgt=%d rows from %d bucket(s); "
             "matched=%d mit=%d mis=%d vmc=%d",
@@ -325,6 +363,8 @@ class LargeTableReconciler:
         typed as ``CUST_ID`` must still find ``cust_id``. Ambiguous matches
         (two columns differing only by case) are left alone.
         """
+        if not self._match_case:
+            return names
         e = self._e
         configured = [
             *e._key_columns, *e._case_insensitive_columns, *e._whitespace_normalize_columns,
@@ -371,7 +411,13 @@ class LargeTableReconciler:
         _parallel(load, [src, tgt])
 
     def _load_side(self, cursor, workdir: str, side: _Side, sql: str, keep: set[int] | None) -> None:
+        def write(select: str) -> None:
+            path = os.path.join(workdir, f"{side.label}_{len(side.files):06d}.parquet").replace("\\", "/")
+            cursor.execute(f"COPY ({select}) TO '{path}' (FORMAT parquet)")
+            side.files.append(path)
+
         bucket_col = pd_sql.BUCKET_ALIAS
+        written: set[str] = set()
         for batch in _iter_batches(side.engine, sql, self._params, self._e._stream_batch_size):
             if bucket_col in batch.columns:
                 if keep is not None:
@@ -385,25 +431,38 @@ class LargeTableReconciler:
                 batch = batch.drop(columns=drop)
             if not side.columns:
                 side.columns = [str(c) for c in batch.columns]
+                side.names = physical_names(side.columns)
             if side.files and batch.empty:
                 continue
             batch = self._e._preprocess_frame(self._e._normalizer.normalize(batch.reset_index(drop=True)))
-            path = os.path.join(workdir, f"{side.label}_{len(side.files):06d}.parquet").replace("\\", "/")
+            side.fetched_rows += len(batch)
+            # A column without any value in this batch has no real type here;
+            # writing one could turn the column of the whole table into text.
+            blank = [c for c in batch.columns if batch[c].isna().all()]
+            if len(blank) < len(batch.columns):
+                batch = batch.drop(columns=blank)
             view = f"atom_batch_{side.label}"
-            cursor.register(view, batch)
+            register_frame(cursor, view, _for_duckdb(batch).rename(columns=side.names))
             try:
-                cursor.execute(f"COPY (SELECT * FROM {view}) TO '{path}' (FORMAT parquet)")
+                cells = []
+                described = cursor.execute(f"DESCRIBE {view}").fetchall()
+                for column, (name, kind, *_) in zip(batch.columns, described):
+                    side.types.setdefault(str(column), set()).add(kind)
+                    cells.append(f"CAST({_q(name)} AS VARCHAR) AS {_q(name)}" if kind in HUGE_INTEGERS else _q(name))
+                write(f"SELECT {', '.join(cells)} FROM {view}")
             finally:
                 cursor.unregister(view)
-            side.files.append(path)
-            side.fetched_rows += len(batch)
+            written.update(str(c) for c in batch.columns)
+        never = [c for c in side.columns if c not in written]
+        if never:
+            write("SELECT " + ", ".join(f"CAST(NULL AS VARCHAR) AS {_q(side.names[c])}" for c in never) + " WHERE FALSE")
 
     # ------------------------------------------------------------------
     # Comparing
     # ------------------------------------------------------------------
 
     def _schema(self, src: _Side, tgt: _Side, query_name: str) -> tuple[dict | None, list[str]]:
-        tgt.rename = _case_alignment(src.columns, tgt.columns)
+        tgt.rename = _case_alignment(src.columns, tgt.columns) if self._match_case else {}
         tgt_columns = [tgt.rename.get(c, c) for c in tgt.columns]
         schema_diff = self._e._validate_schemas(
             pd.DataFrame(columns=src.columns), pd.DataFrame(columns=tgt_columns), query_name,
@@ -415,10 +474,11 @@ class LargeTableReconciler:
         return schema_diff, common
 
     def _create_views(self, con, src: _Side, tgt: _Side, common: list[str]) -> None:
+        self._names = physical_names(common)
         for side in (src, tgt):
             loaded = {aligned: original for original, aligned in side.rename.items()}
             cols = ", ".join(
-                f"{_q(loaded[c])} AS {_q(c)}" if c in loaded else _q(c) for c in common
+                f"{side.stored(loaded.get(c, c))} AS {self._col(c)}" for c in common
             )
             files = ", ".join(f"'{f}'" for f in side.files)
             con.execute(
@@ -427,6 +487,9 @@ class LargeTableReconciler:
                 f"FROM read_parquet([{files}], union_by_name = true)"
                 f"{self._incremental_filter(common)}"
             )
+
+    def _col(self, column: object) -> str:
+        return _q(self._names.get(str(column), column))
 
     def _incremental_filter(self, common: list[str]) -> str:
         col, since = self._e._change_tracking_column, self._e._since
@@ -437,31 +500,40 @@ class LargeTableReconciler:
             return ""
         since_utc = since if since.tzinfo else since.replace(tzinfo=timezone.utc)
         literal = since_utc.astimezone(timezone.utc).isoformat()
-        return f" WHERE {_q(col)} IS NULL OR CAST({_q(col)} AS TIMESTAMPTZ) >= TIMESTAMPTZ '{literal}'"
+        return f" WHERE {self._col(col)} IS NULL OR CAST({self._col(col)} AS TIMESTAMPTZ) >= TIMESTAMPTZ '{literal}'"
 
     def _compare(self, con, src: _Side, tgt: _Side, common: list[str]):
         self._warn_duplicates(con)
         types = {row[0]: row[1] for row in con.execute(f"DESCRIBE {SRC_REL}").fetchall()}
-        kinds = {str(c): duckdb_type_kind(types.get(c, "")) for c in common}
-        backend = DuckDBBackend(
-            key_columns=list(self._e._key_columns),
-            float_tolerance=self._e._float_tolerance,
-            null_equals_null=self._e._null_equals_null,
-            mismatch_row_limit=self._e._mismatch_row_limit,
-            column_tolerances=self._e._column_tolerances,
-            datetime_tolerance_seconds=self._e._datetime_tolerance.total_seconds(),
-        )
+        types = {c: types.get(self._names[c], "") for c in common}
+        kinds = {c: duckdb_type_kind(types[c]) for c in common}
+        options = engine_options(self._e)
+        if self._sides:
+            whole = {c for c in common if "INT" in types[c].upper() and types[c] not in HUGE_INTEGERS}
+            kinds = {c: "integer" if c in whole else k for c, k in kinds.items()}
+            backend = RuleBackend(
+                list(self._e._key_columns), self._e._pass_rules, null_safe_keys=True,
+                exact_types=not self._e._pass_rules, segment_columns=self._e._segment_columns, **options,
+            )
+        elif self._e._pass_rules:
+            backend = RuleBackend(
+                list(self._e._key_columns), self._e._pass_rules, segment_columns=self._e._segment_columns, **options,
+            )
+        else:
+            backend = DuckDBBackend(key_columns=list(self._e._key_columns), **options)
         result = backend.compare_relations(
             con, SRC_REL, TGT_REL,
             source_columns=common, target_columns=common,
-            src_marker=SRC_MARKER, tgt_marker=TGT_MARKER, kinds=kinds,
+            src_marker=SRC_MARKER, tgt_marker=TGT_MARKER, kinds=kinds, names=self._names,
         )
+        if not self._e._pass_rules:
+            (result.mismatch_summary or {}).pop("pass_rules", None)
         if self._e._segment_columns and result.mismatches:
             self._attach_segments(con, result.mismatches, common)
         return result
 
     def _warn_duplicates(self, con) -> None:
-        keys = ", ".join(_q(k) for k in self._e._key_columns)
+        keys = ", ".join(self._col(k) for k in self._e._key_columns)
         for rel, label in ((SRC_REL, "source"), (TGT_REL, "target")):
             dups = con.execute(
                 f"SELECT COALESCE(SUM(n - 1), 0) FROM "
@@ -477,16 +549,18 @@ class LargeTableReconciler:
         try:
             seg_cols = [c for c in self._e._segment_columns if c in common]
             keys = list(self._e._key_columns)
-            if not seg_cols:
+            mismatches = [m for m in mismatches if m.segment_values is None]
+            if not seg_cols or not mismatches:
                 return
             wanted = pd.DataFrame(
-                [tuple(m.key_values.get(k) for k in keys) for m in mismatches], columns=keys,
+                [tuple(m.key_values.get(k) for k in keys) for m in mismatches],
+                columns=[self._names[k] for k in keys],
             ).drop_duplicates()
             con.register("atom_seg_keys", wanted)
             try:
                 lookup: dict[tuple, dict] = {}
-                select = ", ".join(f"r.{_q(c)}" for c in keys + seg_cols)
-                join = " AND ".join(f"r.{_q(k)} = w.{_q(k)}" for k in keys)
+                select = ", ".join(f"r.{self._col(c)}" for c in keys + seg_cols)
+                join = " AND ".join(f"r.{self._col(k)} = w.{self._col(k)}" for k in keys)
                 for rel in (TGT_REL, SRC_REL):  # source wins: written last
                     rows = DuckDBBackend._rows(
                         con, f"SELECT {select} FROM {rel} r JOIN atom_seg_keys w ON {join}",
@@ -515,6 +589,8 @@ class LargeTableReconciler:
             summary = build_mismatch_summary(
                 mit, mis, value_count, {}, {str(c): matched for c in (compared_columns or [])},
             )
+            if self._e._pass_rules:
+                summary["pass_rules"] = self._e._pass_rules.empty_summary()
         return ReconciliationResult(
             query_name=query_name,
             source_env=getattr(getattr(self._e._source_engine, "_env", None), "name", "source"),
@@ -537,24 +613,6 @@ class LargeTableReconciler:
 # ----------------------------------------------------------------------
 # Helpers
 # ----------------------------------------------------------------------
-
-_SIZE_UNITS = {
-    "B": 1, "BYTES": 1,
-    "KB": 1000, "MB": 1000**2, "GB": 1000**3, "TB": 1000**4,
-    "KIB": 1024, "MIB": 1024**2, "GIB": 1024**3, "TIB": 1024**4,
-}
-
-
-def _parse_size(value: object) -> int | None:
-    """Bytes in a DuckDB size string such as ``'12.7 GiB'``."""
-    parts = str(value).strip().split()
-    if len(parts) != 2:
-        return None
-    try:
-        return int(float(parts[0]) * _SIZE_UNITS[parts[1].upper()])
-    except (KeyError, ValueError):
-        return None
-
 
 def _case_alignment(source_names: list[str], target_names: list[str]) -> dict[str, str]:
     """Target column -> source spelling, for names that differ only by case.

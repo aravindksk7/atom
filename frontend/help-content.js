@@ -39,6 +39,22 @@
             sampleOutput: 'ETL Framework Test Runner\n  --config CONFIG  --source-env SOURCE_ENV  --target-env TARGET_ENV',
           },
         },
+        {
+          title: 'Find your way around: Home and the menu groups',
+          text: 'Home shows Active Runs, Last Run Status, Connected Environments and Pending Runs; click a card to open the matching screen. Recent Activity opens a run, and Connection Health shows which access token you use. The menu has four groups. Setup: Config, Adapters, AWS, Contracts, File Servers and Pass Rules. Execution: Launch, Sequences and Monitor. Analysis: History, CI Runs, Reports, Scheduler Reports, Differences and Compare. System: Logs, Import/Export and Help.',
+          where: 'Home',
+          when: 'You open Atom for the first time, or want a quick look at what is running.',
+          uiMockup: { title: 'Overview', elements: [
+            { type: 'metric', label: 'Active Runs', value: '2' },
+            { type: 'status', value: 'PASSED', status: 'passed' },
+            { type: 'metric', label: 'Connected Environments', value: '4' },
+            { type: 'button', label: 'Launch Job', highlight: true },
+          ] },
+          cli: {
+            command: 'curl -s -H "Authorization: Bearer $ATOM_API_TOKEN" "$ATOM_API_URL/api/runs?limit=5"',
+            description: 'Lists the newest runs, as Recent Activity does. Prerequisites: ATOM_API_URL and an access token.',
+          },
+        },
       ],
     },
     {
@@ -60,7 +76,7 @@
             { type: 'button', label: 'Validate & Save', highlight: true },
           ] },
           cli: {
-            command: "curl -s -H 'Authorization: Bearer $ATOM_API_TOKEN' '$ATOM_API_URL/api/configs'",
+            command: 'curl -s -H "Authorization: Bearer $ATOM_API_TOKEN" "$ATOM_API_URL/api/configs"',
             description: 'API equivalent for inspection. Prerequisites: ATOM_API_URL plus a valid bearer token; secrets are returned as ********.',
             params: [{ flag: 'Authorization', desc: 'Bearer token accepted by the Atom API.' }],
             sampleOutput: '[{"id":3,"name":"warehouse-prod","env_name":"prod","config_data":{"db_password":"********"},"created_at":"2026-09-01T10:00:00Z","updated_at":"2026-09-16T03:00:00Z"}]',
@@ -79,7 +95,7 @@
             { type: 'button', label: 'Add variable', highlight: true },
           ] },
           cli: {
-            command: "curl -s -X POST -H 'Authorization: Bearer $ATOM_API_TOKEN' -H 'Content-Type: application/json' '$ATOM_API_URL/api/variables' -d '{\"name\":\"BUSINESS_DATE\",\"var_type\":\"date\",\"default_value\":\"today-1\",\"description\":\"Previous business load date\"}'",
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/variables" -d \'{"name":"BUSINESS_DATE","var_type":"date","default_value":"today-1","description":"Previous business load date"}\'',
             description: 'API equivalent for creating the global definition. The server validates the name and typed default.',
             params: [{ flag: 'default_value', desc: 'Blank means no default; date variables accept ISO dates and supported today offsets.' }],
             sampleOutput: '{"id":4,"name":"BUSINESS_DATE","var_type":"date","default_value":"today-1","description":"Previous business load date"}',
@@ -97,7 +113,7 @@
             { type: 'button', label: 'Save Config', highlight: true },
           ] },
           cli: {
-            command: "curl -s -X PUT -H 'Authorization: Bearer $ATOM_API_TOKEN' -H 'Content-Type: application/json' '$ATOM_API_URL/api/configs/3' -d '{\"config_data\":{\"variables\":{\"BUSINESS_DATE\":\"today-1\",\"BATCH_ID\":\"\"}}}'",
+            command: 'curl -s -X PUT -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/configs/3" -d \'{"config_data":{"variables":{"BUSINESS_DATE":"today-1","BATCH_ID":""}}}\'',
             description: 'API equivalent. Send the complete config_data object required for the saved Config; this focused example shows its variables member. Preserve existing connection and secret fields when updating a real Config.',
             params: [
               { flag: 'variables.BUSINESS_DATE', desc: 'Typed per-Config override.' },
@@ -134,7 +150,7 @@
             { type: 'button', label: 'Create token', highlight: true },
           ] },
           cli: {
-            command: "curl -s -X POST -H 'Authorization: Bearer $ATOM_ADMIN_TOKEN' -H 'Content-Type: application/json' '$ATOM_API_URL/api/tokens' -d '{\"name\":\"gitlab-nightly\",\"is_admin\":false,\"role\":\"ci_trigger\"}'",
+            command: 'curl -s -X POST -H \'Authorization: Bearer $ATOM_ADMIN_TOKEN\' -H \'Content-Type: application/json\' "$ATOM_API_URL/api/tokens" -d \'{"name":"gitlab-nightly","is_admin":false,"role":"ci_trigger"}\'',
             description: 'Exact token-generation API. Prerequisites: ATOM_API_URL and an existing admin bearer token; raw_token is returned once.',
             params: [{ flag: 'role=ci_trigger', desc: 'Restricts the token to CI discovery, launch, status, and artifact routes.' }],
             sampleOutput: '{"id":9,"name":"gitlab-nightly","enabled":true,"is_admin":false,"role":"ci_trigger","raw_token":"atom_one_time_secret"}',
@@ -153,10 +169,131 @@
             { type: 'button', label: 'Send test', highlight: true },
           ] },
           cli: {
-            command: "curl -s -H 'Authorization: Bearer $ATOM_API_TOKEN' '$ATOM_API_URL/api/notifications'",
+            command: 'curl -s -H "Authorization: Bearer $ATOM_API_TOKEN" "$ATOM_API_URL/api/notifications"',
             description: 'Lists configured hooks. Prerequisites: ATOM_API_URL and a bearer token permitted to read notifications. Create/update operations require their documented JSON bodies in the Web UI/API.',
             params: [{ flag: 'Authorization', desc: 'Bearer token for the Atom API.' }],
             sampleOutput: '[{"id":2,"name":"quality-alerts","url":"https://hooks.example.test/atom","events":["run.failed","contract.breached"],"enabled":true,"channel":"generic","subject_template":null,"body_template":null,"created_at":"2026-09-16T03:30:00Z"}]',
+          },
+        },
+        {
+          title: 'Choose a database type, SSL mode and named connections',
+          text: 'A configuration holds one environment. Choose the DB Type: Microsoft SQL Server, IBM Netezza, Oracle Database, PostgreSQL or Amazon Aurora PostgreSQL; the driver and port are suggested for you. PostgreSQL types also have an SSL Mode, from disable to verify-full. Under Named Connections you can add more databases to the same configuration; empty fields take the values above. A job or run then picks its Source Connection and Target Connection by name. Press Validate before you save.',
+          where: 'Config -> New Config',
+          when: 'You connect a new database, or one environment has more than one database.',
+          tip: 'For Aurora use the cluster endpoint (writer) or the reader endpoint as DB Host.',
+          uiMockup: { title: 'New Config', elements: [
+            { type: 'select', label: 'DB Type', value: 'Amazon Aurora PostgreSQL' },
+            { type: 'select', label: 'SSL Mode', value: 'verify-full' },
+            { type: 'input', label: 'Connection name', value: 'reporting' },
+            { type: 'button', label: 'Validate', highlight: true },
+          ] },
+          cli: {
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/configs/7/preview-query" -d \'{"query":"SELECT 1","limit":5}\'',
+            description: 'Runs a small query with saved configuration 7 to prove that the connection works.',
+            params: [
+              { flag: 'connection_name', desc: 'Optional. Uses a named connection instead of the default one.' },
+            ],
+          },
+        },
+        {
+          title: 'Define REST API endpoints with sign-in and pagination',
+          text: 'Under API Endpoints set a Base Host once and give each endpoint a Path, or enter a full Base URL. Auth Type can be none, API Key Header, Bearer Token, Basic Auth, SAP BO Logon Token or SAP BO Basic Logon. JSON Root Path names the part of the answer that holds the rows. Pagination follows a cursor or page numbers, up to Max Pages. Preview sends one request and shows the request, the answer and the rows read from it.',
+          where: 'Config -> edit a configuration -> API Endpoints',
+          when: 'An api_reconciliation job or a comparison reads its rows from a web service.',
+          warn: 'Preview masks secret headers by name. A secret in the URL, or in a header with an unusual name, is shown in full.',
+          uiMockup: { title: 'API endpoint', elements: [
+            { type: 'input', label: 'Base Host', value: 'https://api.example.com/v1' },
+            { type: 'select', label: 'Auth Type', value: 'Bearer Token' },
+            { type: 'input', label: 'JSON Root Path', value: 'data.items' },
+            { type: 'select', label: 'Pagination', value: 'Cursor' },
+            { type: 'button', label: 'Preview', highlight: true },
+          ] },
+          cli: {
+            command: 'curl -s -H "Authorization: Bearer $ATOM_API_TOKEN" "$ATOM_API_URL/api/configs"',
+            description: 'Lists saved configurations with their API endpoints. Secrets are masked.',
+          },
+        },
+        {
+          title: 'Import environments from YAML and browse a schema',
+          text: 'Import YAML creates several configurations at once: each top-level key becomes one saved configuration. Browse Schema lists the tables and columns of a configuration. Preview shows sample rows, and Use in Job starts a job with that table.',
+          where: 'Config -> Import YAML; Config -> Browse Schema',
+          when: 'You set up many environments, or need a table or column name for a query.',
+          uiMockup: { title: 'Import YAML', elements: [
+            { type: 'code', label: 'YAML', value: 'dev: { db_host: sql-dev.internal, db_port: 1433 }' },
+            { type: 'button', label: 'Import', highlight: true },
+          ] },
+          cli: {
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/configs/import-yaml" -d \'{"yaml_content":"dev: {db_host: sql-dev.internal, db_port: 1433}"}\'',
+            description: 'Creates one configuration per top-level key.',
+          },
+        },
+        {
+          title: 'Manage users, roles and token expiry',
+          text: 'Each person or service gets a personal access token. Roles: Standard user for daily work, Administrator to manage access and server settings, and CI Trigger to launch saved selections and sequences and read their results only. Set an expiry date where you can. The token is shown once, when you create it. Revoke ends access, and the list shows when each token was last used.',
+          where: 'Config -> Security: Users & API Access',
+          when: 'Someone joins or leaves, a pipeline needs access, or a token may have leaked.',
+          uiMockup: { title: 'Add User Access', elements: [
+            { type: 'input', label: 'User / service name', value: 'ci-pipeline' },
+            { type: 'select', label: 'Role', value: 'CI Trigger (launch + read-only)' },
+            { type: 'input', label: 'Expires (optional)', value: '2027-06-30' },
+            { type: 'button', label: 'Create Access', highlight: true },
+          ] },
+          cli: {
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/tokens/5/rotate"',
+            description: 'Replaces token 5 with a new one that has the same name, role and expiry. The old token stops working. Administrator only.',
+            params: [
+              { flag: '5', desc: 'Token id, from GET /api/tokens.' },
+            ],
+          },
+        },
+        {
+          title: 'Set time zone, SAP BO download folder and SMTP email',
+          text: 'Regional sets the time zone for screens, reports and schedules. SAP BO download directory keeps a copy of each report that is downloaded from the Adapters tab; the folder must already exist on the server. SMTP sets the mail server for Email notifications; Send test sends one message. These are server settings and need administrator access.',
+          where: 'Config -> Regional, SAP BO download directory, SMTP',
+          when: 'You set up a new server, or schedules run at the wrong hour.',
+          uiMockup: { title: 'Server settings', elements: [
+            { type: 'select', label: 'Timezone', value: 'Europe/Berlin' },
+            { type: 'input', label: 'SMTP host', value: 'mail.example.com' },
+            { type: 'button', label: 'Send test', highlight: true },
+          ] },
+          cli: {
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/settings/smtp/test" -d \'{"to":"team@example.com"}\'',
+            description: 'Sends a test email with the saved SMTP settings.',
+          },
+        },
+        {
+          title: 'Collect diagnostics for support',
+          text: 'Refresh Diagnostics shows the Python version, the database, installed packages and, if you tick Include recent logs, the newest log lines. Copy this into a support request. Read it first, because log lines can contain names from your systems.',
+          where: 'Config -> Diagnostics: Support Bundle',
+          when: 'A connection or a driver fails and you need help.',
+          uiMockup: { title: 'Support Bundle', elements: [
+            { type: 'select', label: 'Include recent logs', value: 'Yes' },
+            { type: 'button', label: 'Refresh Diagnostics', highlight: true },
+          ] },
+          cli: {
+            command: 'curl -s -H "Authorization: Bearer $ATOM_API_TOKEN" "$ATOM_API_URL/api/health/diagnostics?include_logs=true"',
+            description: 'Returns the same details as JSON.',
+            params: [
+              { flag: 'include_logs=true', desc: 'Adds recent log lines.' },
+            ],
+          },
+        },
+        {
+          title: 'Move work between servers with Import/Export',
+          text: 'Tick file servers, configs, pass rules, jobs, sequences and selections, then press Export Selected to get one JSON file. Linked items come along: a job brings its pass rules. Import reads the file on the other server and lists each item as created, skipped or error. Existing items with the same name are skipped, never changed.',
+          where: 'Import/Export',
+          when: 'You promote tested jobs from a test server to production, or keep a copy.',
+          warn: 'Passwords, keys and tokens are left out of the file. Enter them again after the import.',
+          uiMockup: { title: 'Import result', elements: [
+            { type: 'table', label: 'Result', columns: ['Type', 'Name', 'Status'], rows: [['pass_rules', 'Run date differs', 'created'], ['jobs', 'orders_check', 'created'], ['configs', 'prod', 'skipped']] },
+            { type: 'button', label: 'Export Selected', highlight: true },
+          ] },
+          cli: {
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/bundle/export" -d \'{"selection":{"jobs":["orders_check"],"selections":["Nightly Regression"]}}\' -o bundle.json',
+            description: 'Writes the bundle to a file. Send that file to POST /api/bundle/import on the other server.',
+            params: [
+              { flag: 'selection', desc: 'Names per type: file_servers, configs, pass_rules, jobs, sequences, selections.' },
+            ],
           },
         },
       ],
@@ -187,7 +324,7 @@
         },
         {
           title: 'Choose and tune Data Quality rules',
-          text: 'Stack built-in rules such as not_null, unique, min_row_count, max_row_count, match_regex, completeness_ratio, outlier_zscore, distribution_ks_test, and custom_sql. Pair rule severity and thresholds with retries, float tolerance, NULL semantics, hash precheck, chunk size, and schema mismatch policy.',
+          text: 'Stack built-in rules. Presence and keys: not_null, unique, completeness_ratio, referential_check. Counts and totals: row_count_min, row_count_max, row_count_between, distinct_count_between, column_sum_between, column_mean_between, column_std_dev_between, column_percentile. Values: match_regex, column_type_check, column_value_between, cross_column_consistency, pii_mask_check, no_whitespace. Statistics: outlier_zscore, outlier_iqr, outlier_grubbs, distribution_ks_test, distribution_chi_square, distribution_anderson_darling, hypothesis_test_proportion, anomaly_detection_sigma. Own logic: custom_sql, custom_sql_assert. DQ rules run on reconciliation jobs only. Pair rule severity and thresholds with retries, float tolerance, NULL semantics, hash precheck, chunk size, and schema mismatch policy.',
           where: 'Launch -> Job Editor -> DQ Rules and Run Settings',
           when: 'Enforcing completeness, uniqueness, validity, statistical stability, or domain-specific SQL assertions.',
           uiMockup: { title: 'DQ rule builder', elements: [
@@ -209,26 +346,42 @@
         },
         {
           title: 'Choose pandas, Polars or DuckDB for the comparison',
-          text: 'Large-table Strategy decides where rows are compared; Comparison Backend only matters for In-memory. In-memory (pandas or Polars) loads every row of both sides into RAM: fastest for small and medium results, but a run that does not fit fails with "Unable to allocate ... MiB for an array". Pandas is the default and the only engine that applies case-insensitive and whitespace column options before comparing in memory. Polars gives the same answers with a faster, leaner join on wide (50+ column) or string-heavy tables, but it starts from a pandas read, so it does not lower the loading peak. Streaming (DuckDB) reads both queries in batches, writes each batch to disk and lets DuckDB join them, spilling past DuckDB Memory Limit, so Python memory stays near one batch whatever the table size. Pushdown asks Oracle, PostgreSQL and SQL Server for per-bucket row counts and MD5 sums of a canonical form of every row; buckets that agree count as matched without moving a row, and only differing buckets are streamed into DuckDB and compared exactly, so identical tables transfer nothing. Auto uses pushdown where both databases support it and streaming everywhere else. Sizing guide: rows x columns x about 50 bytes x 3 (source, target, merge) must fit in free RAM for In-memory. On a 16 GB server keep In-memory below roughly 5 million narrow rows and use Auto above that; a 1 million row Oracle-to-PostgreSQL run peaked at ~500 MiB in pandas and ~10 MiB with Streaming or Pushdown. Streaming, Pushdown and Auto ignore Max Compare Rows and Comparison Backend.',
+          text: 'Large-table Strategy decides where rows are compared; Comparison Backend only matters for In-memory. In-memory (pandas or Polars) loads both sides into RAM: fastest for small and medium results. With pandas and key columns, a query result above Compare on Disk Above (default 1,000,000 rows), or one that is large for the memory of the server, is compared on disk by itself with the same result, and the run details say "Compared on disk to save memory". Files and API responses are already loaded and stay in memory. Pandas is the default and the only engine that applies case-insensitive and whitespace column options before comparing in memory. Polars gives the same answers with a faster, leaner join on wide (50+ column) or string-heavy tables, but it starts from a pandas read, so it does not lower the loading peak. Streaming (DuckDB) reads both queries in batches, writes each batch to disk and lets DuckDB join them, spilling past DuckDB Memory Limit, so Python memory stays near one batch whatever the table size. Pushdown asks Oracle, PostgreSQL and SQL Server for per-bucket row counts and MD5 sums of a canonical form of every row; buckets that agree count as matched without moving a row, and only differing buckets are streamed into DuckDB and compared exactly, so identical tables transfer nothing. Auto uses pushdown where both databases support it and streaming everywhere else. Sizing guide: rows x columns x about 50 bytes x 3 (source, target, merge) must fit in free RAM for In-memory. On a 16 GB server keep In-memory below roughly 5 million narrow rows and use Auto above that; a 1 million row Oracle-to-PostgreSQL run peaked at ~500 MiB in pandas and ~10 MiB with Streaming or Pushdown. Streaming, Pushdown and Auto ignore Max Compare Rows and Comparison Backend.',
           where: 'Launch -> Run Settings -> Comparison -> Large-table Strategy / Comparison Backend',
           when: 'A reconciliation runs out of memory, or a source query returns millions of rows or wide rows.',
           uiMockup: { title: 'Large-table run settings', badge: 'Auto', elements: [
             { type: 'select', label: 'Large-table Strategy', value: 'Auto (pushdown where supported, else streaming)', highlight: true },
             { type: 'select', label: 'Comparison Backend', value: 'Pandas (not used)' },
             { type: 'input', label: 'Stream Batch Rows', value: '100000' },
-            { type: 'input', label: 'DuckDB Memory Limit', value: '4GB' },
+            { type: 'input', label: 'DuckDB Memory Limit', value: 'auto (shared by running jobs)' },
             { type: 'input', label: 'Pushdown Buckets', value: '16384' },
           ] },
           cli: {
-            command: "curl -s -X POST -H 'Authorization: Bearer $ATOM_API_TOKEN' -H 'Content-Type: application/json' '$ATOM_API_URL/api/runs' -d '{\"source_env\":\"oracle-prod\",\"target_env\":\"pg-prod\",\"job_names\":[\"orders-reconcile\"],\"run_settings\":{\"reconciliation_strategy\":\"auto\",\"stream_batch_size\":100000,\"duckdb_memory_limit\":\"4GB\",\"pushdown_buckets\":16384}}'",
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/runs" -d \'{"source_env":"oracle-prod","target_env":"pg-prod","job_names":["orders-reconcile"],"run_settings":{"reconciliation_strategy":"auto","stream_batch_size":100000,"duckdb_memory_limit":"4GB","pushdown_buckets":16384}}\'',
             description: 'Launches a reconciliation with the large-table strategy. The run log names the path taken, e.g. "(pushdown): src=38000000 tgt=38000000 buckets=16384 differing=12", or "pushdown unavailable (...); streaming instead" with the reason.',
             params: [
               { flag: 'reconciliation_strategy', desc: 'in_memory (default), streaming, pushdown or auto.' },
               { flag: 'stream_batch_size', desc: 'Rows per database read batch, 1,000-5,000,000. Default 100,000.' },
-              { flag: 'duckdb_memory_limit', desc: 'Such as 4GB or 512MiB. Blank = about 27% of RAM; DuckDB spills to disk beyond it.' },
+              { flag: 'duckdb_memory_limit', desc: 'Such as 4GB or 512MiB. Blank = a share of the server memory that running jobs divide; DuckDB spills to disk beyond it.' },
+              { flag: 'auto_stream_rows', desc: 'in_memory only: compare a query result above this many rows on disk. Default 1,000,000; 0 = never.' },
               { flag: 'pushdown_buckets', desc: 'Hash buckets per side. More buckets mean fewer rows fetched when differences are scattered.' },
             ],
             sampleOutput: 'FAILED run=run-9a1d passed=0 failed=1 error=0 exit=1',
+          },
+        },
+        {
+          title: 'Memory for parallel jobs and GitLab pipelines',
+          text: 'You do not enter the size of the machine. The Atom server reads the memory and processors it may use, including the limit of a Docker or Kubernetes container, and gives half of the memory to comparisons on disk and comparisons with pass rules. Those that run at the same moment, from any run, pipeline or schedule, divide it. When nothing is left, the next one waits until another finishes. Files, API responses and smaller query results that are compared in memory use the other half and do not wait, so keep very large files out of parallel runs. A GitLab runner only starts the run and waits for it, so give memory to the Atom server, not to the runner. Only when a pipeline starts Atom itself, as a service or in the job, does the limit of that container count. Set ATOM_COMPARE_MEMORY (such as 8GB) on the server only when other programs need its memory, and ATOM_SPILL_DIR when its temporary folder is small or kept in memory.',
+          where: 'Atom server environment; Launch -> Run Settings -> Comparison -> Compare on Disk Above (rows)',
+          when: 'Several large jobs or pipelines run at the same time, or the Atom container is stopped for using too much memory.',
+          uiMockup: { title: 'Comparison settings', elements: [
+            { type: 'input', label: 'Compare on Disk Above (rows)', value: '1000000' },
+            { type: 'input', label: 'DuckDB Memory Limit', value: 'auto (shared by running jobs)' },
+          ] },
+          cli: {
+            command: 'docker run --memory=8g --cpus=4 -v atom-spill:/spill -e ATOM_SPILL_DIR=/spill <atom image>',
+            description: 'The server finds the 8 GB and 4 processors by itself. Comparisons then share 4 GB and write temporary data to the volume.',
+            sampleOutput: 'Comparisons share 4096 MB of the 8192 MB this server may use, 4 processor(s); temporary data goes to /spill.',
           },
         },
         {
@@ -284,7 +437,7 @@
             { type: 'button', label: 'Save Schedule', highlight: true },
           ] },
           cli: {
-            command: "curl -s -X POST -H 'Authorization: Bearer $ATOM_API_TOKEN' -H 'Content-Type: application/json' '$ATOM_API_URL/api/schedules' -d '{\"name\":\"Weekday warehouse gate\",\"cron_expr\":\"0 6 * * 1-5\",\"selection_id\":12,\"source_env\":\"dev\",\"target_env\":\"qa\",\"enabled\":true}'",
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/schedules" -d \'{"name":"Weekday warehouse gate","cron_expr":"0 6 * * 1-5","selection_id":12,"source_env":"dev","target_env":"qa","enabled":true}\'',
             description: 'API equivalent for a recurring selection. Use sequence_id instead of selection_id for a sequence; exactly one target is required. POST /api/schedules/{id}/run-now triggers an immediate run.',
             params: [
               { flag: 'cron_expr', desc: 'Validated standard five-field cron expression.' },
@@ -306,7 +459,7 @@
             { type: 'status', value: 'Auto-disable after 20', status: 'info' },
           ] },
           cli: {
-            command: "curl -s -X POST -H 'Authorization: Bearer $ATOM_API_TOKEN' -H 'Content-Type: application/json' '$ATOM_API_URL/api/schedules' -d '{\"name\":\"Business-date cursor\",\"cron_expr\":\"0 6 * * 1-5\",\"sequence_id\":17,\"source_env\":\"prod\",\"target_env\":\"\",\"enabled\":true,\"batch_variable_name\":\"BUSINESS_DATE\",\"batch_start_value\":\"2026-09-16\",\"batch_step_days\":1,\"batch_max_firings\":20,\"batch_weekend_policy\":\"skip\"}'",
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/schedules" -d \'{"name":"Business-date cursor","cron_expr":"0 6 * * 1-5","sequence_id":17,"source_env":"prod","target_env":"","enabled":true,"batch_variable_name":"BUSINESS_DATE","batch_start_value":"2026-09-16","batch_step_days":1,"batch_max_firings":20,"batch_weekend_policy":"skip"}\'',
             description: 'API equivalent. All four cursor fields are required together; max firings must be 1-200 and the variable must already exist with type date.',
             params: [{ flag: 'batch_weekend_policy', desc: 'One of skip, shift, or ignore.' }],
           },
@@ -380,11 +533,11 @@
         },
         {
           title: 'Which Job Type When?',
-          text: 'Choose reconciliation for authoritative source-target SQL or file matching; bo_report for SAP BO exports and prompts; sql_direct for a single SQL assertion; multi_file_reconciliation for folder or object batches; api_reconciliation for REST datasets; file_watcher to gate on arrival; file_transfer to copy files between local, S3, SFTP/SCP, SMB, and CrushFTP locations; and AWS or enterprise adapter types when execution belongs to those systems.',
+          text: 'Choose reconciliation for authoritative source-target SQL or file matching, with Input Source set to Multiple Files for folder or object batches; bo_report for SAP BO exports and prompts; compare for a comparison saved from the Compare tab; api_reconciliation for REST datasets; freshness, profile, schema_snapshot and cross_job_assertion to watch data over time; bo_job, ds_job, automic_job and dbt_artifact for work in other tools; file_watcher to gate on arrival; file_transfer to copy files between local, S3, SFTP/SCP, SMB, and CrushFTP locations; and the types created on the AWS tab: s3_row_count, s3_format_validation, s3_partition_check, aws_glue_catalog_compare, aws_glue_job_run, aws_athena_query and airflow_dag_run.',
           where: 'Launch -> Job Editor -> Job Type',
           when: 'Choosing the execution engine and required fields for a new job.',
           uiMockup: { title: 'Job type decision matrix', elements: [
-            { type: 'table', label: 'Choose by workload', columns: ['Need', 'Job type'], rows: [['Row comparison', 'reconciliation'], ['REST data', 'api_reconciliation'], ['Batch files', 'multi_file_reconciliation'], ['Arrival gate', 'file_watcher'], ['Copy files', 'file_transfer']] },
+            { type: 'table', label: 'Choose by workload', columns: ['Need', 'Job type'], rows: [['Row comparison', 'reconciliation'], ['REST data', 'api_reconciliation'], ['Batch files', 'reconciliation, Multiple Files'], ['Data age', 'freshness'], ['Column changes', 'schema_snapshot'], ['Arrival gate', 'file_watcher'], ['Copy files', 'file_transfer']] },
             { type: 'button', label: 'Use selected type', highlight: true },
           ] },
           cli: {
@@ -408,6 +561,107 @@
             description: 'Executes saved examples for each rule category. Prerequisites: ATOM_API_URL, launch-capable ATOM_API_TOKEN, existing selection, and prod environment.',
             params: [{ flag: '--source-env prod', desc: 'Environment supplying rule input data.' }],
             sampleOutput: 'PASSED run=run-dqmx passed=5 failed=0 error=0 exit=0',
+          },
+        },
+        {
+          title: 'Run settings at a glance',
+          text: 'Max Duration marks a job as slow when it takes longer. Run Profile is Full or Shadow; Shadow compares only a sample. Float Tolerance is the difference allowed between decimal numbers. Mismatch Row Limit caps the stored detail rows, not the counts. Schema Mismatch warns, fails or ignores column differences. NULL = NULL treats two empty values as equal. Health gate is a basic check before the first job; it does not open your databases, so use Validate and Preview in Config to prove a connection. Max Retries repeats a job that ended with an error. Jobs on the Launch tab run one at a time; use a saved sequence to run them in parallel.',
+          where: 'Launch -> Settings',
+          when: 'You want to know what a setting does before you change it.',
+          warn: 'A job that takes longer than Max Duration shows SLOW even when it also found differences, and atom run then exits with 0, so a pipeline passes. Leave Max Duration at 0 for jobs that gate a pipeline.',
+          uiMockup: { title: 'Run settings', elements: [
+            { type: 'select', label: 'Run Profile', value: 'Full' },
+            { type: 'input', label: 'Float Tolerance', value: '0.01' },
+            { type: 'input', label: 'Mismatch Row Limit', value: '1000' },
+            { type: 'input', label: 'Max Retries (0 = off)', value: '2' },
+            { type: 'button', label: 'Run Tests', highlight: true },
+          ] },
+          cli: {
+            command: 'atom run "Nightly Regression" --source-env prod --target-env test',
+            description: 'A saved selection or sequence keeps its own run settings, so the command needs none.',
+          },
+        },
+        {
+          title: 'Watch data over time: freshness, profile, schema_snapshot and cross_job_assertion',
+          text: 'freshness fails when the newest time in Timestamp Column Name is older than Max Age. profile stores null rate, distinct count and spread per column and fails when a column drifts by more than Drift Threshold % from the last profile. schema_snapshot stores the columns of a query and fails when a column is added, removed or changed. cross_job_assertion compares the row count or distinct count of two other jobs in the same run, with an absolute or percent tolerance.',
+          where: 'Launch -> New Job -> Job Type',
+          when: 'You check one system over time instead of comparing two systems.',
+          warn: 'freshness passes when the query returns no rows or lacks the named column; add a row_count_min rule or a second job to catch an empty table. cross_job_assertion is skipped when one of its two jobs has no result in the run.',
+          uiMockup: { title: 'Freshness job', elements: [
+            { type: 'select', label: 'Job Type', value: 'freshness' },
+            { type: 'code', label: 'SQL Query', value: 'SELECT MAX(created_at) AS ts FROM orders' },
+            { type: 'input', label: 'Timestamp Column Name', value: 'ts' },
+            { type: 'input', label: 'Max Age (hours)', value: '24' },
+          ] },
+          cli: {
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/jobs" -d \'{"name":"orders_fresh","job_type":"freshness","query":"SELECT MAX(created_at) AS ts FROM orders","params":{"timestamp_column":"ts","max_age_hours":24}}\'',
+            description: 'Creates a freshness job through the API.',
+          },
+        },
+        {
+          title: 'Run work in other tools: bo_job, ds_job, automic_job and dbt_artifact',
+          text: 'bo_job schedules an SAP BO object by its CUID and waits for the result. ds_job starts an SAP Data Services job with its variables. automic_job reads the status of an Automic job by name or run ID; it does not start the job. dbt_artifact reads run_results.json from dbt and fails for every failed or broken dbt test. For bo_job and ds_job, Poll Interval and Timeout limit how long Atom waits.',
+          where: 'Launch -> New Job -> Job Type',
+          when: 'A load has to finish in another tool before you compare its data.',
+          tip: 'Put these jobs first in a sequence, followed by the reconciliation.',
+          uiMockup: { title: 'SAP DS job', elements: [
+            { type: 'select', label: 'Job Type', value: 'ds_job' },
+            { type: 'input', label: 'Job name', value: 'JOB_LOAD_SALES' },
+            { type: 'input', label: 'Poll Interval (seconds)', value: '5' },
+            { type: 'input', label: 'Timeout (seconds)', value: '600' },
+          ] },
+          cli: {
+            command: 'atom run "Load and Check Sales" --target-type sequence --source-env prod',
+            description: 'Starts a saved sequence that loads with ds_job and then reconciles.',
+            params: [
+              { flag: '--target-type sequence', desc: 'Looks the name up among saved sequences.' },
+            ],
+          },
+        },
+        {
+          title: 'Pair many files with patterns or by similarity',
+          text: 'Set Input Source to Multiple Files. The Explicit strategy pairs files by tokens in their names, such as {region} or {date:%Y%m%d}. The Automated strategy pairs files whose names and contents look alike, above the Similarity Threshold. Unmatched Policy decides about files without a partner: fail the job, warn and proceed, or ignore. Preview Mapping shows the pairs before you save.',
+          where: 'Launch -> New Job -> reconciliation -> Input Source -> Multiple Files',
+          when: 'Each night brings a folder of files with changing names.',
+          uiMockup: { title: 'File mapping', elements: [
+            { type: 'input', label: 'Source pattern', value: 'sales_{region}_{date:%Y%m%d}.csv' },
+            { type: 'input', label: 'Match On', value: 'region, date' },
+            { type: 'select', label: 'Unmatched Policy', value: 'Fail job' },
+            { type: 'button', label: 'Preview Mapping', highlight: true },
+          ] },
+          cli: {
+            command: 'atom run "Nightly File Check" --source-env prod',
+            description: 'Runs a saved selection that holds the multi-file job.',
+          },
+        },
+        {
+          title: 'Create many compare jobs from a sheet',
+          text: 'Bulk import compares reads a .csv or .xlsx with one row per table pair and creates one SQL compare job for each. Required columns are job_name, source_config, source_table, target_config and target_table. Download template shows all columns. The preview marks each row as valid or invalid, and names the jobs it will update. It can also create a selection with all imported jobs.',
+          where: 'Launch -> Bulk import compares',
+          when: 'You migrate dozens of tables and do not want to create each job by hand.',
+          uiMockup: { title: 'Bulk import compare jobs', elements: [
+            { type: 'table', label: 'Preview', columns: ['Job', 'Source', 'Target'], rows: [['customer_cmp', 'dbo.customer', 'public.customer'], ['orders_cmp', 'SALES.ORDERS', 'sales.orders']] },
+            { type: 'button', label: 'Import', highlight: true },
+          ] },
+          cli: {
+            command: 'curl -s -H "Authorization: Bearer $ATOM_API_TOKEN" "$ATOM_API_URL/api/jobs/bulk-compare/template" -o bulk-compare-template.csv',
+            description: 'Downloads the template with two example rows.',
+          },
+        },
+        {
+          title: 'Set your own pass conditions for a job',
+          text: 'The Conditions tab changes what counts as passed. Set a minimum or maximum row count, or a maximum number of value mismatches, rows missing in target or rows missing in source. Pass SQL runs on the source after the comparison; choose whether returned rows mean pass or fail. A condition looks at totals. To accept one kind of difference, use a pass rule instead. Press Validate Definition before you save.',
+          where: 'Launch -> Edit job -> Conditions',
+          when: 'A few differences are acceptable, or a control query decides the result.',
+          uiMockup: { title: 'Conditions', elements: [
+            { type: 'input', label: 'Min Source Row Count', value: '1' },
+            { type: 'input', label: 'Max Value Mismatches', value: '10' },
+            { type: 'select', label: 'Pass SQL Mode', value: 'Rows returned: FAIL' },
+            { type: 'button', label: 'Validate Definition', highlight: true },
+          ] },
+          cli: {
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/jobs/orders_check/validate"',
+            description: 'Checks a saved job definition without running it.',
           },
         },
       ],
@@ -451,7 +705,7 @@
             { type: 'button', label: 'Cancel remaining' },
           ] },
           cli: {
-            command: "curl -s -X POST -H 'Authorization: Bearer $ATOM_API_TOKEN' -H 'Content-Type: application/json' '$ATOM_API_URL/api/sequences/17/launch-batch' -d '{\"source_env\":\"prod\",\"target_env\":\"\",\"batch\":{\"variable_name\":\"BUSINESS_DATE\",\"start_value\":\"2026-09-01\",\"iterations\":10,\"step_days\":1,\"weekend_policy\":\"skip\",\"stop_on_failure\":true}}'",
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/sequences/17/launch-batch" -d \'{"source_env":"prod","target_env":"","batch":{"variable_name":"BUSINESS_DATE","start_value":"2026-09-01","iterations":10,"step_days":1,"weekend_policy":"skip","stop_on_failure":true}}\'',
             description: 'API-only batch equivalent. Prerequisites: ATOM_API_URL, sequence id 17, an existing date-type BUSINESS_DATE variable, and a bearer token allowed to launch sequences.',
             params: [
               { flag: 'source_env / target_env', desc: 'Sequence launch environments; defaults may also come from the saved sequence.' },
@@ -461,6 +715,42 @@
               { flag: 'batch.weekend_policy', desc: 'skip, shift, or ignore.' },
             ],
             sampleOutput: '{"batch_id":"batch-31d2","target_type":"sequence","target_id":17,"status":"PENDING","variable_name":"BUSINESS_DATE","start_value":"2026-09-01","iterations":10,"step_days":1,"weekend_policy":"skip","stop_on_failure":true,"completed":0,"current_iteration":null,"current_value":null,"created_at":"2026-09-16T04:00:00Z","completed_at":null,"runs":[{"run_id":null,"status":"PENDING","started_at":null,"completed_at":null,"iteration_index":0,"business_date":"2026-09-01"},{"run_id":null,"status":"PENDING","started_at":null,"completed_at":null,"iteration_index":1,"business_date":"2026-09-02"}]}',
+          },
+        },
+        {
+          title: 'Run stages in parallel, with start rules, waits, holds and retries',
+          text: 'Steps in one stage run side by side, up to Max parallel jobs. Start this stage when decides what must be true of the steps before it: all passed, all finished, at least one passed, or all failed. In the Advanced graph you set the same rule for each step. A step can wait some seconds, retry on error, or hold for approval. If this step fails offers three choices: carry on, carry on without counting the failure, or stop the whole run.',
+          where: 'Sequences -> Edit as new version',
+          when: 'Jobs depend on each other, or a person has to approve before the next step.',
+          tip: 'Only errors are retried. A failed comparison is a real result. Editing saves a new version and leaves earlier runs unchanged.',
+          uiMockup: { title: 'Sequence step', elements: [
+            { type: 'input', label: 'Max parallel jobs', value: '4' },
+            { type: 'select', label: 'Start this stage when', value: 'All previous steps passed' },
+            { type: 'input', label: 'Retries on error', value: '2' },
+            { type: 'select', label: 'If this step fails', value: 'Stop the whole run' },
+          ] },
+          cli: {
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/sequences/17/launch" -d \'{"source_env":"prod","target_env":"test","max_workers":2}\'',
+            description: 'Starts sequence 17 with at most two steps at a time.',
+            params: [
+              { flag: 'max_workers', desc: 'For this run only. Leave it out to use the value of the sequence.' },
+            ],
+          },
+        },
+        {
+          title: 'Limit when a sequence may run',
+          text: 'Preconditions are checked once, before the sequence starts: a time window, allowed days, and another job that must have succeeded within the last hours. If one of them is not met, nothing runs and no run is recorded. The window uses the time zone of the application and may pass midnight.',
+          where: 'Sequences -> Edit as new version -> Preconditions',
+          when: 'A check must not run during the load, on weekends, or before its data has arrived.',
+          uiMockup: { title: 'Preconditions', elements: [
+            { type: 'input', label: 'Window start', value: '22:00' },
+            { type: 'input', label: 'Window end', value: '05:00' },
+            { type: 'input', label: 'After job', value: 'load_orders' },
+            { type: 'input', label: 'Within the last (hours)', value: '12' },
+          ] },
+          cli: {
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/sequences/validate" -d \'{"steps":[{"step_id":"check","job_name":"orders_check"}],"preconditions":{"weekdays":[0,1,2,3,4],"require_run_success":{"job_name":"load_orders","within_hours":12}}}\'',
+            description: 'Checks a definition without saving it. Weekdays count from 0 for Monday.',
           },
         },
       ],
@@ -547,7 +837,7 @@
             { type: 'button', label: 'Run BO Compare', highlight: true },
           ] },
           cli: {
-            command: "curl -s -X POST -H 'Authorization: Bearer $ATOM_API_TOKEN' -H 'Content-Type: application/json' '$ATOM_API_URL/api/compare/bo-report/pdf-preview' -d '{\"source\":{\"source_type\":\"path\",\"file_path\":\"C:/reports/northwind_dev.pdf\",\"format\":\"pdf\",\"pdf\":{\"number_locale\":\"en\",\"fill_down\":true}}}'",
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/compare/bo-report/pdf-preview" -d \'{"source":{"source_type":"path","file_path":"C:/reports/northwind_dev.pdf","format":"pdf","pdf":{"number_locale":"en","fill_down":true}}}\'',
             description: 'Previews tables, column types, prompts, warnings, and a suggested key before submitting POST /api/compare/bo-report with PDF sources on both sides.',
             params: [
               { flag: 'number_locale', desc: 'en (1,234.56) or eu (1.234,56).' },
@@ -571,7 +861,7 @@
             { type: 'status', value: 'Mixed run: SQL row FAILED, PDF row PASSED (as printed)', status: 'info' },
           ] },
           cli: {
-            command: "curl -s -X POST -H 'Authorization: Bearer $ATOM_API_TOKEN' -H 'Content-Type: application/json' '$ATOM_API_URL/api/compare/bo-report' -d '{\"source_a\":{\"source_type\":\"path\",\"file_path\":\"C:/reports/qa.pdf\"},\"source_b\":{\"source_type\":\"path\",\"file_path\":\"C:/reports/prod.pdf\"}}'",
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/compare/bo-report" -d \'{"source_a":{"source_type":"path","file_path":"C:/reports/qa.pdf"},"source_b":{"source_type":"path","file_path":"C:/reports/prod.pdf"}}\'',
             description: 'A PDF compare without key columns returns 422 with a suggested key that is valid in both PDFs. A table error carries "side" ("a" or "b") so you know which PDF needs a table choice.',
             params: [
               { flag: 'detail.suggested_key', desc: 'First column that is present, filled in and unique in both PDFs.' },
@@ -696,6 +986,38 @@
             sampleOutput: 'PASSED run=run-schm passed=3 failed=0 error=0 exit=0',
           },
         },
+        {
+          title: 'Compare two sources of different kinds with Matrix',
+          text: 'The Matrix sub-tab compares any two of database, file, API, SAP BO, AWS Glue Catalog and Athena. Choose Source A and Source B and enter the key columns. Ignore Case and Trim Whitespace clean text before the comparison, and Numeric Tolerance allows small number differences.',
+          where: 'Compare -> Matrix',
+          when: 'The two sides live in different systems, for example a report and a database.',
+          uiMockup: { title: 'Matrix', elements: [
+            { type: 'select', label: 'Source A', value: 'SAP BO' },
+            { type: 'select', label: 'Source B', value: 'Athena' },
+            { type: 'input', label: 'Key Columns', value: 'order_id' },
+            { type: 'button', label: 'Run Matrix Compare', highlight: true },
+          ] },
+          cli: {
+            command: 'atom run "BO vs Lake" --source-env prod',
+            description: 'Runs a Matrix comparison that was saved as a job and put in a selection.',
+          },
+        },
+        {
+          title: 'Keep a comparison: template, job or baseline',
+          text: 'Save Template keeps the form for next time. Save as Job turns the comparison into a job for selections, schedules and GitLab, and lets you attach pass rules. Save as Baseline when complete marks the result as the trusted one for later runs. Uploaded files and past runs cannot be saved as a job, because a later run could not read them again.',
+          where: 'Compare -> Save Template, Save as Job',
+          when: 'You repeat a comparison by hand and want it to run by itself.',
+          uiMockup: { title: 'Save Compare as Job', elements: [
+            { type: 'input', label: 'Job name', value: 'nightly_sales_bo_vs_prod' },
+            { type: 'input', label: 'Tags', value: 'nightly' },
+            { type: 'select', label: 'Pass rules', value: 'Run date differs' },
+            { type: 'button', label: 'Save as Job', highlight: true },
+          ] },
+          cli: {
+            command: 'curl -s -H "Authorization: Bearer $ATOM_API_TOKEN" "$ATOM_API_URL/api/jobs"',
+            description: 'Lists saved jobs, including those saved from the Compare tab.',
+          },
+        },
       ],
     },
     {
@@ -736,7 +1058,7 @@
             { type: 'button', label: 'Set baseline', highlight: true },
           ] },
           cli: {
-            command: "curl -s -X POST -H 'Authorization: Bearer $ATOM_API_TOKEN' '$ATOM_API_URL/api/runs/run-100/set-baseline'",
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" "$ATOM_API_URL/api/runs/run-100/set-baseline"',
             description: 'Exact API equivalent. Prerequisites: ATOM_API_URL, mutation-capable bearer token, and a reviewed existing run.',
             params: [{ flag: 'run-100', desc: 'Run to pin for its associated job.' }],
             sampleOutput: '',
@@ -756,7 +1078,7 @@
             { type: 'button', label: 'Compare runs', highlight: true },
           ] },
           cli: {
-            command: "curl -s -X POST -H 'Authorization: Bearer $ATOM_API_TOKEN' -H 'Content-Type: application/json' '$ATOM_API_URL/api/compare/mismatch-diff' -d '{\"run_id_a\":\"run-100\",\"run_id_b\":\"run-104\",\"run_a_label\":\"Baseline\",\"run_b_label\":\"Current\"}'",
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/compare/mismatch-diff" -d \'{"run_id_a":"run-100","run_id_b":"run-104","run_a_label":"Baseline","run_b_label":"Current"}\'',
             description: 'API-only Mismatch Diff equivalent. Prerequisites: ATOM_API_URL, a read-capable bearer token, both runs with stored mismatch records, and an optional shared query_name when a run contains several results.',
             params: [
               { flag: 'run_id_a / run_id_b', desc: 'Existing comparison run ids.' },
@@ -764,6 +1086,25 @@
               { flag: 'run_a_label / run_b_label', desc: 'Labels returned with the diff.' },
             ],
             sampleOutput: '{"query_name":"orders","run_a_label":"Baseline","run_b_label":"Current","compared_at":"2026-09-16T04:00:00Z","new":[{"column_name":"net_amount","key_values":{"order_id":"A-104"},"source_value":"10.001","target_value":"10.000","mismatch_type":"value_diff","delta":0.001,"relative_delta":0.0001}],"resolved":[],"persistent":[],"summary":{"new":1,"resolved":0,"persistent":0},"has_regressions":true}',
+          },
+        },
+        {
+          title: 'Accept or reject all filtered differences',
+          text: 'Filter by column, by type (value diff, rule violation, missing in target or source) and by status, or search the keys and values. Accept all and Reject all then decide every row that matches the filter, with one note. A rule violation is a value that is equal on both sides but breaks a pass rule, for example a name that was not masked.',
+          where: 'Differences -> choose run and test',
+          when: 'One known cause explains many rows.',
+          tip: 'Only stored rows can be decided. If the same difference comes back on every run, create a pass rule.',
+          uiMockup: { title: 'Differences Explorer', elements: [
+            { type: 'select', label: 'Type', value: 'Rule violation' },
+            { type: 'select', label: 'Status', value: 'Pending only' },
+            { type: 'button', label: 'Accept all filtered', highlight: true },
+          ] },
+          cli: {
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/runs/run-104/results/12/mismatches/bulk-decide" -d \'{"decision":"accept","note":"Known rounding","column":"amount"}\'',
+            description: 'Accepts every difference of one column in one result.',
+            params: [
+              { flag: 'column, mismatch_type, status, search', desc: 'Optional filters.' },
+            ],
           },
         },
       ],
@@ -813,6 +1154,25 @@
             sampleOutput: 'run-live7',
           },
         },
+        {
+          title: 'Approve, skip or cancel a held step',
+          text: 'When a step is set to hold, the sequence waits after it and Monitor shows "Sequence held at step". Press Release and choose Approve & continue, Skip & continue or Cancel run. Your name and a note are required and are kept with the run.',
+          where: 'Monitor -> held run -> Release',
+          when: 'Someone has to look at the data before the next step uses it.',
+          uiMockup: { title: 'Release Held Step', elements: [
+            { type: 'select', label: 'Action', value: 'Approve & continue' },
+            { type: 'input', label: 'Your name', value: 'alice' },
+            { type: 'input', label: 'Note', value: 'Verified data looks correct' },
+            { type: 'button', label: 'Release', highlight: true },
+          ] },
+          cli: {
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/runs/run-104/steps/by-id/check_orders/release" -d \'{"action":"approve","note":"Verified","released_by":"alice"}\'',
+            description: 'Releases the held step.',
+            params: [
+              { flag: 'action', desc: 'approve, skip or cancel.' },
+            ],
+          },
+        },
       ],
     },
     {
@@ -851,7 +1211,7 @@
             { type: 'table', label: 'Failure segments', columns: ['region', 'Failures'], rows: [['APAC', '42'], ['EMEA', '3']] },
           ] },
           cli: {
-            command: "curl -s -H 'Authorization: Bearer $ATOM_API_TOKEN' '$ATOM_API_URL/api/jobs/orders-reconcile/schema-history'",
+            command: 'curl -s -H "Authorization: Bearer $ATOM_API_TOKEN" "$ATOM_API_URL/api/jobs/orders-reconcile/schema-history"',
             description: 'Exact schema-history API. Prerequisites: ATOM_API_URL, read-capable bearer token, an existing job, and prior schema snapshots. Related exact routes are GET /api/lineage/jobs and POST /api/jobs/{job_name}/suggest-rules.',
             params: [{ flag: 'orders-reconcile', desc: 'Exact saved job name; URL-encode special characters.' }],
             sampleOutput: '[{"id":31,"run_id":"run-104","captured_at":"2026-09-16T03:00:00+00:00","environment":"source","columns":[{"name":"order_id","type":"int64"}],"diff":{"added":[],"removed":[],"type_changed":[]}}]',
@@ -868,7 +1228,7 @@
             { type: 'button', label: 'Export audit events' },
           ] },
           cli: {
-            command: "curl -s -H 'Authorization: Bearer $ATOM_API_TOKEN' '$ATOM_API_URL/api/audit?limit=100'",
+            command: 'curl -s -H "Authorization: Bearer $ATOM_API_TOKEN" "$ATOM_API_URL/api/audit?limit=100"',
             description: 'Exact audit listing API. Prerequisites: ATOM_API_URL and a bearer token permitted to read audit events.',
             params: [{ flag: 'limit=100', desc: 'Maximum audit events requested.' }],
             sampleOutput: '[{"id":88,"actor":"ci-bot","action":"run.restarted","resource_type":"run","resource_id":"run-104","diff":{"restarted_from_run_id":"run-104"},"created_at":"2026-09-16T04:01:00Z"}]',
@@ -886,7 +1246,7 @@
             { type: 'button', label: 'Restart from failure', highlight: true },
           ] },
           cli: {
-            command: "curl -s -X POST -H 'Authorization: Bearer $ATOM_API_TOKEN' '$ATOM_API_URL/api/runs/run-104/restart'",
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" "$ATOM_API_URL/api/runs/run-104/restart"',
             description: 'Exact API equivalent. Prerequisites: ATOM_API_URL, launch-capable bearer token, and an eligible terminal run containing FAILED/CANCELLED steps or ERROR/BLOCKED status.',
             params: [{ flag: 'run-104', desc: 'Original eligible run id.' }],
             sampleOutput: '{"run_id":"run-105","label":"orders checks · restart","report_name":"orders_checks_restart","status":"PENDING","started_at":null,"completed_at":null,"total_tests":8,"passed":7,"failed":0,"slow":0,"error":0,"run_type":"reconciliation","pair_id":null,"has_data_artifact":false,"ci_context":null,"target_type":"selection","target_name":"Nightly Regression","restarted_from_run_id":"run-104"}',
@@ -904,7 +1264,7 @@
             { type: 'button', label: 'Mark passed & continue', highlight: true },
           ] },
           cli: {
-            command: "curl -s -X POST -H 'Authorization: Bearer $ATOM_API_TOKEN' -H 'Content-Type: application/json' -d '{\"note\":\"Succeeded in DS console\",\"released_by\":\"alice\"}' '$ATOM_API_URL/api/runs/run-104/steps/by-id/ds_load/mark-passed'",
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' -d \'{"note":"Succeeded in DS console","released_by":"alice"}\' "$ATOM_API_URL/api/runs/run-104/steps/by-id/ds_load/mark-passed"',
             description: 'Exact API equivalent. Returns the new run, or the original run when nothing is left to run. 409 if the run is still in progress or the step did not fail.',
             params: [
               { flag: 'run-104', desc: 'Finished run id.' },
@@ -935,7 +1295,7 @@
         },
         {
           title: 'Download every difference, grouped or split by job',
-          text: 'All differences CSV asks for a layout. "One file, grouped by job" puts each job\'s SUMMARY row (status, source/target rows, difference counts) before its DIFF rows; filter row_type = SUMMARY to triage, then a job_name to drill in. "One file per job + summary (.zip)" holds 00_summary.csv and one CSV per job. Export CSV has a matching job_seq column.',
+          text: 'All differences CSV asks for a layout. "One file, grouped by job" puts each job\'s SUMMARY row (status, source/target rows, difference counts) before its DIFF rows; filter row_type = SUMMARY to triage, then a job_name to drill in. "One file per job + summary (.zip)" holds 00_summary.csv and one CSV per job. Export CSV has a matching job_seq column. Both show what pass rules did in passed_by_rules, rule_violations and pass_rules; blank means the job has no rules.',
           where: 'History -> run detail -> All differences CSV',
           when: 'Reviewing a multi-job run job by job.',
           uiMockup: { title: 'All differences CSV', elements: [
@@ -948,6 +1308,56 @@
             params: [
               { flag: 'format', desc: 'csv, csv_grouped, csv_split, parquet, json, or html.' },
             ],
+          },
+        },
+        {
+          title: 'Pass a failed test with agreed actions',
+          text: 'Pass with actions records that a failed test is accepted, with the agreed actions as the reason. The original FAILED status stays visible next to it, and the audit log keeps who decided. Select several tests to do this in one step. Remove pass takes it back. The status of the run, and the result of a pipeline that has already finished, do not change.',
+          where: 'History -> run detail -> Pass with actions',
+          when: 'A failure is understood and accepted once. For every future run, use a pass rule.',
+          uiMockup: { title: 'Pass with actions', elements: [
+            { type: 'status', value: 'FAILED', status: 'failed' },
+            { type: 'input', label: 'Agreed actions', value: 'Target reload planned for Friday' },
+            { type: 'button', label: 'Save pass', highlight: true },
+          ] },
+          cli: {
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/runs/run-104/results/bulk-override" -d \'{"result_ids":[12,13],"reason":"Target reload planned for Friday"}\'',
+            description: 'Passes two failed results of one run.',
+          },
+        },
+        {
+          title: 'Read trends, coverage and flaky tests',
+          text: 'Trends draws mismatch rate, row count difference, duration or total issues of one job over time and marks drift. Coverage lists the tables and columns your jobs read, and shows which are tested, only observed, or not covered; Gaps only hides the rest. Flaky tests lists jobs that keep changing between pass and fail in their last 20 runs.',
+          where: 'History -> Trends; History -> Coverage',
+          when: 'You want to know whether quality gets worse, or what nobody tests yet.',
+          uiMockup: { title: 'Trends', elements: [
+            { type: 'select', label: 'Job Name', value: 'orders_check' },
+            { type: 'select', label: 'Metric', value: 'mismatch_rate' },
+            { type: 'input', label: 'Window (days)', value: '30' },
+            { type: 'button', label: 'Load Trends', highlight: true },
+          ] },
+          cli: {
+            command: 'curl -s -H "Authorization: Bearer $ATOM_API_TOKEN" "$ATOM_API_URL/api/runs/trends?job_name=orders_check&metric=mismatch_rate&window=30"',
+            description: 'Returns the points of the chart.',
+            params: [
+              { flag: 'metric', desc: 'mismatch_rate, row_count_delta, duration_seconds or total_issues.' },
+            ],
+          },
+        },
+        {
+          title: 'Compare two runs and query segments again',
+          text: 'Compare Runs shows two runs side by side: which tests improved, which got worse, and which exist in only one run. In a run detail, Re-query now counts the rows of both sides per segment again, so you see whether the data has changed since the run. It works for reconciliation jobs. These counts do not apply pass rules.',
+          where: 'History -> Compare Runs; History -> run detail -> Re-query now',
+          when: 'Yesterday passed and today failed.',
+          uiMockup: { title: 'Compare Two Runs', elements: [
+            { type: 'select', label: 'Run A (baseline)', value: 'run-100' },
+            { type: 'select', label: 'Run B (target)', value: 'run-104' },
+            { type: 'metric', label: 'Regressed', value: '1' },
+            { type: 'button', label: 'Compare', highlight: true },
+          ] },
+          cli: {
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/runs/run-104/results/12/drilldown" -d \'{"segment_column":"region"}\'',
+            description: 'Counts the rows of both sides per region, from the live sources.',
           },
         },
       ],
@@ -971,7 +1381,7 @@
             { type: 'button', label: 'Test Contract', highlight: true },
           ] },
           cli: {
-            command: "curl -s -X POST -H 'Authorization: Bearer $ATOM_API_TOKEN' '$ATOM_API_URL/api/contracts/orders_v1/test'",
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" "$ATOM_API_URL/api/contracts/orders_v1/test"',
             description: 'API-only test equivalent. Prerequisites: an existing orders_v1 contract and bearer authentication.',
             sampleOutput: '{"contract":"orders_v1","source_job":"orders-reconcile","version":"1.0","overall_status":"PASSED","executed_at":"2026-09-16T04:00:00Z","duration_ms":18.4,"summary":{"total":4,"passed":4,"failed":0,"warnings":0,"pass_rate":100.0},"checks":[{"id":"schema_exists","category":"schema","name":"Schema exists","status":"PASS","target":"orders_v1","expected":"schema snapshot available","actual":"schema snapshot found","message":"Schema snapshot is available"},{"id":"quality_rules","category":"quality","name":"Quality rules","status":"PASS","target":"orders-reconcile","expected":"all error-severity rules pass","actual":"all rules passed","message":"Quality rules passed"},{"id":"sla_freshness","category":"sla","name":"SLA freshness","status":"PASS","target":"orders-reconcile","expected":"latest successful run within 4 hours","actual":"1.2 hours","message":"SLA freshness requirement is met"},{"id":"consumers_version","category":"consumers","name":"Semantic versioning","status":"PASS","target":"orders_v1","expected":"major.minor format","actual":"1.0","message":"Contract version 1.0 follows semantic versioning"}]}',
           },
@@ -988,7 +1398,7 @@
             { type: 'status', value: 'Rules replace on sync', status: 'warn' },
           ] },
           cli: {
-            command: "curl -s -X POST -H 'Authorization: Bearer $ATOM_API_TOKEN' -H 'Content-Type: application/json' '$ATOM_API_URL/api/expectations/export' -d '{\"directory\":\"expectations\"}'\ncurl -s -X POST -H 'Authorization: Bearer $ATOM_API_TOKEN' -H 'Content-Type: application/json' '$ATOM_API_URL/api/expectations/sync' -d '{\"directory\":\"expectations\"}'",
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/expectations/export" -d \'{"directory":"expectations"}\'\ncurl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/expectations/sync" -d \'{"directory":"expectations"}\'',
             description: 'Run these as separate shell commands: export first to seed or refresh YAML, commit/review it, then sync. Both paths are resolved on the Atom API host, not the caller workstation.',
             params: [{ flag: 'directory', desc: 'Server-local suite directory; defaults to expectations.' }],
             sampleOutput: 'Export response: {"written":["expectations/orders_reconciliation.yml"]}\nSync response: {"synced":["orders_reconciliation"],"missing_jobs":[]}',
@@ -1013,6 +1423,21 @@
             sampleOutput: 'FAILED run=run-gate9 passed=4 failed=1 error=0 exit=1',
           },
         },
+        {
+          title: 'Raise a version, import and export contracts',
+          text: 'Bump Version raises the minor or major number of a contract and keeps a note in the version history. Raise the major number for changes that can break a consumer. Import and Export all move contracts between servers, Export YAML saves one contract, and Export ODCS Report saves the last test result as JSON. Resolve all open closes every open breach of the selected contract.',
+          where: 'Contracts -> select a contract',
+          when: 'A schema changes, or another team needs the contract file.',
+          uiMockup: { title: 'Bump Version', elements: [
+            { type: 'select', label: 'Type', value: 'Major' },
+            { type: 'input', label: 'Note', value: 'customer_id is now text' },
+            { type: 'button', label: 'Bump', highlight: true },
+          ] },
+          cli: {
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/contracts/orders/bump" -d \'{"bump_type":"minor","note":"Added discount"}\'',
+            description: 'Raises the minor version of the contract named orders.',
+          },
+        },
       ],
     },
     {
@@ -1034,7 +1459,7 @@
             { type: 'button', label: 'Validate format', highlight: true },
           ] },
           cli: {
-            command: "curl -s -X POST -H 'Authorization: Bearer $ATOM_API_TOKEN' -H 'Content-Type: application/json' '$ATOM_API_URL/api/aws/s3/validate-format' -d '{\"config_id\":3,\"bucket\":\"raw-data\",\"key\":\"orders/date=2026-09-16/part-000.parquet\",\"fmt\":\"parquet\",\"expected_schema\":{\"order_id\":\"int64\"}}'",
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/aws/s3/validate-format" -d \'{"config_id":3,"bucket":"raw-data","key":"orders/date=2026-09-16/part-000.parquet","fmt":"parquet","expected_schema":{"order_id":"int64"}}\'',
             description: 'Exact S3 format API. Prerequisites: ATOM_API_URL, bearer auth, saved AWS config id 3, and read access to the object.',
             params: [
               { flag: 'config_id', desc: 'Saved config providing region and AWS credentials.' },
@@ -1057,7 +1482,7 @@
             { type: 'button', label: 'Compare tables', highlight: true },
           ] },
           cli: {
-            command: "curl -s -X POST -H 'Authorization: Bearer $ATOM_API_TOKEN' -H 'Content-Type: application/json' '$ATOM_API_URL/api/aws/glue/compare-tables' -d '{\"config_id\":3,\"source_database\":\"raw\",\"source_table\":\"orders\",\"target_database\":\"curated\",\"target_table\":\"orders\",\"compare_location\":true,\"compare_formats\":true,\"compare_partitions\":true}'",
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/aws/glue/compare-tables" -d \'{"config_id":3,"source_database":"raw","source_table":"orders","target_database":"curated","target_table":"orders","compare_location":true,"compare_formats":true,"compare_partitions":true}\'',
             description: 'Exact Glue Catalog API. Prerequisites: bearer auth, saved AWS config id 3, and Glue GetTable permission for both tables.',
             params: [
               { flag: 'source_database/source_table', desc: 'Source Glue table.' },
@@ -1079,7 +1504,7 @@
             { type: 'button', label: 'Run Job', highlight: true },
           ] },
           cli: {
-            command: "curl -s -X POST -H 'Authorization: Bearer $ATOM_API_TOKEN' -H 'Content-Type: application/json' '$ATOM_API_URL/api/aws/glue/jobs/daily-orders/run' -d '{\"config_id\":3,\"arguments\":{\"--business_date\":\"2026-09-16\"},\"poll_interval_seconds\":2,\"max_attempts\":120}'",
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/aws/glue/jobs/daily-orders/run" -d \'{"config_id":3,"arguments":{"--business_date":"2026-09-16"},"poll_interval_seconds":2,"max_attempts":120}\'',
             description: 'Exact synchronous Glue Job API. Prerequisites: bearer auth, saved AWS config id 3, and Glue job read/start permissions.',
             params: [
               { flag: 'daily-orders', desc: 'Existing Glue job name in the route.' },
@@ -1102,7 +1527,7 @@
             { type: 'button', label: 'Run query', highlight: true },
           ] },
           cli: {
-            command: "curl -s -X POST -H 'Authorization: Bearer $ATOM_API_TOKEN' -H 'Content-Type: application/json' '$ATOM_API_URL/api/aws/athena/run-query' -d '{\"config_id\":3,\"database\":\"analytics\",\"query\":\"SELECT * FROM curated_orders LIMIT 100\",\"output_location\":\"s3://athena-results/atom/\",\"poll_interval_seconds\":1,\"max_attempts\":60,\"max_rows\":100}'",
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/aws/athena/run-query" -d \'{"config_id":3,"database":"analytics","query":"SELECT * FROM curated_orders LIMIT 100","output_location":"s3://athena-results/atom/","poll_interval_seconds":1,"max_attempts":60,"max_rows":100}\'',
             description: 'Exact Athena Run Query API. Prerequisites: bearer auth, saved AWS config id 3, Athena execution permission, Glue access, and write access to output_location.',
             params: [
               { flag: 'query/output_location', desc: 'Non-empty SQL and S3 result destination.' },
@@ -1124,7 +1549,7 @@
             { type: 'button', label: 'Run DAG', highlight: true },
           ] },
           cli: {
-            command: "curl -s -X POST -H 'Authorization: Bearer $ATOM_API_TOKEN' -H 'Content-Type: application/json' '$ATOM_API_URL/api/aws/airflow/dags/publish_orders/run' -d '{\"config_id\":3,\"conf\":{\"business_date\":\"2026-09-16\"},\"poll_interval_seconds\":1,\"max_attempts\":60}'",
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/aws/airflow/dags/publish_orders/run" -d \'{"config_id":3,"conf":{"business_date":"2026-09-16"},"poll_interval_seconds":1,"max_attempts":60}\'',
             description: 'Exact synchronous Airflow API. Prerequisites: bearer auth, saved config id 3 with Airflow endpoint credentials, and permission to trigger publish_orders.',
             params: [
               { flag: 'publish_orders', desc: 'Existing DAG id in the route.' },
@@ -1155,7 +1580,7 @@
             { type: 'button', label: 'Test Connection', highlight: true },
           ] },
           cli: {
-            command: "curl -s -H 'Authorization: Bearer $ATOM_API_TOKEN' '$ATOM_API_URL/api/file-servers'",
+            command: 'curl -s -H "Authorization: Bearer $ATOM_API_TOKEN" "$ATOM_API_URL/api/file-servers"',
             description: 'Exact FileServerProfileOut listing. Prerequisites: ATOM_API_URL and bearer authentication; non-null secret fields are returned as ********. Paths belong to jobs, not profiles.',
             params: [{ flag: 'Authorization', desc: 'Bearer token permitted to list file-server profiles.' }],
             sampleOutput: '[{"id":4,"name":"vendor-sftp","kind":"sftp","description":"Daily vendor drop","host":"sftp.vendor.example","port":22,"username":"atom-reader","auth_method":"private_key","password":null,"private_key":"********","key_passphrase":null,"host_key_fingerprint":"SHA256:AbCdEf123","aws_access_key_id":null,"aws_secret_access_key":null,"aws_session_token":null,"region_name":null,"endpoint_url":null,"created_at":"2026-09-16T03:00:00Z","updated_at":"2026-09-16T03:15:00Z"}]',
@@ -1182,6 +1607,114 @@
             sampleOutput: 'PASSED run=run-file3 passed=2 failed=0 error=0 exit=0',
           },
         },
+        {
+          title: 'Sign in to SFTP, SMB and CrushFTP servers',
+          text: 'SFTP and SCP use a password or a private key. The first Test Connection shows the fingerprint of the server; compare it with the one your administrator gives you, then press Accept & Pin. If the fingerprint changes later, Atom refuses the connection and shows both values. SMB / UNC Share signs in as DOMAIN\\user. CrushFTP uses its HTTPS web API with a user name and password or an API key header, and accepts a private CA certificate.',
+          where: 'File Servers -> Add File Server',
+          when: 'Files arrive on a server that Atom does not know yet.',
+          warn: 'Do not pin a changed fingerprint before the administrator confirms the change. It can mean that another machine answers.',
+          uiMockup: { title: 'Test Connection', elements: [
+            { type: 'select', label: 'Kind', value: 'SFTP' },
+            { type: 'input', label: 'Host', value: 'files.example.com' },
+            { type: 'status', value: 'Server presented fingerprint', status: 'info' },
+            { type: 'button', label: 'Accept & Pin', highlight: true },
+          ] },
+          cli: {
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/file-servers/3/test" -d \'{"accept_fingerprint":false}\'',
+            description: 'Tests profile 3 and returns the fingerprint without pinning it.',
+            params: [
+              { flag: 'accept_fingerprint', desc: 'true pins the fingerprint the server shows now.' },
+            ],
+          },
+        },
+      ],
+    },
+    {
+      id: 'pass-rules',
+      category: 'Jobs',
+      title: 'Pass Rules for Expected Differences',
+      intro: 'A pass rule describes a difference you expect between source and target, for example a run date, a masked name or a trimmed text. While the rule is on and attached to a job, such differences count as pass on every run: manual, scheduled and GitLab.',
+      steps: [
+        {
+          title: 'Create a rule and try it',
+          text: 'Start from an example, name the columns and choose a check: date or time, masked value, same text after clean-up, number, number within a percentage, mapped values, equivalent values, both present, formula, or always pass. A condition limits the rule to some rows. Enter sample values and use Try it before you save. For masked columns keep "Also check values that are equal" on: it fails real data that was copied without masking.',
+          where: 'Pass Rules -> Add Pass Rule',
+          when: 'Source holds production data and target holds test data, so some columns can never match.',
+          uiMockup: { title: 'Add Pass Rule', badge: 'On', elements: [
+            { type: 'input', label: 'Name', value: 'Run date differs' },
+            { type: 'input', label: 'Columns', value: 'run_date, load_time' },
+            { type: 'select', label: 'It passes if', value: 'Date or time' },
+            { type: 'button', label: 'Try these values', highlight: true },
+          ] },
+          cli: {
+            command: 'curl -s -X POST "$ATOM_API_URL/api/pass-rules" -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' -d \'{"name":"Run date differs","definition":{"scope":"value","columns":["run_date"],"check":{"type":"date"}}}\'',
+            description: 'Creates the rule. Prerequisites: ATOM_API_URL and a full-access token; a CI trigger token cannot change rules.',
+          },
+        },
+        {
+          title: 'Attach rules and read the result',
+          text: 'Tick the rules in the job editor (Pass Rules tab) or in Save Compare as Job. The run detail in History lists each rule with the number of passed differences and samples, rules that are off, and warnings, for example for a column that does not exist. Missing-row rules always need a condition, so lost rows are not hidden. Key rules clean keys before rows are paired.',
+          where: 'Launch -> Edit job -> Pass Rules; History -> run detail',
+          when: 'The rule is ready, or a run passed and you want to see why.',
+          uiMockup: { title: 'Run detail', badge: 'PASSED', elements: [
+            { type: 'table', label: 'Pass rules', columns: ['Rule', 'Passed'], rows: [['Run date differs', '1,204'], ['Masked names', '1,204']] },
+            { type: 'status', value: 'Expected differences passed', status: 'passed' },
+          ] },
+          cli: {
+            command: 'atom run "Nightly Reconciliation" --source-env prod --target-env test',
+            description: 'A GitLab job needs no extra option: the server applies the rules attached to each job, and the JUnit file lists them.',
+            params: [
+              { flag: '--source-env prod', desc: 'Source environment.' },
+              { flag: '--target-env test', desc: 'Target environment.' },
+            ],
+            sampleOutput: 'PASSED run=run-7f3a passed=4 failed=0 error=0 exit=0',
+          },
+        },
+        {
+          title: 'Choose the right check',
+          text: 'Date or time: run dates, also within N hours or shifted by a time zone. Masked value: the target matches a pattern. Same text after clean-up: spaces, upper and lower case, leading zeros or a shorter column. Same number: a factor, rounding or a fixed tolerance. Number within a percentage: target may be N percent above or below source. Mapped values: a list such as M = Male. Equivalent values: blank, N/A and NULL mean the same. Both sides have a value: generated IDs. Formula: calculated columns. Always pass: only when nothing can be checked, because it also hides a broken value.',
+          where: 'Pass Rules -> Add Pass Rule -> It passes if',
+          when: 'You know why a column differs and need the strictest check that still passes.',
+          tip: 'In a mapped pair leave one side empty for a blank value, and put text that contains = in double quotes.',
+          uiMockup: { title: 'Number within a percentage', badge: 'On', elements: [
+            { type: 'input', label: 'Columns', value: 'amount' },
+            { type: 'input', label: 'Threshold, in percent of source', value: '5' },
+            { type: 'table', label: 'With source 200', columns: ['Target', 'Result'], rows: [['190', 'Pass'], ['210', 'Pass'], ['211', 'Fail']] },
+          ] },
+          cli: {
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/pass-rules/try" -d \'{"definition":{"scope":"value","columns":["amount"],"check":{"type":"percent","percent":5}},"source":{"amount":"200"},"target":{"amount":"210"}}\'',
+            description: 'Tries a rule on sample values without saving it.',
+          },
+        },
+        {
+          title: 'Rules for keys, missing rows and formulas',
+          text: 'A key rule cleans the keys on both sides before rows are paired, for example 00042 and 42. A missing-row rule accepts a row that exists on one side only and always needs a condition, such as source.kind == \'TEST\'. A formula can read the column as source and target, and other columns as source.net or source[\'Net Amount\'], for example target == round(source.net * 1.2, 2). The same language limits a value rule to some rows.',
+          where: 'Pass Rules -> Add Pass Rule -> When; Condition',
+          when: 'Keys are written differently, test rows are missing, or a value is recalculated.',
+          uiMockup: { title: 'Formula rule', elements: [
+            { type: 'input', label: 'Columns', value: 'gross' },
+            { type: 'code', label: 'Formula', value: 'target == round(source.net * 1.2, 2)' },
+            { type: 'button', label: 'Try these values', highlight: true },
+          ] },
+          cli: {
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/pass-rules/validate" -d \'{"definition":{"scope":"value","columns":["gross"],"check":{"type":"formula","expression":"target == round(source.net * 1.2, 2)"}}}\'',
+            description: 'Checks a definition and reports mistakes in the formula.',
+          },
+        },
+        {
+          title: 'Find rules in reports and downloads',
+          text: 'The HTML report has a Pass rules line below each job. Export CSV and the All differences CSV add passed_by_rules, rule_violations and pass_rules to each summary row. Excel has a Pass Rules sheet. JUnit and the GitLab summary list one line per rule. A difference that a rule passed is not in the list of differences. Blank columns mean the job has no rules; 0 means the rules passed nothing.',
+          where: 'History -> run detail -> Report, Export CSV, Download',
+          when: 'An auditor asks why a run passed although the data differs.',
+          uiMockup: { title: 'Summary row', elements: [
+            { type: 'table', label: 'Export CSV', columns: ['Job', 'passed_by_rules', 'rule_violations'], rows: [['orders_check', '1204', '0']] },
+            { type: 'button', label: 'Export CSV', highlight: true },
+          ] },
+          cli: {
+            command: 'curl -s -H "Authorization: Bearer $ATOM_API_TOKEN" "$ATOM_API_URL/api/runs/run-104/export" -o run-104.csv',
+            description: 'Downloads the run as CSV, including the three rule columns. A CI Trigger token can do this.',
+          },
+        },
       ],
     },
     {
@@ -1202,7 +1735,7 @@
             { type: 'button', label: 'Import as Job', highlight: true },
           ] },
           cli: {
-            command: "curl -s -H 'Authorization: Bearer $ATOM_API_TOKEN' '$ATOM_API_URL/api/adapters/sap-bo/documents?config_id=3'",
+            command: 'curl -s -H "Authorization: Bearer $ATOM_API_TOKEN" "$ATOM_API_URL/api/adapters/sap-bo/documents?config_id=3"',
              description: 'Exact SAP BO discovery API. Prerequisites: ATOM_API_URL, bearer auth, saved config id 3, and valid SAP BO credentials in that config. Import uses POST /api/adapters/jobs/from-bo-report with name, title, doc_id, report_id, key_columns, format, and prompt parameters.',
              params: [{ flag: 'config_id=3', desc: 'Saved config containing the SAP BO endpoint and credentials.' }],
              sampleOutput: '[{"id":"8421","name":"Finance Daily","folder":"Finance"}]',
@@ -1219,7 +1752,7 @@
             { type: 'button', label: 'Import selected', highlight: true },
           ] },
           cli: {
-            command: "curl -s -X POST -H 'Authorization: Bearer $ATOM_API_TOKEN' -H 'Content-Type: application/json' '$ATOM_API_URL/api/adapters/jobs/from-automic' -d '{\"name\":\"finance-close-check\",\"job_name\":\"FINANCE_CLOSE\"}'",
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/adapters/jobs/from-automic" -d \'{"name":"finance-close-check","job_name":"FINANCE_CLOSE"}\'',
             description: 'Exact adapter import API. Prerequisites: bearer auth and an Automic connection in the active framework configuration.',
             params: [
               { flag: 'name', desc: 'New Atom catalog job name.' },
@@ -1385,7 +1918,7 @@
             { type: 'status', value: 'Exit code 5', status: 'failed' },
           ] },
           cli: {
-            command: "curl -s -H 'Authorization: Bearer $ATOM_API_TOKEN' '$ATOM_API_URL/api/logs?level=ERROR&q=connection%20timeout&limit=100'",
+            command: 'curl -s -H "Authorization: Bearer $ATOM_API_TOKEN" "$ATOM_API_URL/api/logs?level=ERROR&q=connection%20timeout&limit=100"',
             description: 'API-only global log query. Prerequisites: bearer authentication and permission to view logs.',
             params: [
               { flag: 'level=ERROR', desc: 'Filters parsed log level.' },
@@ -1496,6 +2029,44 @@
             ],
           },
         },
+        {
+          title: 'Review pipeline runs in CI Runs',
+          text: 'CI Runs lists the runs that a pipeline started, with target, commit, branch, duration and a link to the pipeline. Filter by period, target type and status. The cards show the number of runs and the pass rate for the filter. Details opens the run in History.',
+          where: 'CI Runs',
+          when: 'A merge request is blocked, or you want the pass rate of your pipelines.',
+          uiMockup: { title: 'CI Runs', elements: [
+            { type: 'metric', label: 'Total CI Runs', value: '42' },
+            { type: 'metric', label: 'Pass Rate', value: '93%' },
+            { type: 'table', label: 'Runs', columns: ['Status', 'Target', 'Ref'], rows: [['PASSED', 'Nightly Regression', 'main']] },
+          ] },
+          cli: {
+            command: 'curl -s -H "Authorization: Bearer $ATOM_API_TOKEN" "$ATOM_API_URL/api/runs/ci-summary?days=30&target_type=selection"',
+            description: 'Returns the numbers on the cards.',
+            params: [
+              { flag: 'days', desc: '1 to 365.' },
+              { flag: 'target_type', desc: 'selection or sequence.' },
+            ],
+            sampleOutput: '{"total":42,"passed":39,"failed":2,"error":1,"cancelled":0,"pass_rate":0.9285714285714286,"by_target_type":{"selection":42,"sequence":0}}',
+          },
+        },
+        {
+          title: 'Search the server log',
+          text: 'Logs shows the application log of the whole server and refreshes every 5 seconds. Filter by run ID, level (ERROR, WARN, INFO, DEBUG) or text. For the log of one run, open the run in Reports or Monitor.',
+          where: 'Logs',
+          when: 'A run ended with ERROR and its result does not say why.',
+          uiMockup: { title: 'Logs', elements: [
+            { type: 'input', label: 'Run ID', value: 'run-104' },
+            { type: 'select', label: 'Level', value: 'ERROR' },
+            { type: 'input', label: 'Search logs', value: 'timeout' },
+          ] },
+          cli: {
+            command: 'curl -s -H "Authorization: Bearer $ATOM_API_TOKEN" "$ATOM_API_URL/api/logs?level=ERROR&q=timeout&limit=100"',
+            description: 'Returns matching log lines.',
+            params: [
+              { flag: 'run_id', desc: 'Only lines of this run.' },
+            ],
+          },
+        },
       ],
     },
     {
@@ -1518,7 +2089,7 @@
             { type: 'button', label: 'Import', highlight: true },
           ] },
           cli: {
-            command: "curl -s -X POST -H 'Authorization: Bearer $ATOM_API_TOKEN' -H 'Content-Type: application/json' '$ATOM_API_URL/api/jobs/legacy-import/preview' -d '{\"files\":[{\"filename\":\"FAILED_TRADE_I2_20261130.html\",\"content_b64\":\"<base64>\"}],\"expected_root\":\"/data/expected/REPORTS\",\"candidate_root\":\"/data/candidate/REPORTS\",\"expected_prefix\":\"/legacy/EXPECTED/REPORTS\",\"candidate_prefix\":\"/legacy/CANDIDATE/REPORTS\",\"date_variable\":\"business_date\"}'",
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/jobs/legacy-import/preview" -d \'{"files":[{"filename":"FAILED_TRADE_I2_20261130.html","content_b64":"<base64>"}],"expected_root":"/data/expected/REPORTS","candidate_root":"/data/candidate/REPORTS","expected_prefix":"/legacy/EXPECTED/REPORTS","candidate_prefix":"/legacy/CANDIDATE/REPORTS","date_variable":"business_date"}\'',
             description: 'API equivalent of Preview. Nothing is saved; send the returned rows[].job objects to /api/jobs/legacy-import/commit to save them.',
             params: [
               { flag: 'files[].content_b64', desc: 'Result HTML file, base64 encoded (at most 300 files, 2 MiB each).' },
@@ -1540,7 +2111,7 @@
             { type: 'input', label: 'INFO columns', value: 'Trade ID, USI/UTI Value' },
           ] },
           cli: {
-            command: "curl -s -X POST -H 'Authorization: Bearer $ATOM_API_TOKEN' -H 'Content-Type: application/json' '$ATOM_API_URL/api/jobs' -d '{\"name\":\"TRADE_I2\",\"job_type\":\"reconciliation\",\"key_columns\":[\"Trade Status\",\"Trade Source ID\"],\"params\":{\"source_mode\":\"multi_file\",\"file_mapping\":{\"strategy\":\"explicit\",\"match_on\":[\"date\"],\"source\":{\"kind\":\"local\",\"root\":\"/data/expected\",\"pattern\":\"TRADE_I2_{date:%Y%m%d}.csv\"},\"target\":{\"kind\":\"local\",\"root\":\"/data/candidate\",\"pattern\":\"TRADE_I2_{date:%Y%m%d}.csv\"}},\"comparison_profile\":{\"header_row\":\"auto\",\"read_as_text\":true,\"default_matcher\":{\"type\":\"same\",\"digits\":3},\"matchers\":{\"Clearing Date\":{\"type\":\"substring\",\"start\":0,\"end\":10}},\"info_columns\":[\"Trade ID\"]}}}'",
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/jobs" -d \'{"name":"TRADE_I2","job_type":"reconciliation","key_columns":["Trade Status","Trade Source ID"],"params":{"source_mode":"multi_file","file_mapping":{"strategy":"explicit","match_on":["date"],"source":{"kind":"local","root":"/data/expected","pattern":"TRADE_I2_{date:%Y%m%d}.csv"},"target":{"kind":"local","root":"/data/candidate","pattern":"TRADE_I2_{date:%Y%m%d}.csv"}},"comparison_profile":{"header_row":"auto","read_as_text":true,"default_matcher":{"type":"same","digits":3},"matchers":{"Clearing Date":{"type":"substring","start":0,"end":10}},"info_columns":["Trade ID"]}}}\'',
             description: 'API equivalent: save a multi-file job with a comparison profile. An invalid profile is rejected with the field that is wrong.',
             params: [
               { flag: 'comparison_profile.matchers', desc: 'Column name -> equals, same (digits 0-10) or substring (start, end).' },
@@ -1559,7 +2130,7 @@
             { type: 'input', label: 'Token filters', value: 'date={{business_date:%Y%m%d}}' },
           ] },
           cli: {
-            command: "curl -s -X POST -H 'Authorization: Bearer $ATOM_API_TOKEN' -H 'Content-Type: application/json' '$ATOM_API_URL/api/jobs/preview-file-mapping' -d '{\"file_mapping\":{\"strategy\":\"explicit\",\"match_on\":[\"date\"],\"source\":{\"kind\":\"local\",\"root\":\"/data/expected\",\"pattern\":\"R_{date:%Y%m%d}.csv\",\"recursive\":true},\"target\":{\"kind\":\"local\",\"root\":\"/data/candidate\",\"pattern\":\"R_{date:%Y%m%d}.csv\"},\"filters\":{\"date\":\"{{business_date:%Y%m%d}}\"}}}'",
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/jobs/preview-file-mapping" -d \'{"file_mapping":{"strategy":"explicit","match_on":["date"],"source":{"kind":"local","root":"/data/expected","pattern":"R_{date:%Y%m%d}.csv","recursive":true},"target":{"kind":"local","root":"/data/candidate","pattern":"R_{date:%Y%m%d}.csv"},"filters":{"date":"{{business_date:%Y%m%d}}"}}}\'',
             description: 'API equivalent of Preview Mapping with sub-folder search and a date filter. Variables are resolved before files are matched.',
             params: [
               { flag: 'source.recursive', desc: 'Search sub-folders on that side.' },
@@ -1579,7 +2150,7 @@
             { type: 'button', label: 'Dry run on this pair', highlight: true },
           ] },
           cli: {
-            command: "curl -s -X POST -H 'Authorization: Bearer $ATOM_API_TOKEN' -H 'Content-Type: application/json' '$ATOM_API_URL/api/jobs/preview-comparison' -d '{\"file_mapping\":{\"strategy\":\"explicit\",\"match_on\":[\"date\"],\"source\":{\"kind\":\"local\",\"root\":\"/data/expected\",\"pattern\":\"R_{date:%Y%m%d}.csv\"},\"target\":{\"kind\":\"local\",\"root\":\"/data/candidate\",\"pattern\":\"R_{date:%Y%m%d}.csv\"}},\"key_columns\":[\"Book\"],\"comparison_profile\":{\"header_row\":\"auto\",\"read_as_text\":true},\"pair_index\":0}'",
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/jobs/preview-comparison" -d \'{"file_mapping":{"strategy":"explicit","match_on":["date"],"source":{"kind":"local","root":"/data/expected","pattern":"R_{date:%Y%m%d}.csv"},"target":{"kind":"local","root":"/data/candidate","pattern":"R_{date:%Y%m%d}.csv"}},"key_columns":["Book"],"comparison_profile":{"header_row":"auto","read_as_text":true},"pair_index":0}\'',
             description: 'API equivalent of the dry run. Returns counts, the applied matchers, INFO differences and up to max_samples differing rows.',
             params: [
               { flag: 'pair_index', desc: 'Which matched pair to compare (0-based).' },
@@ -1601,7 +2172,7 @@
             { type: 'button', label: 'Import', highlight: true },
           ] },
           cli: {
-            command: "curl -s -X POST -H 'Authorization: Bearer $ATOM_API_TOKEN' -H 'Content-Type: application/json' '$ATOM_API_URL/api/jobs/legacy-import/commit' -d '{\"jobs\":[<rows[].job from preview>],\"confirm_overwrite\":true,\"selection_name\":\"legacy-import\"}'",
+            command: 'curl -s -X POST -H "Authorization: Bearer $ATOM_API_TOKEN" -H \'Content-Type: application/json\' "$ATOM_API_URL/api/jobs/legacy-import/commit" -d \'{"jobs":[<rows[].job from preview>],"confirm_overwrite":true,"selection_name":"legacy-import"}\'',
             description: 'API equivalent of Import. Without confirm_overwrite the call is refused when a job with the same name exists.',
             params: [
               { flag: 'confirm_overwrite', desc: 'Required to replace existing jobs.' },
@@ -1619,7 +2190,7 @@
             { type: 'input', label: 'Matchers applied', value: 'PV01: equals' },
           ] },
           cli: {
-            command: "curl -s -H 'Authorization: Bearer $ATOM_API_TOKEN' '$ATOM_API_URL/api/runs/<run_id>'",
+            command: 'curl -s -H "Authorization: Bearer $ATOM_API_TOKEN" "$ATOM_API_URL/api/runs/<run_id>"',
             description: 'API equivalent: results[].mismatch_summary.file_pairs[].profile holds the applied matchers and INFO differences; mismatch_summary.info_difference_total sums them.',
             params: [
               { flag: 'file_pairs[].profile.applied', desc: 'Column -> matcher label.' },

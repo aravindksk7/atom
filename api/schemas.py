@@ -163,6 +163,50 @@ class CustomVariableOut(BaseModel):
     updated_at: datetime
 
 
+class PassRuleDefinitionIn(BaseModel):
+    definition: dict[str, Any]
+
+
+class PassRuleCreate(PassRuleDefinitionIn):
+    name: str = Field(min_length=1, max_length=100)
+    description: str = Field(default="", max_length=2000)
+    enabled: bool = True
+
+    @field_validator("name")
+    @classmethod
+    def _clean_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("enter a name")
+        return value
+
+
+class PassRuleUpdate(BaseModel):
+    """The name is fixed: jobs and finished runs refer to it."""
+    model_config = ConfigDict(extra="forbid")
+
+    description: str | None = Field(default=None, max_length=2000)
+    enabled: bool | None = None
+    definition: dict[str, Any] | None = None
+
+
+class PassRuleTryRequest(PassRuleDefinitionIn):
+    source: dict[str, str | None] = Field(default_factory=dict)
+    target: dict[str, str | None] = Field(default_factory=dict)
+
+
+class PassRuleOut(BaseModel):
+    id: int
+    name: str
+    description: str
+    enabled: bool
+    definition: dict[str, Any]
+    summary: str
+    jobs: list[str]
+    created_at: datetime
+    updated_at: datetime
+
+
 class FrameworkErrorOut(BaseModel):
     error_type: str
     message: str
@@ -204,8 +248,12 @@ ReconStrategy = Literal["in_memory", "streaming", "pushdown", "auto"]
 # interpolated into a SET statement, so nothing else is accepted.
 DUCKDB_MEMORY_LIMIT_PATTERN = r"^(\d+(\.\d+)?\s*(KB|MB|GB|TB|KiB|MiB|GiB|TiB))?$"
 LARGE_TABLE_SETTING_NAMES = (
-    "reconciliation_strategy", "pushdown_buckets", "stream_batch_size", "duckdb_memory_limit",
+    "reconciliation_strategy", "pushdown_buckets", "stream_batch_size", "duckdb_memory_limit", "auto_stream_rows",
 )
+
+
+# An in-memory comparison of query results above this many rows finishes on disk.
+DEFAULT_AUTO_STREAM_ROWS = 1_000_000
 
 
 class RunSettings(BaseModel):
@@ -232,6 +280,8 @@ class RunSettings(BaseModel):
     pushdown_buckets: int = Field(default=16384, ge=1, le=1_000_000)
     stream_batch_size: int = Field(default=100_000, ge=1_000, le=5_000_000)
     duckdb_memory_limit: str = Field(default="", pattern=DUCKDB_MEMORY_LIMIT_PATTERN)
+    # in_memory only: 0 never moves a comparison to disk.
+    auto_stream_rows: int = Field(default=DEFAULT_AUTO_STREAM_ROWS, ge=0)
     exclude_columns: list[str] = Field(default_factory=list)
     key_columns: list[str] = Field(default_factory=list)
     health_check: bool = False
@@ -781,6 +831,7 @@ class MismatchOut(BaseModel):
 
 class MismatchTypeFilter(str, Enum):
     value_diff = "value_diff"
+    rule_violation = "rule_violation"
     missing_in_target = "missing_in_target"
     missing_in_source = "missing_in_source"
 
@@ -887,6 +938,12 @@ class JobDefinition(BaseModel):
     rules: list[DQRule] = Field(default_factory=list)
     depends_on: list[str] = Field(default_factory=list)
     pass_condition: PassCondition | None = None
+    pass_rules: list[str] = Field(default_factory=list, description="Names of the attached pass rules, in order")
+
+    @field_validator("pass_rules")
+    @classmethod
+    def _clean_pass_rules(cls, value: list[str]) -> list[str]:
+        return list(dict.fromkeys(name.strip() for name in value if name.strip()))
 
     @model_validator(mode="after")
     def validate_reconciliation_contract(self) -> "JobDefinition":
@@ -1598,6 +1655,7 @@ class AdvancedCompareOptions(BaseModel):
     pushdown_buckets: int = Field(default=16384, ge=1, le=1_000_000)
     stream_batch_size: int = Field(default=100_000, ge=1_000, le=5_000_000)
     duckdb_memory_limit: str = Field(default="", pattern=DUCKDB_MEMORY_LIMIT_PATTERN)
+    auto_stream_rows: int = Field(default=DEFAULT_AUTO_STREAM_ROWS, ge=0)
 
 
 class BOCompareRequest(BaseModel):

@@ -1,5 +1,5 @@
 <!-- Partial name is historical: this tab's currentView identity is 'jobs', not 'launch'. See features/launch.js. -->
-<template x-if="currentView === 'jobs'"><div x-init="rehydrateBatchProgress(); loadFileServers()">
+<template x-if="currentView === 'jobs'"><div x-init="rehydrateBatchProgress(); loadFileServers(); loadPassRules()">
   <div class="section-header">
     <div>
       <div class="section-title">Job Launcher</div>
@@ -141,6 +141,12 @@
             <option value="streaming">Streaming (DuckDB on disk)</option>
           </select>
         </div>
+        <div x-show="launchSettings.reconciliation_strategy === 'in_memory' && launchSettings.comparison_backend !== 'polars'">
+          <label class="field-label" for="a11y-launch-auto-stream-rows">Compare on Disk Above (rows)</label>
+          <input type="number" min="0" step="100000" x-model.number="launchSettings.auto_stream_rows"
+                 class="field-input" data-testid="launch-auto-stream-rows-input"
+                 title="A query result above this many rows, or too large for the server's memory, is compared on disk with the same result. 0 = always in memory." id="a11y-launch-auto-stream-rows">
+        </div>
         <div x-show="launchSettings.reconciliation_strategy !== 'in_memory'">
           <label class="field-label" for="a11y-launch-stream-batch-size">Stream Batch Rows</label>
           <input type="number" min="1000" max="5000000" step="1000" x-model.number="launchSettings.stream_batch_size"
@@ -149,9 +155,9 @@
         </div>
         <div x-show="launchSettings.reconciliation_strategy !== 'in_memory'">
           <label class="field-label" for="a11y-launch-duckdb-memory-limit">DuckDB Memory Limit</label>
-          <input type="text" x-model.trim="launchSettings.duckdb_memory_limit" placeholder="auto (~27% of RAM)"
+          <input type="text" x-model.trim="launchSettings.duckdb_memory_limit" placeholder="auto (shared by running jobs)"
                  class="field-input font-mono text-sm" data-testid="launch-duckdb-memory-limit-input"
-                 title="Cap on DuckDB's working memory, e.g. 4GB. It spills to disk beyond this. Blank = about 27% of RAM." id="a11y-launch-duckdb-memory-limit">
+                 title="Cap on DuckDB's working memory, e.g. 4GB. It spills to disk beyond this. Blank = a share of the server's memory that all running jobs divide." id="a11y-launch-duckdb-memory-limit">
         </div>
         <div x-show="launchSettings.reconciliation_strategy === 'pushdown' || launchSettings.reconciliation_strategy === 'auto'">
           <label class="field-label" for="a11y-launch-pushdown-buckets">Pushdown Buckets</label>
@@ -967,7 +973,7 @@
                   <button type="button" @click="addProfileMatcher()" class="btn-secondary btn-sm text-xs"
                           data-testid="job-modal-cp-add-matcher">+ Add matcher</button>
                 </div>
-                <p class="text-xs text-muted" x-show="!jobModal.cp_matchers.length">No column-specific matchers.</p>
+                <p class="text-xs text-muted" x-show="!jobModal.cp_matchers?.length">No column-specific matchers.</p>
                 <template x-for="(row, idx) in jobModal.cp_matchers" :key="idx">
                   <div class="flex items-center gap-2 mb-1" data-testid="job-modal-cp-matcher-row">
                     <input x-model="row.column" class="field-input" placeholder="Column name"
@@ -1589,6 +1595,28 @@
         <div>
           <label class="field-label">Tags (comma-separated)</label>
           <input x-model="jobModal.tags_raw" class="field-input" placeholder="daily, finance" id="a11y-launch-data-quality-rules-add-rule-0-not-null-unique-row-count-min-row-count-max-row-count-between-column-mean-between-match-regex-custom-sql-completeness-ratio-distinct-count-between-column-sum-between-column-std-dev-between-column-percentile-column-type-check-column-value-between-cross-column-consistency-pii-mask-check-no-whitespace-referential-check-custom-sql-assert-outlier-zscore-outlier-iqr-outlier-grubbs-distribution-ks-test-distribution-chi-square-distribution-anderson-darling-hypothesis-test-proportion-anomaly-detection-sigma-int-float-date-uuid-lt-lt-gt-gt-inner-outer-normal-uniform-exp-error-warn-no-rules-job-will-skip-dq-checks-dq-rules-only-apply-to-reconciliation-jobs-tags-comma-separated" />
+        </div>
+      </div>
+
+      <div x-show="jobModalTab === 'pass-rules'" class="space-y-3">
+        <p x-show="!jobTakesPassRules(jobModal.job_type)" class="text-sm text-slate-500" data-testid="job-modal-pass-rules-na">Pass rules work only for reconciliation, api_reconciliation and compare jobs.</p>
+        <div x-show="jobTakesPassRules(jobModal.job_type)">
+          <div class="space-y-2" data-testid="job-modal-pass-rules">
+            <p class="text-xs text-slate-500">Tick the rules this job applies. If several rules fit a difference, the one ticked first gets the credit in the results.</p>
+            <p x-show="passRulesLoaded && !passRuleChoices(jobModal.pass_rules).length" class="text-sm text-slate-500">No pass rules yet. Add them under Setup, Pass Rules.</p>
+            <template x-for="rule in passRuleChoices(jobModal.pass_rules)" :key="rule.id">
+              <label class="flex items-start gap-2 text-sm">
+                <input type="checkbox" class="mt-1" :checked="(jobModal.pass_rules || []).includes(rule.name)"
+                       @change="jobModal.pass_rules = withPassRule(jobModal.pass_rules, rule.name, $event.target.checked)"
+                       :data-testid="'job-modal-pass-rule-' + rule.name" />
+                <span>
+                  <span class="font-medium" x-text="rule.name"></span>
+                  <span x-show="!rule.enabled" class="badge" :class="rule.gone ? 'badge-rose' : 'badge-gray'" x-text="rule.gone ? 'Missing' : 'Off'"></span>
+                  <span class="block text-xs text-slate-500" x-text="rule.summary"></span>
+                </span>
+              </label>
+            </template>
+          </div>
         </div>
       </div>
 

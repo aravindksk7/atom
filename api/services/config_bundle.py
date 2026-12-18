@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from etl_framework.config.models import SECRET_FIELDS
@@ -20,12 +21,13 @@ from etl_framework.repository.repository import (
     FileServerProfileRepository,
     JobRepository,
     JobSelectionRepository,
+    PassRuleRepository,
     _FILE_SERVER_SECRET_FIELDS,
 )
 from etl_framework.repository.sequence_repository import ExecutionSequenceRepository
 
 BUNDLE_VERSION = 1
-ENTITY_TYPES = ("file_servers", "configs", "jobs", "sequences", "selections")
+ENTITY_TYPES = ("file_servers", "configs", "pass_rules", "jobs", "sequences", "selections")
 
 
 @dataclass
@@ -156,6 +158,16 @@ def build_bundle(db: Session, selection: dict[str, list[str]]) -> dict:
         if (job := job_repo.get(name)) is not None
     ]
 
+    # A job is refused on import when a rule it names is missing, so the rules
+    # of the exported jobs always go along.
+    attached = [name for job in bundle["jobs"] for name in job.get("pass_rules") or []]
+    rule_repo = PassRuleRepository(db)
+    bundle["pass_rules"] = [
+        {"name": rule.name, "description": rule.description, "enabled": rule.enabled, "definition": rule.definition}
+        for name in dict.fromkeys([*selection.get("pass_rules", []), *attached])
+        if (rule := rule_repo.get_by_name(name)) is not None
+    ]
+
     sequence_repo = ExecutionSequenceRepository(db)
     bundle["sequences"] = [
         entry
@@ -207,9 +219,38 @@ def _apply_configs(db: Session, entries: list[dict]) -> list[BundleItemResult]:
     return out
 
 
+def _apply_pass_rules(db: Session, entries: list[dict]) -> list[BundleItemResult]:
+    from api.schemas import PassRuleCreate
+    from api.services.pass_rule_service import validation_message
+    from etl_framework.reconciliation.pass_rules import PassRuleDefinition
+
+    repo = PassRuleRepository(db)
+    out: list[BundleItemResult] = []
+    for entry in entries:
+        name = str(entry.get("name", "<unknown>"))
+        try:
+            rule = PassRuleCreate.model_validate(entry)
+            if repo.get_by_name(rule.name) is not None:
+                out.append(BundleItemResult("pass_rules", rule.name, "skipped", "already exists"))
+                continue
+            definition = PassRuleDefinition.model_validate(rule.definition)
+            repo.create(
+                name=rule.name, description=rule.description, enabled=rule.enabled,
+                definition=definition.model_dump(mode="json", exclude_none=True),
+            )
+            out.append(BundleItemResult("pass_rules", rule.name, "created"))
+        except ValidationError as exc:
+            out.append(BundleItemResult("pass_rules", name, "error", validation_message(exc)))
+        except Exception as exc:
+            db.rollback()
+            out.append(BundleItemResult("pass_rules", name, "error", str(exc)))
+    return out
+
+
 def _apply_jobs(db: Session, entries: list[dict], *, is_admin: bool = True) -> list[BundleItemResult]:
     from api.routes.jobs import WRITE_CAPABLE_JOB_DENIAL, WRITE_CAPABLE_JOB_TYPES, _job_to_data
     from api.schemas import JobDefinition
+    from api.services.pass_rule_service import unknown_rule_names
 
     repo = JobRepository(db)
     out: list[BundleItemResult] = []
@@ -228,6 +269,12 @@ def _apply_jobs(db: Session, entries: list[dict], *, is_admin: bool = True) -> l
                 definition = JobDefinition(**entry)
             except Exception as exc:
                 out.append(BundleItemResult("jobs", name, "error", str(exc)))
+                continue
+            missing = unknown_rule_names(db, definition.pass_rules)
+            if missing:
+                out.append(BundleItemResult(
+                    "jobs", name, "error", f"referenced pass rule '{missing[0]}' was not found",
+                ))
                 continue
             repo.create(_job_to_data(definition))
             out.append(BundleItemResult("jobs", name, "created"))
@@ -321,6 +368,7 @@ def apply_bundle(db: Session, bundle: dict, *, is_admin: bool = True) -> list[Bu
     results: list[BundleItemResult] = []
     results += _apply_file_servers(db, bundle.get("file_servers") or [])
     results += _apply_configs(db, bundle.get("configs") or [])
+    results += _apply_pass_rules(db, bundle.get("pass_rules") or [])
     results += _apply_jobs(db, bundle.get("jobs") or [], is_admin=is_admin)
     results += _apply_sequences(db, bundle.get("sequences") or [])
     results += _apply_selections(db, bundle.get("selections") or [])

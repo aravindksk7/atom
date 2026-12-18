@@ -7,16 +7,20 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
+import duckdb
 import numpy as np
 import pandas as pd
 
 from etl_framework.exceptions import CompareRowLimitExceeded, SchemaValidationError
 from etl_framework.reconciliation.backends.base import ComparisonBackend
+from etl_framework.reconciliation.backends.pandas_backend import PandasBackend
 from etl_framework.reconciliation.chunker import build_hash_query, hashes_match, load_in_chunks
 from etl_framework.reconciliation.large_table import STRATEGIES, LargeTableReconciler
 from etl_framework.reconciliation.models import MismatchRecord, ReconciliationResult
 from etl_framework.reconciliation.normalizer import TypeNormalizer
+from etl_framework.reconciliation.pass_rules import ActiveRules, current_pass_rules
 from etl_framework.reconciliation.pushdown_sql import engine_dialect
+from etl_framework.reconciliation.read_ahead import ReadAhead, default_batch_rows, default_byte_limit
 from etl_framework.runner.state import TestStatus
 from etl_framework.utils.tracing import span as _span
 
@@ -56,6 +60,8 @@ class ReconciliationEngine:
         stream_batch_size: int = 100_000,
         duckdb_memory_limit: str | None = None,
         spill_dir: str | None = None,
+        pass_rules: ActiveRules | None = None,  # None: the rules active in this context
+        auto_stream_rows: int = 0,              # in_memory only: above this, compare on disk; 0 = never
     ):
         if strategy not in STRATEGIES:
             raise ValueError(f"strategy must be one of {STRATEGIES}, got {strategy!r}")
@@ -87,6 +93,21 @@ class ReconciliationEngine:
         self._stream_batch_size = max(1, int(stream_batch_size))
         self._duckdb_memory_limit = duckdb_memory_limit or None
         self._spill_dir = spill_dir or None
+        self._pass_rules = current_pass_rules() if pass_rules is None else pass_rules
+        self._auto_stream_rows = max(0, int(auto_stream_rows))
+        # Polars and sampling are explicit choices with their own results. Two
+        # sources that are already loaded would only use more memory on disk.
+        self._may_switch = bool(
+            self._auto_stream_rows and key_columns and strategy == "in_memory"
+            and (backend is None or isinstance(backend, PandasBackend))
+            and any(hasattr(e, "iter_query_batches") for e in (source_engine, target_engine))
+        )
+        if self._pass_rules:
+            from etl_framework.reconciliation.rule_backend import rule_backend_for
+
+            self._backend = rule_backend_for(self, self._pass_rules, sample_from=backend)
+            # The pre-check skips the comparison, and with it the rules.
+            self._use_hash_precheck = False
 
     def reconcile(
         self,
@@ -113,6 +134,7 @@ class ReconciliationEngine:
                 result = dataclasses.replace(result, duration_seconds=time.monotonic() - t0)
                 return self._apply_slo(result, max_duration_seconds)
 
+            df_source = df_target = None
             if self._chunk_size > 0:
                 # Hash pre-check: if enabled, run a lightweight hash query first;
                 # if hashes match, return an early PASSED result. The query uses
@@ -152,20 +174,30 @@ class ReconciliationEngine:
                         )
                         return self._apply_slo(early_result, max_duration_seconds)
 
-                df_source = load_in_chunks(
-                    self._source_engine, query, self._key_columns,
-                    self._chunk_size, params, self._normalizer.normalize,
-                )
-                df_target = load_in_chunks(
-                    self._target_engine, target_query, self._key_columns,
-                    self._chunk_size, params, self._normalizer.normalize,
-                )
-            else:
-                df_source = self._normalizer.normalize(
-                    self._source_engine.execute_query(query, params)
-                )
-                df_target = self._normalizer.normalize(
-                    self._target_engine.execute_query(target_query, params)
+            if self._may_switch:
+                with self.read_ahead(self._source_engine, query, params) as source, \
+                        self.read_ahead(self._target_engine, target_query, params) as target:
+                    reason = source.why_large() or target.why_large()
+                    if reason:
+                        try:
+                            result = self.reconcile_on_disk(source, target, query, query_name, params, reason)
+                            result = dataclasses.replace(result, duration_seconds=time.monotonic() - t0)
+                            return self._apply_slo(result, max_duration_seconds)
+                        except duckdb.Error as exc:
+                            logger.warning(
+                                "Reconciliation '%s': comparing on disk failed (%s); reading again to compare in memory.",
+                                query_name, exc,
+                            )
+                    else:
+                        df_source = self._normalizer.normalize(source.frame())
+                        df_target = self._normalizer.normalize(target.frame())
+
+            if df_source is None:
+                df_source, df_target = (
+                    load_in_chunks(
+                        engine, side_query, self._key_columns, self._chunk_size, params, self._normalizer.normalize,
+                    ) if self._chunk_size > 0 else self._normalizer.normalize(engine.execute_query(side_query, params))
+                    for engine, side_query in ((self._source_engine, query), (self._target_engine, target_query))
                 )
 
             total_rows = len(df_source) + len(df_target)
@@ -246,6 +278,30 @@ class ReconciliationEngine:
                 self._attach_segment_values(result.mismatches, df_source_norm, df_target_norm)
             result = dataclasses.replace(result, duration_seconds=time.monotonic() - t0)
             return self._apply_slo(result, max_duration_seconds)
+
+    def read_ahead(self, engine, query: str, params: dict | None) -> ReadAhead:
+        return ReadAhead(
+            engine, query, params, batch_rows=self._chunk_size or default_batch_rows(self._stream_batch_size),
+            max_rows=self._auto_stream_rows, max_bytes=default_byte_limit(),
+        )
+
+    def reconcile_on_disk(
+        self, source: ReadAhead, target: ReadAhead, query: str, query_name: str, params: dict | None,
+        reason: str, *, match_case: bool = False,
+    ) -> ReconciliationResult:
+        """Finish a comparison that turned out large on disk, with the result
+        the in-memory comparison gives. ``match_case`` pairs column names that
+        differ only by case, for a caller that does so in memory too."""
+        t0 = time.monotonic()
+        logger.info("Reconciliation '%s': %s; comparing on disk.", query_name, reason)
+        result = LargeTableReconciler(self, sides=(source, target), match_case=match_case).reconcile(
+            query, query_name, params, datetime.now(timezone.utc),
+        )
+        summary = {
+            **(result.mismatch_summary or {}),
+            "execution": {"strategy": "streaming", "automatic": True, "reason": reason},
+        }
+        return dataclasses.replace(result, mismatch_summary=summary, duration_seconds=time.monotonic() - t0)
 
     # ------------------------------------------------------------------
     # Incremental filtering
@@ -620,6 +676,8 @@ class ReconciliationEngine:
             src_lut = build_lookup(df_source)
             tgt_lut = build_lookup(df_target)
             for m in mismatches:
+                if m.segment_values is not None:  # a key rule: the backend set them
+                    continue
                 key = tuple(m.key_values.get(k) for k in self._key_columns)
                 vals = src_lut.get(key) or tgt_lut.get(key)
                 if vals is not None:
