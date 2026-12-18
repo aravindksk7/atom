@@ -1,5 +1,24 @@
 (function (global) {
   'use strict';
+  // Keys managed directly by the Config modal (always written by
+  // _configDataFromModal, or one of the 5 conditionally omitted keys that
+  // must stay deleted when removed in the UI). Everything else on
+  // cfg.config_data (e.g. aws_*, bo_server_utc_offset_hours) is carried
+  // through untouched so saving an unrelated change never drops it.
+  const CONFIG_EDITOR_OWNED_KEYS = new Set([
+    'db_type', 'db_host', 'db_port', 'db_name', 'db_user', 'db_password', 'db_driver',
+    'db_pool_size', 'db_pool_overflow', 'db_pool_timeout', 'db_pool_recycle', 'db_connect_timeout',
+    'bo_url', 'bo_user', 'bo_password', 'bo_auth_type', 'bo_timeout', 'bo_proxy_url', 'bo_verify_ssl',
+    'ds_url', 'ds_user', 'ds_password', 'ds_repository', 'ds_auth_type', 'ds_cms_system',
+    'ds_timeout', 'ds_proxy_url', 'ds_verify_ssl',
+    'automic_url', 'automic_user', 'automic_password', 'automic_timeout', 'automic_max_retries',
+    'airflow_auth', 'airflow_url', 'airflow_username', 'airflow_password', 'airflow_token',
+    'airflow_api_version', 'mwaa_environment', 'composer_environment',
+    'gcp_auth', 'gcp_project', 'gcp_location', 'gcp_credentials_json',
+    'gcp_impersonate_service_account', 'gcp_storage_endpoint_url',
+    'gcp_bigquery_endpoint_url', 'gcp_max_bytes_billed',
+    'connections', 'api_endpoints', 'variables', 'api_base_host', 'db_sslmode',
+  ]);
   // Config feature slice (Config tab, incl. Security/API tokens and
   // Notifications/webhooks). Merged into the Alpine component via
   // the FEATURE_SLICES reduce in app.js.
@@ -163,6 +182,29 @@
       else if (!conn.db_sslmode) conn.db_sslmode = d.sslmode;
     },
 
+    _cloudModalFields(d = {}) {
+      return {
+        gcpOpen: false,
+        gcp_auth: d.gcp_auth || 'adc',
+        gcp_project: d.gcp_project || '',
+        gcp_location: d.gcp_location || '',
+        gcp_credentials_json: d.gcp_credentials_json || '',
+        gcp_impersonate_service_account: d.gcp_impersonate_service_account || '',
+        gcp_storage_endpoint_url: d.gcp_storage_endpoint_url || '',
+        gcp_bigquery_endpoint_url: d.gcp_bigquery_endpoint_url || '',
+        gcp_max_bytes_billed: d.gcp_max_bytes_billed ?? 10737418240,
+        airflowOpen: false,
+        airflow_auth: d.airflow_auth || '',
+        airflow_url: d.airflow_url || '',
+        airflow_username: d.airflow_username || '',
+        airflow_password: d.airflow_password || '',
+        airflow_token: d.airflow_token || '',
+        airflow_api_version: d.airflow_api_version || '',
+        composer_environment: d.composer_environment || '',
+        mwaa_environment: d.mwaa_environment || '',
+      };
+    },
+
     openNewConfigModal() {
       this.configModal = {
         id: null, name: '', env_name: 'dev',
@@ -176,6 +218,8 @@
         ds_url: '', ds_user: '', ds_password: '', ds_repository: '', ds_auth_type: 'secEnterprise', ds_cms_system: '', ds_timeout: 60,
         ds_proxy_url: '', ds_verify_ssl: true,
         automic_url: '', automic_user: '', automic_password: '',
+        ...this._cloudModalFields(),
+        carried: {},
         connections: [],
         apiEndpoints: [],
         apiBaseHost: '',
@@ -209,6 +253,10 @@
         ds_verify_ssl: d.ds_verify_ssl !== false,
         automic_url: d.automic_url || '', automic_user: d.automic_user || '',
         automic_password: d.automic_password || '',
+        ...this._cloudModalFields(d),
+        carried: Object.fromEntries(
+          Object.entries(d).filter(([k]) => !CONFIG_EDITOR_OWNED_KEYS.has(k))
+        ),
         connections: Object.entries(d.connections || {}).map(([name, entry]) => ({
           name,
           db_type: entry.db_type || '',
@@ -299,6 +347,24 @@
         automic_url: m.automic_url || '', automic_user: m.automic_user || '',
         automic_password: m.automic_password || '',
         automic_timeout: 30, automic_max_retries: 3,
+        airflow_auth: m.airflow_auth || '',
+        airflow_url: m.airflow_url || '',
+        airflow_username: m.airflow_username || '',
+        airflow_password: m.airflow_password || '',
+        airflow_token: m.airflow_token || '',
+        airflow_api_version: m.airflow_api_version || '',
+        mwaa_environment: m.mwaa_environment || '',
+        composer_environment: m.composer_environment || '',
+        gcp_auth: m.gcp_auth || 'adc',
+        gcp_project: m.gcp_project || '',
+        gcp_location: m.gcp_location || '',
+        gcp_credentials_json: m.gcp_credentials_json || '',
+        gcp_impersonate_service_account: m.gcp_impersonate_service_account || '',
+        gcp_storage_endpoint_url: m.gcp_storage_endpoint_url || '',
+        gcp_bigquery_endpoint_url: m.gcp_bigquery_endpoint_url || '',
+        gcp_max_bytes_billed: (m.gcp_max_bytes_billed !== '' && m.gcp_max_bytes_billed !== null && m.gcp_max_bytes_billed !== undefined)
+          ? Number(m.gcp_max_bytes_billed)
+          : 10737418240,
       };
       if (m.connections && m.connections.length > 0) {
         data.connections = Object.fromEntries(
@@ -373,7 +439,7 @@
             })
         );
       }
-      return data;
+      return { ...(m.carried || {}), ...data };
     },
 
     addNamedConnection() {

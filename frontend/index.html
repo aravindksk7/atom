@@ -1172,6 +1172,103 @@
           <div><label  class="field-label" for="a11y-config-automic-user">Automic User</label><input x-model="configModal.automic_user" class="field-input" id="a11y-config-automic-user" /></div>
           <div><label  class="field-label" for="a11y-config-automic-password">Automic Password</label><input x-model="configModal.automic_password" type="password" class="field-input" id="a11y-config-automic-password" /></div>
         </div>
+        <div class="divider"></div>
+        <div data-testid="config-gcp-section">
+          <button type="button" class="card-toggle" data-testid="config-gcp-toggle" @click="configModal.gcpOpen = !configModal.gcpOpen" :aria-expanded="Boolean(configModal.gcpOpen).toString()">
+            <span class="field-label mb-0">GOOGLE CLOUD</span>
+            <span class="text-muted text-sm" x-text="configModal.gcpOpen ? '▲ collapse' : '▼ expand'"></span>
+          </button>
+          <div x-show="configModal.gcpOpen" class="grid-2 mt-3">
+            <div>
+              <label class="field-label" for="a11y-config-gcp-auth">Sign-in</label>
+              <select x-model="configModal.gcp_auth" class="field-input field-select" data-testid="config-gcp-auth" id="a11y-config-gcp-auth">
+                <option value="adc">Application Default Credentials</option>
+                <option value="credentials_json">Pasted credential (JSON)</option>
+                <option value="anonymous">None (emulator only)</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="a11y-config-gcp-project">Project</label>
+              <input x-model="configModal.gcp_project" class="field-input" placeholder="my-gcp-project" data-testid="config-gcp-project" id="a11y-config-gcp-project" />
+            </div>
+            <div>
+              <label class="field-label" for="a11y-config-gcp-location">Location</label>
+              <input x-model="configModal.gcp_location" class="field-input" placeholder="US" data-testid="config-gcp-location" id="a11y-config-gcp-location" />
+            </div>
+            <div x-show="(configModal.gcp_auth || 'adc') !== 'anonymous'">
+              <label class="field-label" for="a11y-config-gcp-impersonate-service-account">Service Account to Impersonate</label>
+              <input x-model="configModal.gcp_impersonate_service_account" class="field-input" placeholder="sa@project.iam.gserviceaccount.com" data-testid="config-gcp-impersonate-service-account" id="a11y-config-gcp-impersonate-service-account" />
+            </div>
+            <div x-show="(configModal.gcp_auth || 'adc') === 'credentials_json'" style="grid-column: 1 / -1">
+              <label class="field-label" for="a11y-config-gcp-credentials-json">Credential JSON</label>
+              <textarea x-model="configModal.gcp_credentials_json" rows="4" class="field-input font-mono text-xs" placeholder='{"type": "service_account", ...}' data-testid="config-gcp-credentials-json" id="a11y-config-gcp-credentials-json"></textarea>
+            </div>
+            <div>
+              <label class="field-label" for="a11y-config-gcp-storage-endpoint-url">Storage Endpoint</label>
+              <input x-model="configModal.gcp_storage_endpoint_url" class="field-input" placeholder="http://localhost:14443" data-testid="config-gcp-storage-endpoint-url" id="a11y-config-gcp-storage-endpoint-url" />
+            </div>
+            <div>
+              <label class="field-label" for="a11y-config-gcp-bigquery-endpoint-url">BigQuery Endpoint</label>
+              <input x-model="configModal.gcp_bigquery_endpoint_url" class="field-input" placeholder="http://localhost:19050" data-testid="config-gcp-bigquery-endpoint-url" id="a11y-config-gcp-bigquery-endpoint-url" />
+            </div>
+            <div>
+              <label class="field-label" for="a11y-config-gcp-max-bytes-billed">Maximum Bytes Billed</label>
+              <input x-model="configModal.gcp_max_bytes_billed" type="number" class="field-input" placeholder="10737418240" data-testid="config-gcp-max-bytes-billed" id="a11y-config-gcp-max-bytes-billed" />
+            </div>
+          </div>
+        </div>
+        <div class="divider"></div>
+        <div data-testid="config-airflow-section">
+          <button type="button" class="card-toggle" data-testid="config-airflow-toggle" @click="configModal.airflowOpen = !configModal.airflowOpen" :aria-expanded="Boolean(configModal.airflowOpen).toString()">
+            <span class="field-label mb-0">AIRFLOW</span>
+            <span class="text-muted text-sm" x-text="configModal.airflowOpen ? '▲ collapse' : '▼ expand'"></span>
+          </button>
+          <div x-show="configModal.airflowOpen" class="grid-2 mt-3">
+            <div>
+              <label class="field-label" for="a11y-config-airflow-auth">Sign-in</label>
+              <select x-model="configModal.airflow_auth" class="field-input field-select" data-testid="config-airflow-auth" id="a11y-config-airflow-auth">
+                <option value="">Auto (from fields)</option>
+                <option value="basic">Basic (Airflow 2 username &amp; password)</option>
+                <option value="bearer">Bearer (API token)</option>
+                <option value="jwt">JWT (Airflow 3 username &amp; password)</option>
+                <option value="google">Google (Cloud Composer)</option>
+                <option value="mwaa">AWS MWAA</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="a11y-config-airflow-api-version">API Version</label>
+              <select x-model="configModal.airflow_api_version" class="field-input field-select" data-testid="config-airflow-api-version" id="a11y-config-airflow-api-version">
+                <option value="">Auto-detect</option>
+                <option value="v1">v1 (Airflow 2)</option>
+                <option value="v2">v2 (Airflow 3)</option>
+              </select>
+            </div>
+            <div x-show="(configModal.airflow_auth || '') !== 'mwaa'">
+              <label class="field-label" for="a11y-config-airflow-url">Airflow URL</label>
+              <input x-model="configModal.airflow_url" class="field-input" placeholder="https://airflow.example.com" data-testid="config-airflow-url" id="a11y-config-airflow-url" />
+            </div>
+            <div x-show="['', 'basic', 'jwt'].includes(configModal.airflow_auth || '')">
+              <label class="field-label" for="a11y-config-airflow-username">Username</label>
+              <input x-model="configModal.airflow_username" class="field-input" data-testid="config-airflow-username" id="a11y-config-airflow-username" />
+            </div>
+            <div x-show="['', 'basic', 'jwt'].includes(configModal.airflow_auth || '')">
+              <label class="field-label" for="a11y-config-airflow-password">Password</label>
+              <input x-model="configModal.airflow_password" type="password" class="field-input" data-testid="config-airflow-password" id="a11y-config-airflow-password" />
+            </div>
+            <div x-show="['', 'bearer'].includes(configModal.airflow_auth || '')">
+              <label class="field-label" for="a11y-config-airflow-token">Token</label>
+              <input x-model="configModal.airflow_token" type="password" class="field-input" data-testid="config-airflow-token" id="a11y-config-airflow-token" />
+            </div>
+            <div x-show="(configModal.airflow_auth || '') === 'google'">
+              <label class="field-label" for="a11y-config-composer-environment">Composer Environment</label>
+              <input x-model="configModal.composer_environment" class="field-input" placeholder="projects/proj/locations/loc/environments/env" data-testid="config-composer-environment" id="a11y-config-composer-environment" />
+            </div>
+            <div x-show="['', 'mwaa'].includes(configModal.airflow_auth || '')">
+              <label class="field-label" for="a11y-config-mwaa-environment">MWAA Environment</label>
+              <input x-model="configModal.mwaa_environment" class="field-input" placeholder="my-mwaa-env" data-testid="config-mwaa-environment" id="a11y-config-mwaa-environment" />
+            </div>
+          </div>
+        </div>
         <template x-if="customVariables.length > 0">
           <div>
             <div class="divider"></div>
