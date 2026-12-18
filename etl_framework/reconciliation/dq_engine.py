@@ -670,3 +670,372 @@ class DQEngine:
                         pass
 
         return violations
+
+    def evaluate_duckdb(
+        self,
+        con,
+        rel: str,
+        rules: list,
+        *,
+        engine=None,
+        names: dict[str, str] | None = None,
+    ) -> list[DQViolation]:
+        """Evaluate DQ rules directly against a DuckDB relation to avoid loading
+        the full source table into pandas memory.
+
+        Preserves strict pandas ``evaluate()`` parity:
+        - ``unique`` counts duplicate NULLs via ``GROUP BY ... HAVING COUNT(*) > 1``
+        - ``column_std_dev_between`` uses ``STDDEV_SAMP`` (ddof=1)
+        - ``column_percentile`` uses ``QUANTILE_CONT`` (linear interpolation)
+        - ``match_regex`` uses anchored RE2 with automatic 1-column Python fallback
+          for Python-only syntax (lookarounds, backreferences)
+        - ``date_range`` falls back to 1-column pandas parsing when non-ISO strings
+          fail DuckDB ``TRY_CAST``
+        - Python/scipy-only rules project only the 1-2 referenced columns
+        """
+        def _q(ident: str) -> str:
+            return '"' + str(ident).replace('"', '""') + '"'
+
+        described = con.execute(f"DESCRIBE {rel}").fetchall()
+        phys_types = {str(row[0]): str(row[1]).upper() for row in described}
+        mapping = names or {}
+        col_phys: dict[str, str] = {}
+        col_types: dict[str, str] = {}
+        for phys, dtype in phys_types.items():
+            col_phys[phys] = phys
+            col_types[phys] = dtype
+        for logical, phys in mapping.items():
+            if phys in phys_types:
+                col_phys[str(logical)] = phys
+                col_types[str(logical)] = phys_types[phys]
+
+        def _has(col_name: str | None) -> bool:
+            return bool(col_name and col_name in col_phys)
+
+        def _c(col_name: str) -> str:
+            return _q(col_phys[col_name])
+
+        def _project_eval(rule, cols: list[str]) -> list[DQViolation]:
+            present = [c for c in dict.fromkeys(cols) if _has(c)]
+            if not present and rule.type not in ("custom_sql_assert",):
+                return []
+            if not present:
+                return self.evaluate(pd.DataFrame(), [rule], engine=engine)
+            select_sql = ", ".join(f"{_c(c)} AS {_q(c)}" for c in present)
+            narrow_df = con.execute(f"SELECT {select_sql} FROM {rel}").df()
+            return self.evaluate(narrow_df, [rule], engine=engine)
+
+        def _null_str(col_name: str) -> str:
+            t = col_types[col_name]
+            if t.startswith(("DOUBLE", "FLOAT", "REAL", "DECIMAL")):
+                return "'nan'"
+            return "'None'"
+
+        violations: list[DQViolation] = []
+        total_rows: int | None = None
+
+        def _row_count() -> int:
+            nonlocal total_rows
+            if total_rows is None:
+                total_rows = int(con.execute(f"SELECT COUNT(*) FROM {rel}").fetchone()[0])
+            return total_rows
+
+        for rule in rules:
+            rtype = rule.type
+            col = rule.column
+            sev = rule.severity
+
+            if rtype == "custom_sql":
+                continue
+
+            if rtype == "custom_sql_assert":
+                violations.extend(self.evaluate(pd.DataFrame(), [rule], engine=engine))
+                continue
+
+            if rtype in (
+                "outlier_zscore", "outlier_iqr", "outlier_grubbs",
+                "distribution_ks_test", "distribution_chi_square",
+                "distribution_anderson_darling", "hypothesis_test_proportion",
+                "anomaly_detection_sigma", "pii_mask_check", "column_type_check",
+                "referential_check",
+            ):
+                if _has(col):
+                    violations.extend(_project_eval(rule, [col]))
+                continue
+
+            if rtype == "cross_column_consistency":
+                col_b = rule.column_b
+                if _has(col) and _has(col_b):
+                    violations.extend(_project_eval(rule, [col, col_b]))
+                continue
+
+            if rtype == "row_count_min":
+                actual = _row_count()
+                if rule.min_value is not None and actual < rule.min_value:
+                    violations.append(DQViolation(
+                        rule_type=rtype, column=None, severity=sev,
+                        message=f"Row count {actual} < min {rule.min_value}",
+                        actual_value=actual,
+                    ))
+            elif rtype == "row_count_max":
+                actual = _row_count()
+                if rule.max_value is not None and actual > rule.max_value:
+                    violations.append(DQViolation(
+                        rule_type=rtype, column=None, severity=sev,
+                        message=f"Row count {actual} > max {rule.max_value}",
+                        actual_value=actual,
+                    ))
+            elif rtype == "row_count_between":
+                actual = _row_count()
+                lo = rule.min_value if rule.min_value is not None else float("-inf")
+                hi = rule.max_value if rule.max_value is not None else float("inf")
+                if not (lo <= actual <= hi):
+                    violations.append(DQViolation(
+                        rule_type=rtype, column=None, severity=sev,
+                        message=f"Row count {actual} not in [{lo}, {hi}]",
+                        actual_value=actual,
+                    ))
+            elif not _has(col):
+                continue
+            elif rtype == "not_null":
+                null_count = int(con.execute(f"SELECT COUNT(*) - COUNT({_c(col)}) FROM {rel}").fetchone()[0])
+                if null_count:
+                    violations.append(DQViolation(
+                        rule_type=rtype, column=col, severity=sev,
+                        message=f"{null_count} null value(s) in '{col}'",
+                        actual_value=null_count,
+                    ))
+            elif rtype == "unique":
+                dup_count = int(con.execute(
+                    f"SELECT COALESCE(SUM(n - 1), 0) FROM "
+                    f"(SELECT COUNT(*) AS n FROM {rel} GROUP BY {_c(col)} HAVING COUNT(*) > 1)"
+                ).fetchone()[0])
+                if dup_count:
+                    violations.append(DQViolation(
+                        rule_type=rtype, column=col, severity=sev,
+                        message=f"{dup_count} duplicate value(s) in '{col}'",
+                        actual_value=dup_count,
+                    ))
+            elif rtype == "completeness_ratio":
+                if rule.min_value is not None:
+                    total = _row_count()
+                    if total > 0:
+                        non_null = int(con.execute(f"SELECT COUNT({_c(col)}) FROM {rel}").fetchone()[0])
+                        ratio = float(non_null) / total
+                        if ratio < rule.min_value:
+                            violations.append(DQViolation(
+                                rule_type=rtype, column=col, severity=sev,
+                                message=f"Completeness of '{col}' ({ratio:.2%}) < min {rule.min_value:.2%}",
+                                actual_value=ratio,
+                            ))
+            elif rtype == "distinct_count_between":
+                actual = int(con.execute(f"SELECT COUNT(DISTINCT {_c(col)}) FROM {rel}").fetchone()[0])
+                lo = rule.min_value if rule.min_value is not None else float("-inf")
+                hi = rule.max_value if rule.max_value is not None else float("inf")
+                if not (lo <= actual <= hi):
+                    violations.append(DQViolation(
+                        rule_type=rtype, column=col, severity=sev,
+                        message=f"Distinct count of '{col}' ({actual}) not in [{lo}, {hi}]",
+                        actual_value=actual,
+                    ))
+            elif rtype == "column_mean_between":
+                val = con.execute(f"SELECT AVG(TRY_CAST({_c(col)} AS DOUBLE)) FROM {rel}").fetchone()[0]
+                actual = float("nan") if val is None else float(val)
+                lo = rule.min_value if rule.min_value is not None else float("-inf")
+                hi = rule.max_value if rule.max_value is not None else float("inf")
+                if not (lo <= actual <= hi):
+                    violations.append(DQViolation(
+                        rule_type=rtype, column=col, severity=sev,
+                        message=f"Mean of '{col}' ({actual:.4g}) not in [{lo}, {hi}]",
+                        actual_value=actual,
+                    ))
+            elif rtype == "column_sum_between":
+                val = con.execute(f"SELECT COALESCE(SUM(TRY_CAST({_c(col)} AS DOUBLE)), 0.0) FROM {rel}").fetchone()[0]
+                actual = float(val)
+                lo = rule.min_value if rule.min_value is not None else float("-inf")
+                hi = rule.max_value if rule.max_value is not None else float("inf")
+                if not (lo <= actual <= hi):
+                    violations.append(DQViolation(
+                        rule_type=rtype, column=col, severity=sev,
+                        message=f"Sum of '{col}' ({actual:.4g}) not in [{lo}, {hi}]",
+                        actual_value=actual,
+                    ))
+            elif rtype == "column_std_dev_between":
+                val = con.execute(f"SELECT STDDEV_SAMP(TRY_CAST({_c(col)} AS DOUBLE)) FROM {rel}").fetchone()[0]
+                actual = float("nan") if val is None else float(val)
+                lo = rule.min_value if rule.min_value is not None else float("-inf")
+                hi = rule.max_value if rule.max_value is not None else float("inf")
+                if not (lo <= actual <= hi):
+                    violations.append(DQViolation(
+                        rule_type=rtype, column=col, severity=sev,
+                        message=f"Std dev of '{col}' ({actual:.4g}) not in [{lo}, {hi}]",
+                        actual_value=actual,
+                    ))
+            elif rtype == "column_percentile":
+                if rule.percentile is not None:
+                    val = con.execute(
+                        f"SELECT QUANTILE_CONT(TRY_CAST({_c(col)} AS DOUBLE), ?) FROM {rel}",
+                        [rule.percentile / 100.0],
+                    ).fetchone()[0]
+                    actual = float("nan") if val is None else float(val)
+                    lo = rule.min_value if rule.min_value is not None else float("-inf")
+                    hi = rule.max_value if rule.max_value is not None else float("inf")
+                    if not (lo <= actual <= hi):
+                        violations.append(DQViolation(
+                            rule_type=rtype, column=col, severity=sev,
+                            message=f"p{rule.percentile} of '{col}' ({actual:.4g}) not in [{lo}, {hi}]",
+                            actual_value=actual,
+                        ))
+            elif rtype == "positive_values":
+                bad = int(con.execute(
+                    f"SELECT COUNT(*) FILTER (WHERE TRY_CAST({_c(col)} AS DOUBLE) IS NULL OR TRY_CAST({_c(col)} AS DOUBLE) <= 0) FROM {rel}"
+                ).fetchone()[0])
+                if bad:
+                    violations.append(DQViolation(
+                        rule_type=rtype, column=col, severity=sev,
+                        message=f"{bad} value(s) in '{col}' are not positive (null, zero, or negative)",
+                        actual_value=bad,
+                    ))
+            elif rtype == "negative_values":
+                bad = int(con.execute(
+                    f"SELECT COUNT(*) FILTER (WHERE TRY_CAST({_c(col)} AS DOUBLE) IS NULL OR TRY_CAST({_c(col)} AS DOUBLE) >= 0) FROM {rel}"
+                ).fetchone()[0])
+                if bad:
+                    violations.append(DQViolation(
+                        rule_type=rtype, column=col, severity=sev,
+                        message=f"{bad} value(s) in '{col}' are not negative (null, zero, or positive)",
+                        actual_value=bad,
+                    ))
+            elif rtype == "column_value_between":
+                lo = rule.min_value if rule.min_value is not None else float("-inf")
+                hi = rule.max_value if rule.max_value is not None else float("inf")
+                bad = int(con.execute(
+                    f"SELECT COUNT(*) FILTER (WHERE TRY_CAST({_c(col)} AS DOUBLE) < ? OR TRY_CAST({_c(col)} AS DOUBLE) > ?) FROM {rel}",
+                    [lo, hi],
+                ).fetchone()[0])
+                if bad:
+                    violations.append(DQViolation(
+                        rule_type=rtype, column=col, severity=sev,
+                        message=f"{bad} value(s) in '{col}' outside [{lo}, {hi}]",
+                        actual_value=bad,
+                    ))
+            elif rtype == "column_max_length":
+                if rule.max_value is not None:
+                    bad = int(con.execute(
+                        f"SELECT COUNT(*) FILTER (WHERE {_c(col)} IS NOT NULL AND LENGTH(CAST({_c(col)} AS VARCHAR)) > ?) FROM {rel}",
+                        [rule.max_value],
+                    ).fetchone()[0])
+                    if bad:
+                        violations.append(DQViolation(
+                            rule_type=rtype, column=col, severity=sev,
+                            message=f"{bad} value(s) in '{col}' exceed max length {rule.max_value}",
+                            actual_value=bad,
+                        ))
+            elif rtype == "column_min_length":
+                if rule.min_value is not None:
+                    bad = int(con.execute(
+                        f"SELECT COUNT(*) FILTER (WHERE {_c(col)} IS NOT NULL AND LENGTH(CAST({_c(col)} AS VARCHAR)) < ?) FROM {rel}",
+                        [rule.min_value],
+                    ).fetchone()[0])
+                    if bad:
+                        violations.append(DQViolation(
+                            rule_type=rtype, column=col, severity=sev,
+                            message=f"{bad} value(s) in '{col}' below min length {rule.min_value}",
+                            actual_value=bad,
+                        ))
+            elif rtype in ("value_in_set", "value_not_in_set"):
+                configured_values = rule.values or ([v.strip() for v in rule.sql.split(",")] if rule.sql else [])
+                if configured_values:
+                    allowed = [str(v) for v in configured_values]
+                    placeholders = ", ".join(["?"] * len(allowed))
+                    str_expr = f"COALESCE(CAST({_c(col)} AS VARCHAR), {_null_str(col)})"
+                    cond = f"{str_expr} NOT IN ({placeholders})" if rtype == "value_in_set" else f"{str_expr} IN ({placeholders})"
+                    bad = int(con.execute(f"SELECT COUNT(*) FILTER (WHERE {cond}) FROM {rel}", allowed).fetchone()[0])
+                    if bad:
+                        msg = (
+                            f"{bad} value(s) in '{col}' not in allowed set"
+                            if rtype == "value_in_set"
+                            else f"{bad} value(s) in '{col}' are in forbidden set"
+                        )
+                        violations.append(DQViolation(
+                            rule_type=rtype, column=col, severity=sev,
+                            message=msg, actual_value=bad,
+                        ))
+            elif rtype == "column_contains":
+                if rule.pattern:
+                    bad = int(con.execute(
+                        f"SELECT COUNT(*) FILTER (WHERE {_c(col)} IS NOT NULL AND NOT CONTAINS(CAST({_c(col)} AS VARCHAR), ?)) FROM {rel}",
+                        [rule.pattern],
+                    ).fetchone()[0])
+                    if bad:
+                        violations.append(DQViolation(
+                            rule_type=rtype, column=col, severity=sev,
+                            message=f"{bad} value(s) in '{col}' do not contain '{rule.pattern}'",
+                            actual_value=bad,
+                        ))
+            elif rtype == "no_whitespace":
+                bad = int(con.execute(
+                    f"SELECT COUNT(*) FILTER (WHERE {_c(col)} IS NOT NULL AND CAST({_c(col)} AS VARCHAR) != TRIM(CAST({_c(col)} AS VARCHAR))) FROM {rel}"
+                ).fetchone()[0])
+                if bad:
+                    violations.append(DQViolation(
+                        rule_type=rtype, column=col, severity=sev,
+                        message=f"{bad} value(s) in '{col}' have leading/trailing whitespace",
+                        actual_value=bad,
+                    ))
+            elif rtype == "match_regex":
+                if rule.pattern:
+                    try:
+                        re.compile(rule.pattern)
+                    except re.error:
+                        continue
+                    str_expr = f"COALESCE(CAST({_c(col)} AS VARCHAR), {_null_str(col)})"
+                    try:
+                        bad = int(con.execute(
+                            f"SELECT COUNT(*) FILTER (WHERE NOT regexp_matches({str_expr}, ?)) FROM {rel}",
+                            [f"^(?:{rule.pattern})"],
+                        ).fetchone()[0])
+                    except Exception:
+                        violations.extend(_project_eval(rule, [col]))
+                        continue
+                    if bad:
+                        violations.append(DQViolation(
+                            rule_type=rtype, column=col, severity=sev,
+                            message=f"{bad} value(s) in '{col}' do not match /{rule.pattern}/",
+                            actual_value=bad,
+                        ))
+            elif rtype == "date_range":
+                is_temporal = col_types[col].startswith(("TIMESTAMP", "DATE"))
+                if not is_temporal:
+                    # Check if any non-null string fails DuckDB TRY_CAST (e.g. MM/DD/YYYY).
+                    unparsed = int(con.execute(
+                        f"SELECT COUNT(*) FILTER (WHERE {_c(col)} IS NOT NULL AND TRY_CAST({_c(col)} AS TIMESTAMP) IS NULL) FROM {rel}"
+                    ).fetchone()[0])
+                    if unparsed:
+                        violations.extend(_project_eval(rule, [col]))
+                        continue
+                min_bound = rule.min_date if rule.min_date is not None else rule.min_value
+                max_bound = rule.max_date if rule.max_date is not None else rule.max_value
+                min_date = pd.to_datetime(min_bound) if min_bound is not None else None
+                max_date = pd.to_datetime(max_bound) if max_bound is not None else None
+                dt_expr = f"TRY_CAST({_c(col)} AS TIMESTAMP)"
+                checks = [f"{dt_expr} IS NULL"]
+                params: list[Any] = []
+                if min_date is not None:
+                    checks.append(f"{dt_expr} < CAST(? AS TIMESTAMP)")
+                    params.append(min_date.isoformat())
+                if max_date is not None:
+                    checks.append(f"{dt_expr} > CAST(? AS TIMESTAMP)")
+                    params.append(max_date.isoformat())
+                total_bad = int(con.execute(
+                    f"SELECT COUNT(*) FILTER (WHERE {' OR '.join(checks)}) FROM {rel}",
+                    params,
+                ).fetchone()[0])
+                if total_bad:
+                    violations.append(DQViolation(
+                        rule_type=rtype, column=col, severity=sev,
+                        message=f"{total_bad} value(s) in '{col}' are outside date range or invalid",
+                        actual_value=total_bad,
+                    ))
+
+        return violations

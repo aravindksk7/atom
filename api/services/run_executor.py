@@ -1030,6 +1030,13 @@ class RunExecutor:
     ) -> ReconciliationResult:
         if segment_columns is None:
             segment_columns = self._resolve_segment_columns(job)
+        staged_dq_violations: list | None = None
+
+        def _eval_staged_dq(con, rel, names):
+            nonlocal staged_dq_violations
+            from etl_framework.reconciliation.dq_engine import DQEngine
+            staged_dq_violations = DQEngine().evaluate_duckdb(con, rel, job.rules, engine=source_engine, names=names)
+
         engine = ReconciliationEngine(
             source_engine=source_engine,
             target_engine=target_engine,
@@ -1049,6 +1056,7 @@ class RunExecutor:
             stream_batch_size=self._settings.stream_batch_size,
             duckdb_memory_limit=self._settings.duckdb_memory_limit or None,
             auto_stream_rows=self._settings.auto_stream_rows,
+            on_source_staged=_eval_staged_dq if job.rules else None,
         )
         result = engine.reconcile(
             query=query,
@@ -1057,7 +1065,11 @@ class RunExecutor:
             max_duration_seconds=self._settings.max_duration_seconds or None,
         )
         if job.rules:
-            result = self._apply_dq_rules(result, job, source_engine)
+            result = self._apply_dq_rules(
+                result, job, source_engine,
+                source_df=engine.last_source_frame,
+                precomputed_violations=staged_dq_violations,
+            )
         if job.pass_condition:
             result = self._apply_pass_condition(result, job, source_engine)
         if segment_columns:
@@ -1069,14 +1081,31 @@ class RunExecutor:
         return result
 
     def _apply_dq_rules(
-        self, result: ReconciliationResult, job: JobDefinition, source_engine
+        self,
+        result: ReconciliationResult,
+        job: JobDefinition,
+        source_engine,
+        *,
+        source_df: pd.DataFrame | None = None,
+        precomputed_violations: list | None = None,
     ) -> ReconciliationResult:
-        from etl_framework.reconciliation.dq_engine import DQEngine, DQViolation
-        try:
-            source_df = source_engine.execute_query(job.query, job.params)
-        except Exception:
-            return result
-        violations = DQEngine().evaluate(source_df, job.rules, engine=source_engine)
+        from etl_framework.reconciliation.dq_engine import DQEngine
+
+        if precomputed_violations is not None:
+            violations = precomputed_violations
+        elif source_df is not None:
+            violations = DQEngine().evaluate(source_df, job.rules, engine=source_engine)
+        elif (
+            self._settings.reconciliation_strategy != "in_memory"
+            or ((result.mismatch_summary or {}).get("execution") or {}).get("automatic")
+        ):
+            violations = self._evaluate_dq_on_disk(job, source_engine)
+        else:
+            try:
+                loaded_df = source_engine.execute_query(job.query, job.params)
+            except Exception:
+                return result
+            violations = DQEngine().evaluate(loaded_df, job.rules, engine=source_engine)
         if not violations:
             return result
         extra: list[MismatchRecord] = []
@@ -1100,6 +1129,81 @@ class RunExecutor:
             status=new_status,
             mismatch_summary=self._append_extra_to_mismatch_summary(result, extra),
         )
+
+    def _evaluate_dq_on_disk(self, job: JobDefinition, source_engine) -> list:
+        """Stage source rows into a temporary on-disk DuckDB relation and evaluate
+        DQ rules without loading the full table into pandas memory."""
+        import shutil
+        import tempfile
+        import duckdb
+        from etl_framework.reconciliation.backends.duckdb_backend import HUGE_INTEGERS, physical_names, register_frame
+        from etl_framework.reconciliation.compare_memory import run_with_memory, set_limits, spill_root, total_memory, SMALLEST_UNIT, processors_available
+        from etl_framework.reconciliation.dq_engine import DQEngine
+        from etl_framework.reconciliation.rule_backend import _for_duckdb
+
+        iter_batches = getattr(source_engine, "iter_query_batches", None)
+        if iter_batches is None:
+            try:
+                frame = source_engine.execute_query(job.query, job.params)
+            except Exception:
+                return []
+            return DQEngine().evaluate(frame, job.rules, engine=source_engine)
+
+        workdir = tempfile.mkdtemp(prefix="atom-dq-", dir=spill_root())
+        con = duckdb.connect(os.path.join(workdir, "dq.duckdb"))
+        try:
+            spill = os.path.join(workdir, "spill").replace("\\", "/")
+            con.execute("SET TimeZone = 'UTC'")
+            con.execute(f"SET temp_directory = '{spill}'")
+            con.execute("SET preserve_insertion_order = false")
+            set_limits(con, max(SMALLEST_UNIT, total_memory() // 2), min(4, processors_available()))
+            files: list[str] = []
+            names: dict[str, str] = {}
+            written: set[str] = set()
+            all_cols: list[str] = []
+            try:
+                for batch in iter_batches(job.query, job.params, batch_size=self._settings.stream_batch_size):
+                    if not all_cols:
+                        all_cols = [str(c) for c in batch.columns]
+                        names = physical_names(all_cols)
+                    if files and batch.empty:
+                        continue
+                    blank = [c for c in batch.columns if batch[c].isna().all()]
+                    if len(blank) < len(batch.columns):
+                        batch = batch.drop(columns=blank)
+                    register_frame(con, "atom_dq_batch", _for_duckdb(batch).rename(columns=names))
+                    try:
+                        path = os.path.join(workdir, f"dq_{len(files):06d}.parquet").replace("\\", "/")
+                        described = con.execute("DESCRIBE atom_dq_batch").fetchall()
+                        cells = [
+                            f'CAST("{name}" AS VARCHAR) AS "{name}"' if kind in HUGE_INTEGERS else f'"{name}"'
+                            for name, kind, *_ in described
+                        ]
+                        con.execute(f"COPY (SELECT {', '.join(cells)} FROM atom_dq_batch) TO '{path}' (FORMAT parquet)")
+                        files.append(path)
+                    finally:
+                        con.unregister("atom_dq_batch")
+                    written.update(str(c) for c in batch.columns)
+            except Exception:
+                return []
+            if not files:
+                return []
+            never = [c for c in all_cols if c not in written]
+            if never:
+                path = os.path.join(workdir, f"dq_{len(files):06d}.parquet").replace("\\", "/")
+                nulls = ", ".join(f'CAST(NULL AS VARCHAR) AS "{names[c]}"' for c in never)
+                con.execute(f"COPY (SELECT {nulls} WHERE FALSE) TO '{path}' (FORMAT parquet)")
+                files.append(path)
+            files_sql = ", ".join(f"'{f}'" for f in files)
+            con.execute(f"CREATE OR REPLACE VIEW atom_dq_src AS SELECT * FROM read_parquet([{files_sql}], union_by_name = true)")
+            return run_with_memory(
+                con,
+                lambda: DQEngine().evaluate_duckdb(con, "atom_dq_src", job.rules, engine=source_engine, names=names),
+                self._settings.duckdb_memory_limit or None,
+            )
+        finally:
+            con.close()
+            shutil.rmtree(workdir, ignore_errors=True)
 
     def _apply_pass_condition(
         self, result: ReconciliationResult, job: JobDefinition, source_engine

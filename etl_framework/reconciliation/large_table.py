@@ -117,10 +117,18 @@ class LargeTableReconciler:
     text never equals a number, column names match exactly (unless
     ``match_case``) and ``max_compare_rows`` applies."""
 
-    def __init__(self, engine: "ReconciliationEngine", *, sides: tuple | None = None, match_case: bool = True) -> None:
+    def __init__(
+        self,
+        engine: "ReconciliationEngine",
+        *,
+        sides: tuple | None = None,
+        match_case: bool = True,
+        on_source_staged=None,
+    ) -> None:
         self._e = engine
         self._sides = sides
         self._match_case = match_case
+        self._on_source_staged = on_source_staged
         self._params: dict | None = None
         self._names: dict[str, str] = {}  # compared column -> its name in the views
 
@@ -186,6 +194,8 @@ class LargeTableReconciler:
             raise CompareRowLimitExceeded(query_name, loaded, self._e._max_compare_rows)
         schema_diff, common = self._schema(src, tgt, query_name)
         self._create_views(con, src, tgt, common)
+        if self._on_source_staged is not None:
+            self._query(con, lambda: self._on_source_staged(con, SRC_REL, self._names))
         result, src_count, tgt_count = self._query(con, lambda: (
             self._compare(con, src, tgt, common), self._count(con, SRC_REL), self._count(con, TGT_REL),
         ))

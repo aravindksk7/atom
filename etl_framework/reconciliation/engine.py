@@ -63,6 +63,7 @@ class ReconciliationEngine:
         spill_dir: str | None = None,
         pass_rules: ActiveRules | None = None,  # None: the rules active in this context
         auto_stream_rows: int = 0,              # in_memory only: above this, compare on disk; 0 = never
+        on_source_staged=None,                  # optional callback(con, rel, names) for streaming DQ
     ):
         if strategy not in STRATEGIES:
             raise ValueError(f"strategy must be one of {STRATEGIES}, got {strategy!r}")
@@ -96,6 +97,8 @@ class ReconciliationEngine:
         self._spill_dir = spill_dir or None
         self._pass_rules = current_pass_rules() if pass_rules is None else pass_rules
         self._auto_stream_rows = max(0, int(auto_stream_rows))
+        self._on_source_staged = on_source_staged
+        self.last_source_frame: pd.DataFrame | None = None
         # Polars and sampling are explicit choices with their own results. Two
         # sources that are already loaded would only use more memory on disk.
         self._may_switch = bool(
@@ -129,7 +132,7 @@ class ReconciliationEngine:
                 # Large-table path: rows go to an on-disk DuckDB database instead
                 # of pandas, so max_compare_rows and the pluggable backend do not
                 # apply.
-                result = LargeTableReconciler(self).reconcile(
+                result = LargeTableReconciler(self, on_source_staged=self._on_source_staged).reconcile(
                     query, query_name, params, executed_at, target_query=target_query,
                 )
                 result = dataclasses.replace(result, duration_seconds=time.monotonic() - t0)
@@ -201,6 +204,7 @@ class ReconciliationEngine:
                     for engine, side_query in ((self._source_engine, query), (self._target_engine, target_query))
                 )
 
+            self.last_source_frame = df_source
             total_rows = len(df_source) + len(df_target)
             if self._max_compare_rows and total_rows > self._max_compare_rows:
                 raise CompareRowLimitExceeded(query_name, total_rows, self._max_compare_rows)
@@ -295,7 +299,9 @@ class ReconciliationEngine:
         differ only by case, for a caller that does so in memory too."""
         t0 = time.monotonic()
         logger.info("Reconciliation '%s': %s; comparing on disk.", query_name, reason)
-        result = LargeTableReconciler(self, sides=(source, target), match_case=match_case).reconcile(
+        result = LargeTableReconciler(
+            self, sides=(source, target), match_case=match_case, on_source_staged=self._on_source_staged,
+        ).reconcile(
             query, query_name, params, datetime.now(timezone.utc),
         )
         summary = {
