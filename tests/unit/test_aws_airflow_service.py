@@ -244,10 +244,31 @@ def test_airflow_runtime_mwaa_client_resolves_web_login_token(config_repo, monke
             assert service == "mwaa"
             return FakeMWAA()
 
+    login_calls = []
+
+    class FakeHttpResponse:
+        status_code = 200
+        cookies = {"_token": "exchanged-bearer-token"}
+
+        def raise_for_status(self):
+            pass
+
+    class FakeHttpSession:
+        def post(self, url, **kwargs):
+            login_calls.append((url, kwargs))
+            return FakeHttpResponse()
+
     monkeypatch.setattr("api.services.aws_airflow_runtime.AWSSession", FakeSession)
+    monkeypatch.setattr("requests.Session", FakeHttpSession)
     client = AwsAirflowRuntime(config_repo).client(cfg.id)
     assert client.base_url == "https://host.example.com"
-    assert client.token == "jwt-token"
+    assert login_calls == [
+        (
+            "https://host.example.com/pluginsv2/aws_mwaa/login",
+            {"data": {"token": "jwt-token"}, "allow_redirects": False, "timeout": 30.0},
+        )
+    ]
+    assert client._get_headers()["Authorization"] == "Bearer exchanged-bearer-token"
     assert client.username is None
     assert client.password is None
 
