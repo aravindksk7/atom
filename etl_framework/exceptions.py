@@ -179,3 +179,11 @@ class FileFormatValidationError(AWSError):
         super().__init__(
             f"File s3://{bucket}/{key} is not valid {fmt}: {original_error}"
         )
+
+
+class GCPError(ETLFrameworkError):
+    """Base for all Google Cloud-related framework errors."""
+
+
+class GCPCredentialError(GCPError):
+    """Raised when Google Cloud credentials are invalid, unsafe, or unavailable."""
