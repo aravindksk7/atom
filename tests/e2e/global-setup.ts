@@ -30,6 +30,7 @@ export default async function globalSetup(_config: FullConfig) {
     seedOracle();
     seedS3();
     seedGlueAthena();
+    seedGcs();
     waitForAirflow();
   }
 }
@@ -178,6 +179,60 @@ print("seeded")
     throw new Error(`Glue/Athena seed failed:\n${result.stdout}\n${result.stderr}`);
   }
   console.log('[global-setup] Glue/Athena seeded:', result.stdout.trim());
+}
+
+function seedGcs() {
+  // Objects for the Cloud Storage (fake-gcs) e2e specs. Always pass
+  // api_endpoint + AnonymousCredentials() explicitly rather than setting
+  // STORAGE_EMULATOR_HOST so global env never leaks into unrelated tests.
+  const fixturesDir = path.join(REPO_ROOT, 'tests', 'e2e', 'fixtures', 'data', 'multi_source').replace(/\\/g, '/');
+  const script = `
+import time
+from pathlib import Path
+from google.auth.credentials import AnonymousCredentials
+from google.cloud import storage
+
+client = storage.Client(
+    project="atom-test",
+    credentials=AnonymousCredentials(),
+    client_options={"api_endpoint": "http://127.0.0.1:14443"},
+)
+
+for attempt in range(30):
+    try:
+        list(client.list_buckets())
+        break
+    except Exception:
+        time.sleep(1)
+else:
+    raise RuntimeError("fake-gcs did not become ready within 30s")
+
+bucket_name = "atom-e2e-gcs"
+existing = {b.name for b in client.list_buckets()}
+if bucket_name not in existing:
+    bucket = client.create_bucket(bucket_name)
+else:
+    bucket = client.bucket(bucket_name)
+
+fixtures_dir = Path(${JSON.stringify(fixturesDir)})
+for f in sorted(fixtures_dir.glob("*.csv")):
+    bucket.blob(f"source/{f.name}").upload_from_filename(str(f), content_type="text/csv")
+
+bucket.blob("raw/orders/order_date=2026-09-15/part-0.csv").upload_from_string(
+    "id,sku,amount,order_date\\n1,A100,25.50,2026-09-15\\n2,B200,50.00,2026-09-15\\n",
+    content_type="text/csv",
+)
+bucket.blob("raw/orders/order_date=2026-09-16/part-0.csv").upload_from_string(
+    "id,sku,amount,order_date\\n3,C300,75.00,2026-09-16\\n",
+    content_type="text/csv",
+)
+print("seeded")
+`;
+  const result = spawnSync('python', ['-c', script], { encoding: 'utf-8' });
+  if (result.status !== 0) {
+    throw new Error(`GCS seed failed:\n${result.stdout}\n${result.stderr}`);
+  }
+  console.log('[global-setup] GCS (fake-gcs) seeded:', result.stdout.trim());
 }
 
 function waitForAirflow() {

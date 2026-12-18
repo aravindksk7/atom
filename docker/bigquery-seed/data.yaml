@@ -1,0 +1,28 @@
+projects:
+  - id: atom-test
+    datasets:
+      - id: e2e_raw
+        tables:
+          - id: orders
+            columns:
+              - name: id
+                type: INT64
+              - name: sku
+                type: STRING
+              - name: amount
+                type: FLOAT64
+              - name: order_date
+                type: STRING
+            data:
+              - id: 1
+                sku: "A100"
+                amount: 25.5
+                order_date: "2026-09-15"
+              - id: 2
+                sku: "B200"
+                amount: 50.0
+                order_date: "2026-09-15"
+              - id: 3
+                sku: "C300"
+                amount: 75.0
+                order_date: "2026-09-16"

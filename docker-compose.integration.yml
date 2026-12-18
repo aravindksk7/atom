@@ -280,3 +280,30 @@ services:
       timeout: 3s
       retries: 30
 
+  fake-gcs:
+    # Local Cloud Storage emulator. -external-url must match the host-mapped
+    # address so resumable upload Location headers resolve from the host.
+    image: fsouza/fake-gcs-server:1.56.1
+    container_name: atom-fake-gcs-integration
+    command:
+      - -scheme
+      - http
+      - -port
+      - "4443"
+      - -external-url
+      - http://127.0.0.1:14443
+    ports:
+      - "127.0.0.1:14443:4443"
+
+  bigquery:
+    # Local BigQuery emulator seeded with e2e_raw.orders (matching seedGlueAthena).
+    image: ghcr.io/goccy/bigquery-emulator:0.8.1
+    container_name: atom-bigquery-integration
+    command:
+      - --project=atom-test
+      - --data-from-yaml=/seed/data.yaml
+    volumes:
+      - ./docker/bigquery-seed/data.yaml:/seed/data.yaml:ro
+    ports:
+      - "127.0.0.1:19050:9050"
+
