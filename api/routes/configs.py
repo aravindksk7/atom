@@ -29,27 +29,26 @@ _SENSITIVE_KEYS = SECRET_FIELDS
 _MASK = "********"
 
 
+def _mask_entry(entry: dict) -> dict:
+    return {
+        k: (_MASK if k in _SENSITIVE_KEYS and v not in (None, "") else v)
+        for k, v in entry.items()
+    }
+
+
 def _mask(data: dict) -> dict:
     """Replace sensitive credential values with a fixed mask before returning to callers."""
-    result = {
-        k: (_MASK if k in _SENSITIVE_KEYS and v is not None else v)
-        for k, v in data.items()
-        if k not in ("connections", "api_endpoints")
-    }
+    result = _mask_entry({
+        k: v for k, v in data.items() if k not in ("connections", "api_endpoints")
+    })
     if "connections" in data and isinstance(data["connections"], dict):
         result["connections"] = {
-            conn_name: {
-                k: (_MASK if k in _SENSITIVE_KEYS and v is not None else v)
-                for k, v in entry.items()
-            }
+            conn_name: _mask_entry(entry)
             for conn_name, entry in data["connections"].items()
         }
     if "api_endpoints" in data and isinstance(data["api_endpoints"], dict):
         result["api_endpoints"] = {
-            ep_name: {
-                k: (_MASK if k in _SENSITIVE_KEYS and v is not None else v)
-                for k, v in entry.items()
-            }
+            ep_name: _mask_entry(entry)
             for ep_name, entry in data["api_endpoints"].items()
         }
     return result

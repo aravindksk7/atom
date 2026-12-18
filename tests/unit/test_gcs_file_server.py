@@ -185,6 +185,10 @@ def test_config_bundle_blanks_gcp_credentials_json(encryption_key):
     ({"kind": "gcs", "auth_method": "gcp_json", "gcp_credentials_json": "   "}, "gcp_credentials_json"),
     ({"kind": "gcs", "auth_method": "password"}, "auth_method"),
     ({"kind": "gcs", "auth_method": "gcp_adc", "endpoint_url": "ftp://bad"}, "endpoint_url"),
+    ({"kind": "gcs", "auth_method": "gcp_adc", "endpoint_url": "http://127.0.0.1:14443"}, "endpoint_url"),
+    ({"kind": "gcs", "auth_method": "gcp_adc", "endpoint_url": "https://evil.example"}, "endpoint_url"),
+    ({"kind": "gcs", "auth_method": "gcp_json", "gcp_credentials_json": "********", "endpoint_url": "http://127.0.0.1:14443"}, "endpoint_url"),
+    ({"kind": "gcs", "auth_method": "gcp_json", "gcp_credentials_json": "********", "endpoint_url": "https://user@storage.googleapis.com"}, "endpoint_url"),
 ])
 def test_gcs_profile_validation_rejects_invalid_combinations(client, payload, expected_fragment):
     errs = file_server_profile_errors(payload)
@@ -197,11 +201,42 @@ def test_gcs_profile_validation_rejects_invalid_combinations(client, payload, ex
 def test_gcs_profile_validation_accepts_valid_profiles(client):
     assert file_server_profile_errors({"kind": "gcs", "auth_method": "gcp_adc"}) == []
     assert file_server_profile_errors({
+        "kind": "gcs",
+        "auth_method": "gcp_adc",
+        "endpoint_url": "https://storage.googleapis.com",
+    }) == []
+    assert file_server_profile_errors({
         "kind": "gcs", "auth_method": "gcp_json", "gcp_credentials_json": "********",
     }) == []
     assert file_server_profile_errors({
         "kind": "gcs", "auth_method": "anonymous", "endpoint_url": "http://127.0.0.1:14443",
     }) == []
+
+
+def test_build_gcs_client_rejects_non_google_endpoint_for_oauth_profiles(monkeypatch):
+    from api.services.multi_file_remote import build_gcs_client
+    from etl_framework.exceptions import GCPCredentialError
+    from etl_framework.reconciliation.file_mapping import FileSourceSpec
+
+    monkeypatch.setattr(
+        "etl_framework.gcp.credentials.build_credentials",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("build_credentials must not run")),
+    )
+    monkeypatch.setattr(
+        "etl_framework.gcp.storage.GcsClient",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("GcsClient must not be built")),
+    )
+
+    for auth_method in ("gcp_adc", "gcp_json"):
+        profile = SimpleNamespace(
+            auth_method=auth_method,
+            endpoint_url="http://127.0.0.1:14443",
+            gcp_project="proj-1",
+            gcp_credentials_json=_FAKE_SA_JSON if auth_method == "gcp_json" else "",
+            gcp_impersonate_service_account="",
+        )
+        with pytest.raises(GCPCredentialError, match=r"googleapis\.com"):
+            build_gcs_client(profile, FileSourceSpec(kind="gcs", root="gs://b", pattern="*.csv"))
 
 
 def test_test_connection_gcs_never_calls_build_s3_client_and_handles_403_bucket_listing(client, monkeypatch):

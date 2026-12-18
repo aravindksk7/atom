@@ -39,9 +39,22 @@ def test_read_only_sql_rejects_statements_hidden_near_literals_and_comments(sql)
     "SELECT * FROM t WHERE p LIKE 'C:\\%'",
     "SELECT 1 -- trailing comment",
     "SELECT 1 /* c */ FROM t;",
+    "SELECT * FROM `my-proj.update.orders`",
+    "SELECT `delete`, `create` FROM `proj-1.ds.tbl--name`",
+    "SELECT `my\\`col` FROM `proj.ds.tbl`",
 ])
 def test_read_only_sql_accepts_literals_and_comments(sql):
     assert is_read_only_sql(sql)
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT * FROM `unclosed",
+    "SELECT `a\\` ; DROP TABLE t",
+    "DELETE FROM `proj.ds.tbl`",
+    "SELECT `a` FROM `b` ; DELETE FROM `c`",
+])
+def test_read_only_sql_rejects_unclosed_backticks_and_mutations(sql):
+    assert not is_read_only_sql(sql)
 
 
 def test_reject_mutating_sql_returns_clean_query():

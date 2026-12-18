@@ -12,7 +12,11 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from etl_framework.config.models import EnvironmentConfig, SECRET_FIELDS
 from etl_framework.exceptions import ETLFrameworkError, GCPCredentialError, GCPError
 from etl_framework.gcp.config import GcpConfig, gcp_config_from_env
-from etl_framework.gcp.credentials import CLOUD_PLATFORM_SCOPE, build_credentials
+from etl_framework.gcp.credentials import (
+    CLOUD_PLATFORM_SCOPE,
+    build_credentials,
+    validate_gcp_endpoint_url,
+)
 
 
 @pytest.fixture(scope="module")
@@ -196,6 +200,111 @@ def test_anonymous_with_endpoint_returns_anonymous_credentials():
 
     creds = build_credentials(GcpConfig(auth="anonymous"), endpoint_url="http://localhost:14443")
     assert isinstance(creds, AnonymousCredentials)
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "ftp://storage.googleapis.com",
+        "http://user:pass@localhost:14443",
+        "http://user@localhost:14443",
+        "http://:14443",
+    ],
+)
+def test_gcp_config_rejects_invalid_or_credentialed_endpoint_urls(bad_url: str):
+    with pytest.raises(ValueError):
+        GcpConfig(auth="anonymous", storage_endpoint_url=bad_url)
+    with pytest.raises(ValueError):
+        GcpConfig(auth="anonymous", bigquery_endpoint_url=bad_url)
+
+
+@pytest.mark.parametrize(
+    "auth,bad_url",
+    [
+        ("adc", "http://127.0.0.1:14443"),
+        ("adc", "https://evil.example"),
+        ("adc", "https://googleapis.com"),
+        ("adc", "https://storage.googleapis.com:8443"),
+        ("adc", "http://storage.googleapis.com"),
+        ("adc", "https://user@storage.googleapis.com"),
+        ("credentials_json", "http://127.0.0.1:19050"),
+        ("credentials_json", "https://googleapis.com.evil.example"),
+        ("gcp_adc", "http://127.0.0.1:14443"),
+        ("gcp_json", "https://evil.example"),
+    ],
+)
+def test_validate_gcp_endpoint_url_rejects_non_google_or_insecure_for_oauth(auth: str, bad_url: str):
+    with pytest.raises(GCPCredentialError, match=r"googleapis\.com"):
+        validate_gcp_endpoint_url(bad_url, auth)
+
+
+@pytest.mark.parametrize(
+    "auth,good_url",
+    [
+        ("adc", ""),
+        ("adc", "https://storage.googleapis.com"),
+        ("adc", "https://eu-storage.googleapis.com"),
+        ("credentials_json", "https://bigquery.googleapis.com:443"),
+        ("gcp_adc", "https://storage.googleapis.com"),
+        ("gcp_json", "https://storage.googleapis.com"),
+        ("anonymous", "http://127.0.0.1:14443"),
+        ("anonymous", "https://localhost:14443"),
+    ],
+)
+def test_validate_gcp_endpoint_url_accepts_valid_endpoints(auth: str, good_url: str):
+    assert validate_gcp_endpoint_url(good_url, auth) == good_url
+
+
+def test_build_credentials_rejects_non_google_endpoint_without_loading_adc(
+    monkeypatch: pytest.MonkeyPatch, service_account_info: dict[str, Any]
+):
+    import google.auth
+
+    monkeypatch.setattr(
+        google.auth,
+        "default",
+        lambda **kwargs: (_ for _ in ()).throw(AssertionError("ADC must not be loaded")),
+    )
+
+    with pytest.raises(GCPCredentialError, match=r"googleapis\.com"):
+        build_credentials(GcpConfig(auth="adc"), endpoint_url="http://127.0.0.1:14443")
+
+    with pytest.raises(GCPCredentialError, match=r"googleapis\.com"):
+        build_credentials(GcpConfig(auth="adc", storage_endpoint_url="https://evil.example"))
+
+    with pytest.raises(GCPCredentialError, match=r"googleapis\.com"):
+        build_credentials(
+            GcpConfig(
+                auth="credentials_json",
+                credentials_json=json.dumps(service_account_info),
+                bigquery_endpoint_url="http://127.0.0.1:19050",
+            )
+        )
+
+
+def test_build_credentials_allows_googleapis_endpoint_with_oauth(
+    monkeypatch: pytest.MonkeyPatch, service_account_info: dict[str, Any]
+):
+    import google.auth
+    from google.auth.credentials import AnonymousCredentials
+
+    sentinel = AnonymousCredentials()
+    monkeypatch.setattr(google.auth, "default", lambda **kwargs: (sentinel, "proj"))
+
+    assert build_credentials(
+        GcpConfig(auth="adc", storage_endpoint_url="https://storage.googleapis.com"),
+        endpoint_url="https://storage.googleapis.com",
+    ) is sentinel
+
+    creds = build_credentials(
+        GcpConfig(
+            auth="credentials_json",
+            credentials_json=json.dumps(service_account_info),
+            bigquery_endpoint_url="https://bigquery.googleapis.com",
+        ),
+        endpoint_url="https://bigquery.googleapis.com",
+    )
+    assert creds.service_account_email == "atom-sa@demo-project.iam.gserviceaccount.com"
 
 
 @pytest.mark.parametrize(

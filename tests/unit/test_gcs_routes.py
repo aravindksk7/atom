@@ -178,3 +178,29 @@ def test_gcp_runtime_and_service_missing_config(db_and_client):
         with pytest.raises(HTTPException) as svc_err:
             svc.metadata(999, "b", "k")
         assert svc_err.value.status_code == 404
+
+
+def test_gcp_runtime_storage_client_rejects_non_google_endpoint_with_oauth(db_and_client, monkeypatch):
+    from etl_framework.exceptions import GCPCredentialError
+
+    SessionLocal, _ = db_and_client
+    monkeypatch.setattr(
+        "etl_framework.gcp.storage.GcsClient",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("GcsClient must not be instantiated")),
+    )
+    with SessionLocal() as db:
+        repo = ConfigRepository(db)
+        rec = repo.create(
+            "bad-gcs-endpoint",
+            "qa",
+            {
+                "db_host": "h",
+                "db_password": "p",
+                "gcp_auth": "adc",
+                "gcp_project": "atom-test",
+                "gcp_storage_endpoint_url": "http://127.0.0.1:14443",
+            },
+        )
+        runtime = GcpRuntime(repo)
+        with pytest.raises(GCPCredentialError, match=r"googleapis\.com"):
+            runtime.storage_client(rec.id)

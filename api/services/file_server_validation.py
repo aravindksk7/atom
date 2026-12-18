@@ -22,6 +22,9 @@ def insecure_http_allowed() -> bool:
 
 
 def _gcs_profile_errors(data: dict[str, Any]) -> list[str]:
+    from etl_framework.exceptions import GCPCredentialError
+    from etl_framework.gcp.credentials import validate_gcp_endpoint_url
+
     errors: list[str] = []
     auth_method = data.get("auth_method") or "gcp_adc"
     if auth_method not in ("gcp_adc", "gcp_json", "anonymous"):
@@ -29,8 +32,18 @@ def _gcs_profile_errors(data: dict[str, Any]) -> list[str]:
     endpoint_url = (data.get("endpoint_url") or "").strip()
     if endpoint_url:
         parts = urlsplit(endpoint_url)
-        if parts.scheme not in ("http", "https") or not parts.netloc:
-            errors.append("gcs endpoint_url must be an http:// or https:// URL")
+        if (
+            parts.scheme not in ("http", "https")
+            or not parts.hostname
+            or parts.username is not None
+            or parts.password is not None
+        ):
+            errors.append("gcs endpoint_url must be an http:// or https:// URL without embedded credentials")
+        elif auth_method in ("gcp_adc", "gcp_json", "anonymous"):
+            try:
+                validate_gcp_endpoint_url(endpoint_url, auth_method)
+            except GCPCredentialError as exc:
+                errors.append(f"gcs endpoint_url rejected: {exc}")
     if auth_method == "anonymous":
         if not endpoint_url:
             errors.append("gcs anonymous auth requires endpoint_url")

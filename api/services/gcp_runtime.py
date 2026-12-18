@@ -6,7 +6,7 @@ from fastapi import HTTPException
 
 from etl_framework.config.models import EnvironmentConfig
 from etl_framework.gcp.config import GcpConfig, gcp_config_from_env
-from etl_framework.gcp.credentials import build_credentials
+from etl_framework.gcp.credentials import build_credentials, validate_gcp_endpoint_url
 from etl_framework.gcp.storage import GcsClient
 from etl_framework.repository.repository import ConfigRepository
 
@@ -41,6 +41,7 @@ class GcpRuntime:
 
     def storage_client(self, ref: int | str) -> GcsClient:
         cfg = self.config(ref)
+        validate_gcp_endpoint_url(cfg.storage_endpoint_url, cfg.auth)
         creds = build_credentials(cfg, endpoint_url=cfg.storage_endpoint_url)
         return GcsClient(creds, project=cfg.project, endpoint_url=cfg.storage_endpoint_url)
 
@@ -48,6 +49,7 @@ class GcpRuntime:
         from google.cloud import bigquery
 
         cfg = self.config(ref)
+        validate_gcp_endpoint_url(cfg.bigquery_endpoint_url, cfg.auth)
         creds = build_credentials(cfg, endpoint_url=cfg.bigquery_endpoint_url)
         project = cfg.project or getattr(creds, "project_id", None) or None
         kwargs: dict[str, Any] = {

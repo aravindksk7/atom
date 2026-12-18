@@ -20,8 +20,8 @@ def strip_trailing_semicolon(sql: str) -> str:
 def _without_comments(sql: str, backslash_escapes: bool = False) -> str:
     """Single left-to-right scan: literals become ``''``, comments become a space.
 
-    Quoted identifiers ("x", [x]) are blanked the same way so a ``--`` inside
-    them is not mistaken for a comment that hides a following statement.
+    Quoted identifiers ("x", [x], `x`) are blanked the same way so a ``--`` or
+    keyword inside them is not mistaken for a comment or SQL keyword.
     """
     out: list[str] = []
     i, n = 0, len(sql)
@@ -41,6 +41,19 @@ def _without_comments(sql: str, backslash_escapes: bool = False) -> str:
                     break
                 j += 1
             out.append("''" if ch == "'" else '""')
+            i = j + 1
+        elif ch == "`":
+            j = i + 1
+            while j < n:
+                if sql[j] == "\\":
+                    j += 2
+                    continue
+                if sql[j] == "`":
+                    break
+                j += 1
+            if j >= n:
+                return ""
+            out.append(" ")
             i = j + 1
         elif sql.startswith("--", i):
             j = sql.find("\n", i)

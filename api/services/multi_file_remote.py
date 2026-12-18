@@ -291,7 +291,7 @@ def build_gcs_client(profile: ResolvedFileServerProfile | None, spec: FileSource
     if profile is None:
         raise ValueError(f"'{spec.kind}' source requires credentials_ref, but none was set")
     from etl_framework.gcp.config import GcpConfig
-    from etl_framework.gcp.credentials import build_credentials
+    from etl_framework.gcp.credentials import build_credentials, validate_gcp_endpoint_url
     from etl_framework.gcp.storage import GcsClient
 
     auth_map = {
@@ -304,8 +304,10 @@ def build_gcs_client(profile: ResolvedFileServerProfile | None, spec: FileSource
     if profile.auth_method not in auth_map:
         raise ValueError(f"Unsupported GCS auth_method: {profile.auth_method!r}")
     endpoint_url = (profile.endpoint_url or "").strip()
+    gcp_auth = auth_map[profile.auth_method]
+    validate_gcp_endpoint_url(endpoint_url, gcp_auth)
     cfg = GcpConfig(
-        auth=auth_map[profile.auth_method],
+        auth=gcp_auth,
         project=profile.gcp_project or "",
         credentials_json=profile.gcp_credentials_json or "",
         impersonate_service_account=profile.gcp_impersonate_service_account or "",

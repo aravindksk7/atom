@@ -12,8 +12,15 @@ if TYPE_CHECKING:
 def _validate_optional_endpoint_url(v: str, field_name: str) -> str:
     if v:
         parsed = urlparse(v)
-        if not parsed.scheme or not parsed.netloc:
-            raise ValueError(f"{field_name} must include a scheme (http:// or https://)")
+        if (
+            parsed.scheme not in ("http", "https")
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+        ):
+            raise ValueError(
+                f"{field_name} must be an http:// or https:// URL without embedded credentials"
+            )
     return v
 
 

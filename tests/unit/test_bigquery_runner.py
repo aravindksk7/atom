@@ -330,3 +330,35 @@ def test_gcp_runtime_bigquery_client_uses_client_options_not_env_var(config_repo
     assert client._connection.API_BASE_URL == "http://127.0.0.1:19050"
     import os
     assert "BIGQUERY_EMULATOR_HOST" not in os.environ
+
+
+def test_gcp_runtime_bigquery_client_rejects_non_google_endpoint_with_oauth(config_repo, monkeypatch):
+    import google.cloud.bigquery as bigquery_mod
+
+    monkeypatch.setattr(
+        bigquery_mod,
+        "Client",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("bigquery.Client must not be instantiated")),
+    )
+    cfg = _create_gcp_config(
+        config_repo,
+        gcp_auth="adc",
+        gcp_bigquery_endpoint_url="http://127.0.0.1:19050",
+    )
+    with pytest.raises(GCPCredentialError, match=r"googleapis\.com"):
+        GcpRuntime(config_repo).bigquery_client(cfg.id)
+
+
+def test_backtick_quoted_keywords_and_dashes_accepted_by_bigquery_runner():
+    client = FakeBigQueryClient(FakeQueryJob(rows=[{"delete": 1}], schema_names=["delete"]))
+    res = BigQueryRunner(client).run(
+        "SELECT `delete`, `create` FROM `proj-1.update.tbl--name`",
+        maximum_bytes_billed=1024,
+    )
+    assert res.state == "SUCCEEDED"
+
+    with pytest.raises(ValueError, match="read-only"):
+        BigQueryRunner(client).run(
+            "SELECT * FROM `unclosed",
+            maximum_bytes_billed=1024,
+        )

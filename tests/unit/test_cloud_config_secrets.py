@@ -99,6 +99,30 @@ def test_config_api_masks_new_secrets(client):
     assert all(fetched.json()["config_data"][k] == "********" for k in NEW_SECRETS)
 
 
+def test_config_api_does_not_mask_empty_secrets(client):
+    created = create_config(client, name="empty-secrets")
+
+    listed = client.get("/api/configs")
+    assert listed.status_code == 200
+    item = next(c for c in listed.json() if c["id"] == created["id"])
+    assert all(item["config_data"][k] == "" for k in NEW_SECRETS)
+
+    fetched = client.get(f"/api/configs/{created['id']}")
+    assert fetched.status_code == 200
+    assert all(fetched.json()["config_data"][k] == "" for k in NEW_SECRETS)
+
+    explicit_empty = create_config(
+        client,
+        name="explicit-empty-secrets",
+        **{k: "" for k in NEW_SECRETS},
+        connections={"src": {"db_host": "h", "db_password": ""}},
+        api_endpoints={"ep": {"base_url": "https://api.example.com", "auth_token": ""}},
+    )
+    assert all(explicit_empty["config_data"][k] == "" for k in NEW_SECRETS)
+    assert explicit_empty["config_data"]["connections"]["src"]["db_password"] == ""
+    assert explicit_empty["config_data"]["api_endpoints"]["ep"]["auth_token"] == ""
+
+
 def test_saving_the_mask_keeps_the_stored_secret(client, config_repo):
     created = create_config(client, **{k: "s3cr3t" for k in NEW_SECRETS})
     for key in NEW_SECRETS:

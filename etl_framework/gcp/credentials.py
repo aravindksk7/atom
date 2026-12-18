@@ -19,6 +19,53 @@ _IAM_IMPERSONATION_HOST = "iamcredentials.googleapis.com"
 _AWS_STS_HOST_RE = re.compile(r"^sts\.(?:\{region\}|[a-z0-9]+(?:-[a-z0-9]+)*)\.amazonaws\.com$")
 _IMDS_HOSTS = frozenset({"169.254.169.254", "[fd00:ec2::254]"})
 _IMDS_URL_KEYS = ("url", "region_url", "imdsv2_session_token_url")
+_GOOGLEAPIS_HOST_RE = re.compile(
+    r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.googleapis\.com$"
+)
+_GCP_OAUTH_AUTH_MODES = frozenset({"adc", "credentials_json", "gcp_adc", "gcp_json"})
+
+
+def validate_gcp_endpoint_url(endpoint_url: str, auth: str) -> str:
+    """Validate a custom GCP endpoint URL against the configured auth mode."""
+    url = (endpoint_url or "").strip()
+    if not url:
+        return ""
+    parsed = urlparse(url)
+    try:
+        port = parsed.port
+    except ValueError:
+        raise GCPCredentialError(f"Invalid endpoint URL port in {url!r}") from None
+
+    if (
+        parsed.scheme not in ("http", "https")
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        if auth == "anonymous":
+            raise GCPCredentialError(
+                "Endpoint URL must be an http:// or https:// URL without embedded credentials"
+            ) from None
+        raise GCPCredentialError(
+            "Custom endpoint URLs with Google credentials must use HTTPS on a *.googleapis.com host; use anonymous auth for emulators"
+        ) from None
+
+    if auth == "anonymous":
+        return url
+
+    if auth in _GCP_OAUTH_AUTH_MODES:
+        host = parsed.hostname.lower()
+        if (
+            parsed.scheme != "https"
+            or port not in (None, 443)
+            or not _GOOGLEAPIS_HOST_RE.match(host)
+        ):
+            raise GCPCredentialError(
+                "Custom endpoint URLs with Google credentials must use HTTPS on a *.googleapis.com host; use anonymous auth for emulators"
+            ) from None
+        return url
+
+    raise GCPCredentialError(f"Unsupported GCP auth mode: {auth!r}") from None
 
 
 def _parse_checked_url(url: Any, *, field_name: str, allowed_schemes: tuple[str, ...]) -> str:
@@ -178,6 +225,7 @@ def build_credentials(
             raise GCPCredentialError(
                 "Anonymous credentials require an explicit endpoint_url override"
             ) from None
+        validate_gcp_endpoint_url(endpoint_url, "anonymous")
         if cfg.impersonate_service_account:
             raise GCPCredentialError(
                 "Anonymous credentials cannot be combined with service account impersonation"
@@ -185,6 +233,10 @@ def build_credentials(
         from google.auth.credentials import AnonymousCredentials
 
         return AnonymousCredentials()
+
+    for candidate_url in (endpoint_url, cfg.storage_endpoint_url, cfg.bigquery_endpoint_url):
+        if candidate_url and candidate_url.strip():
+            validate_gcp_endpoint_url(candidate_url, cfg.auth)
 
     if cfg.auth == "adc":
         import google.auth
