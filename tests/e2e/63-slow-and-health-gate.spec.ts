@@ -62,6 +62,7 @@ test.describe('63 Max Duration and Health gate', () => {
   test('Health gate stops a run whose database cannot be reached', async ({ authedPage, adminToken }) => {
     const stamp = Date.now();
     const name = `e2e-health-gate-${stamp}`;
+    const marker = `marker-${stamp}`; // must not appear in the error
     jobs.push(name);
     const ctx = await authedContext(adminToken);
     try {
@@ -72,7 +73,7 @@ test.describe('63 Max Duration and Health gate', () => {
       // Port 1 refuses connections at once.
       const config = await createConfig(ctx, `e2e-down-${stamp}`, 'dev', {
         db_type: 'postgresql', db_host: '127.0.0.1', db_port: 1, db_name: 'x',
-        db_user: 'x', db_password: 'not-shown', db_connect_timeout: 2,
+        db_user: 'x', db_password: marker, db_connect_timeout: 2,
       });
       configs.push(config.id);
 
@@ -89,7 +90,7 @@ test.describe('63 Max Duration and Health gate', () => {
       const error = authedPage.locator('[data-testid="run-result-error-<run>"]');
       await expect(error).toContainText('Health check failed: source (dev): ');
       await expect(error).toContainText('target (');
-      await expect(error).not.toContainText('not-shown');
+      await expect(error).not.toContainText(marker);
     } finally {
       await ctx.dispose();
     }
