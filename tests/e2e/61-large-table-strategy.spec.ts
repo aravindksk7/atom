@@ -333,6 +333,17 @@ test.describe('61 large-table strategy / Compare tab SQL', () => {
     }
   });
 
+  test('the backend note says which backend moves large results to disk', async ({ authedPage }) => {
+    await openSqlCompare(authedPage);
+    const note = authedPage.locator('[data-testid="compare-sql-backend-note"]');
+    const backend = authedPage.locator('[data-testid="compare-sql-backend-select"]');
+    await expect(note).toContainText('large results are compared on disk with DuckDB');
+    await backend.selectOption('polars');
+    await expect(note).toContainText('Always compares in memory');
+    await authedPage.locator('[data-testid="compare-sql-strategy-select"]').selectOption('auto');
+    await expect(note).toContainText('Not used');
+  });
+
   test('strategy select reveals its inputs, disables the backend and warns about keys', async ({ authedPage }) => {
     await openSqlCompare(authedPage);
     const strategy = authedPage.locator('[data-testid="compare-sql-strategy-select"]');
