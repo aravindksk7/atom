@@ -148,6 +148,9 @@ class DuckDBBackend:
             value_specs,
             kinds,
             value_count,
+            mit_count=mit_count,
+            mis_count=mis_count,
+            value_counts_by_column=value_counts_by_column,
         )
         return BackendCompareResult(
             matched_count=matched_count,
@@ -258,28 +261,34 @@ class DuckDBBackend:
         value_specs: list[tuple[str, str, str]],
         kinds: dict[str, str],
         value_mismatch_count: int,
+        *,
+        mit_count: int | None = None,
+        mis_count: int | None = None,
+        value_counts_by_column: dict[str, int] | None = None,
     ) -> list[MismatchRecord]:
         mismatches: list[MismatchRecord] = []
-        self._append_missing_records(
-            con,
-            join_sql,
-            key_aliases,
-            "__in_src__ AND NOT __in_tgt__",
-            "missing_in_target",
-            "present",
-            "missing",
-            mismatches,
-        )
-        self._append_missing_records(
-            con,
-            join_sql,
-            key_aliases,
-            "NOT __in_src__ AND __in_tgt__",
-            "missing_in_source",
-            "missing",
-            "present",
-            mismatches,
-        )
+        if mit_count is None or mit_count > 0:
+            self._append_missing_records(
+                con,
+                join_sql,
+                key_aliases,
+                "__in_src__ AND NOT __in_tgt__",
+                "missing_in_target",
+                "present",
+                "missing",
+                mismatches,
+            )
+        if mis_count is None or mis_count > 0:
+            self._append_missing_records(
+                con,
+                join_sql,
+                key_aliases,
+                "NOT __in_src__ AND __in_tgt__",
+                "missing_in_source",
+                "missing",
+                "present",
+                mismatches,
+            )
         if len(mismatches) >= self._mismatch_row_limit or value_mismatch_count == 0:
             return mismatches
 
@@ -289,6 +298,8 @@ class DuckDBBackend:
             remaining = self._mismatch_row_limit - len(mismatches)
             if remaining <= 0:
                 break
+            if value_counts_by_column is not None and not value_counts_by_column.get(str(col), 0):
+                continue
             condition = self._mismatch_condition(src_alias, tgt_alias, kinds.get(str(col), "other"), col)
             sql = f"""
                 WITH joined AS ({join_sql})

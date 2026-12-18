@@ -205,3 +205,53 @@ def test_engine_backend_reports_full_counts_when_detail_rows_are_capped():
     assert result.value_mismatch_count == n
     assert len(result.mismatches) == 5
     assert result.status == TestStatus.FAILED
+
+
+class _SqlSpyConnection:
+    def __init__(self, real_con) -> None:
+        self._con = real_con
+        self.executed: list[str] = []
+
+    def execute(self, sql, *args, **kwargs):
+        self.executed.append(str(sql))
+        return self._con.execute(sql, *args, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self._con, name)
+
+
+def test_duckdb_backend_skips_zero_diff_column_and_missing_queries():
+    duckdb = pytest.importorskip("duckdb")
+    from etl_framework.reconciliation.backends.duckdb_backend import DuckDBBackend
+
+    cols = {f"c{i}": [f"v{i}_{r}" for r in range(5)] for i in range(9)}
+    src = pd.DataFrame({"id": [1, 2, 3, 4, 5], **cols})
+    tgt = src.copy()
+    tgt.loc[2, "c4"] = "changed"
+
+    real_con = duckdb.connect()
+    try:
+        real_con.register("_src", src.assign(__atom_in_src__=True))
+        real_con.register("_tgt", tgt.assign(__atom_in_tgt__=True))
+        spy = _SqlSpyConnection(real_con)
+        backend = DuckDBBackend(key_columns=["id"], mismatch_row_limit=100)
+        result = backend.compare_relations(
+            spy,
+            "_src",
+            "_tgt",
+            source_columns=list(src.columns),
+            target_columns=list(tgt.columns),
+            src_marker="__atom_in_src__",
+            tgt_marker="__atom_in_tgt__",
+            kinds={c: "other" for c in src.columns},
+        )
+    finally:
+        real_con.close()
+
+    assert result.value_mismatch_count == 1
+    assert result.missing_in_target_count == 0
+    assert result.missing_in_source_count == 0
+    assert len(result.mismatches) == 1
+    assert result.mismatches[0].column_name == "c4"
+    assert len(spy.executed) == 2
+
