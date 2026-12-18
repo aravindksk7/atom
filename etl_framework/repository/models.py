@@ -38,6 +38,19 @@ class CustomVariable(Base):
     updated_at = Column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False)
 
 
+class PassRule(Base):
+    """A reconciliation pass rule. Jobs attach it by name, so the name never changes."""
+    __tablename__ = "pass_rules"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(100), nullable=False, unique=True, index=True)
+    description = Column(Text, nullable=False, default="")
+    enabled = Column(Boolean, nullable=False, default=True)
+    definition = Column(JSON, nullable=False, default=dict)
+    created_at = Column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False)
+
+
 class SavedJob(Base):
     __tablename__ = "saved_jobs"
 

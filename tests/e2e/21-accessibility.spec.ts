@@ -10,6 +10,7 @@ const tabs = [
   'adapters',
   'aws',
   'contracts',
+  'pass-rules',
   'jobs',
   'monitor',
   'history',

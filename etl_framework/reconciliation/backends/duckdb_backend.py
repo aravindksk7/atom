@@ -14,6 +14,25 @@ from etl_framework.reconciliation.backends.base import BackendCompareResult
 from etl_framework.reconciliation.compare_utils import build_mismatch_summary
 from etl_framework.reconciliation.models import MismatchRecord
 
+HUGE_INTEGERS = ("HUGEINT", "UHUGEINT")
+
+
+def physical_names(columns: list) -> dict[str, str]:
+    """Column -> the name it gets in DuckDB, which reads ``V`` and ``v`` as one
+    column. Only the second of two such names changes."""
+    taken = {str(c).lower() for c in columns}
+    seen: set[str] = set()
+    names: dict[str, str] = {}
+    for column in dict.fromkeys(str(c) for c in columns):
+        name, number = column, 2
+        if column.lower() in seen:
+            while (name := f"{column}__{number}").lower() in taken:
+                number += 1
+            taken.add(name.lower())
+        seen.add(column.lower())
+        names[column] = name
+    return names
+
 
 class DuckDBBackend:
     """SQL-based comparison backend powered by DuckDB.
@@ -46,6 +65,7 @@ class DuckDBBackend:
         self._mismatch_row_limit = mismatch_row_limit
         self._column_tolerances: dict[str, float] = column_tolerances or {}
         self._datetime_tolerance = timedelta(seconds=datetime_tolerance_seconds)
+        self._names: dict[str, str] = {}
 
     # ------------------------------------------------------------------
     # Public API
@@ -62,14 +82,17 @@ class DuckDBBackend:
             )
         src_marker = self._internal_column_name("__atom_in_src__", df_source, df_target)
         tgt_marker = self._internal_column_name("__atom_in_tgt__", df_source, df_target, extra={src_marker})
-        src = df_source.assign(**{src_marker: True})
-        tgt = df_target.assign(**{tgt_marker: True})
+        names = physical_names([*df_source.columns, *df_target.columns])
+        src = df_source.rename(columns=lambda c: names[str(c)]).assign(**{src_marker: True})
+        tgt = df_target.rename(columns=lambda c: names[str(c)]).assign(**{tgt_marker: True})
+
+        from etl_framework.reconciliation.compare_memory import run_with_memory
 
         con = _duckdb.connect()
         try:
-            con.register("_src", src)
-            con.register("_tgt", tgt)
-            return self.compare_relations(
+            register_frame(con, "_src", src)
+            register_frame(con, "_tgt", tgt)
+            return run_with_memory(con, lambda: self.compare_relations(
                 con,
                 "_src",
                 "_tgt",
@@ -78,7 +101,8 @@ class DuckDBBackend:
                 src_marker=src_marker,
                 tgt_marker=tgt_marker,
                 kinds={str(col): series_kind(df_source[col]) for col in df_source.columns},
-            )
+                names=names,
+            ))
         finally:
             con.close()
 
@@ -93,13 +117,16 @@ class DuckDBBackend:
         src_marker: str,
         tgt_marker: str,
         kinds: dict[str, str],
+        names: dict[str, str] | None = None,
     ) -> BackendCompareResult:
         """Compare two relations that already exist in ``con``.
 
         Each relation must carry its marker column (always TRUE). ``kinds``
         maps a column name to ``"float"``, ``"datetime"`` or ``"other"`` and
-        decides how its values are compared.
+        decides how its values are compared. ``names`` maps a column to its name
+        in the relations where that differs (see ``physical_names``).
         """
+        self._names = names or {}
         join_sql, key_aliases, value_specs = self._build_join_query(
             source_columns,
             target_columns,
@@ -153,11 +180,11 @@ class DuckDBBackend:
         s = self._q(src_rel)
         t = self._q(tgt_rel)
         key_join = " AND ".join(
-            f"{s}.{self._q(k)} = {t}.{self._q(k)}" for k in self._key_columns
+            f"{s}.{self._col(k)} = {t}.{self._col(k)}" for k in self._key_columns
         )
         key_aliases = [f"__key_{idx}" for idx, _ in enumerate(self._key_columns)]
         key_cols = [
-            f"COALESCE({s}.{self._q(k)}, {t}.{self._q(k)}) AS {self._q(alias)}"
+            f"COALESCE({s}.{self._col(k)}, {t}.{self._col(k)}) AS {self._q(alias)}"
             for k, alias in zip(self._key_columns, key_aliases)
         ]
         value_specs: list[tuple[str, str, str]] = []
@@ -172,8 +199,8 @@ class DuckDBBackend:
             src_alias = f"__src_{idx}"
             tgt_alias = f"__tgt_{idx}"
             value_specs.append((col, src_alias, tgt_alias))
-            value_selects.append(f"{s}.{self._q(col)} AS {self._q(src_alias)}")
-            value_selects.append(f"{t}.{self._q(col)} AS {self._q(tgt_alias)}")
+            value_selects.append(f"{s}.{self._col(col)} AS {self._q(src_alias)}")
+            value_selects.append(f"{t}.{self._col(col)} AS {self._q(tgt_alias)}")
 
         select_parts = (
             key_cols
@@ -333,7 +360,9 @@ class DuckDBBackend:
             equal = f"ABS(date_diff('microsecond', {src}, {tgt})) <= {tol_us}"
         elif kind == "float":
             tol = self._column_tolerances.get(str(col), self._float_tolerance)
-            equal = f"ABS(CAST({src} AS DOUBLE) - CAST({tgt} AS DOUBLE)) <= {tol}"
+            src, tgt = f"CAST({src} AS DOUBLE)", f"CAST({tgt} AS DOUBLE)"
+            # Infinity minus infinity is not a number, so equal values come first.
+            equal = f"{src} = {tgt} OR ABS({src} - {tgt}) <= {tol}"
         else:
             equal = f"{src} = {tgt}"
 
@@ -343,12 +372,26 @@ class DuckDBBackend:
     @staticmethod
     def _rows(con, sql: str) -> list[tuple]:
         """Fetch through pandas: DuckDB's ``fetchall`` needs pytz for
-        TIMESTAMP WITH TIME ZONE values, which this project does not install."""
-        frame = con.execute(sql).df()
+        TIMESTAMP WITH TIME ZONE values, which this project does not install.
+        pandas has no type for whole numbers above 64 bits and would round
+        them, so those travel as text."""
+        result = con.execute(sql)
+        huge = [i for i, column in enumerate(result.description) if str(column[1]) in HUGE_INTEGERS]
+        if huge:
+            result.df()  # ends this result; the next statement needs the connection
+            aliases = [f"c{i}" for i in range(len(result.description))]
+            cells = ", ".join(f"CAST({a} AS VARCHAR) AS {a}" if i in huge else a for i, a in enumerate(aliases))
+            result = con.execute(f"SELECT {cells} FROM ({sql}) AS r({', '.join(aliases)})")
+        frame = result.df()
         if frame.empty:
             return []
         frame = frame.astype(object).where(frame.notna(), None)
+        for i in huge:
+            frame[f"c{i}"] = pd.Series([None if v is None else int(v) for v in frame[f"c{i}"]], dtype=object)
         return list(frame.itertuples(index=False, name=None))
+
+    def _col(self, column: object) -> str:
+        return self._q(self._names.get(str(column), column))
 
     @staticmethod
     def _q(identifier: object) -> str:
@@ -368,6 +411,18 @@ class DuckDBBackend:
             name = f"{base}_{idx}"
             idx += 1
         return name
+
+
+def register_frame(con, name: str, frame: pd.DataFrame) -> None:
+    """``con.register``, with column types taken from every value. DuckDB looks
+    at 1000 values of an object column and fails on a later one that does not
+    fit, such as one very large number among small ones."""
+    for position in range(frame.shape[1]):
+        series = frame.iloc[:, position]
+        if pd.api.types.is_object_dtype(series) and pd.api.types.infer_dtype(series, skipna=True) not in ("string", "empty"):
+            con.execute("SET pandas_analyze_sample = 1000000000")
+            break
+    con.register(name, frame)
 
 
 def series_kind(series: pd.Series) -> str:

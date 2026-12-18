@@ -288,6 +288,7 @@ def validate_job_definition(job: Any) -> list[ValidationIssue]:
 
     if not str(_get(job, "name", "") or "").strip():
         issues.append(ValidationIssue("name", "job name is required"))
+    issues += _pass_rule_issues(job, job_type)
     if job_type == "reconciliation":
         source_mode = params.get("source_mode")
         if source_mode == "bo_live":
@@ -460,6 +461,16 @@ def validate_job_definition(job: Any) -> list[ValidationIssue]:
         if not params.get("run_results_path"):
             issues.append(ValidationIssue("params.run_results_path", "dbt_artifact jobs require run_results_path"))
     return issues
+
+
+def _pass_rule_issues(job: Any, job_type: str) -> list[ValidationIssue]:
+    from etl_framework.reconciliation.pass_rules import PASS_RULE_JOB_TYPES
+
+    if not _get(job, "pass_rules", None) or job_type in PASS_RULE_JOB_TYPES:
+        return []
+    return [ValidationIssue(
+        "pass_rules", f"pass rules apply to {', '.join(PASS_RULE_JOB_TYPES)} jobs, not to {job_type} jobs",
+    )]
 
 
 def raise_for_validation_issues(issues: list[ValidationIssue]) -> None:

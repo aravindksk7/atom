@@ -3,6 +3,7 @@ import { spawnSync, SpawnSyncReturns } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { inflateRawSync } from 'node:zlib';
 import { BASE_URL } from '../../playwright-constants';
 
 // File-based (not in-memory) cache: the `setup` Playwright project (00-auth-setup.spec.ts)
@@ -310,4 +311,25 @@ export function runAtomTargetScript(
     );
   }
   return result;
+}
+
+/** Read one file out of a zip (stored or deflated), without a zip library. */
+export function readZipEntry(zip: Buffer, name: string): string {
+  const target = Buffer.from(name, 'utf-8');
+  for (let i = 0; i + 30 < zip.length; i++) {
+    if (zip.readUInt32LE(i) !== 0x04034b50) continue;      // local file header
+    const method = zip.readUInt16LE(i + 8);
+    const compressedSize = zip.readUInt32LE(i + 18);
+    const nameLength = zip.readUInt16LE(i + 26);
+    const extraLength = zip.readUInt16LE(i + 28);
+    const nameStart = i + 30;
+    if (!zip.subarray(nameStart, nameStart + nameLength).equals(target)) continue;
+    const dataStart = nameStart + nameLength + extraLength;
+    const data = zip.subarray(dataStart, dataStart + compressedSize);
+    return (method === 0 ? data : inflateRawSync(data)).toString('utf-8');
+  }
+  throw new Error(
+    `zip entry not found: ${name} (bytes=${zip.length}, ` +
+    `head=${zip.subarray(0, 8).toString('hex')}, ` +
+    `text=${JSON.stringify(zip.subarray(0, 200).toString('utf-8'))})`);
 }

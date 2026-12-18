@@ -62,6 +62,7 @@ from api.schemas import (
 from api.services.ci_runs_reporting import CiRunsFilters, CiRunsReportingService
 from api.services.job_env_validation import validate_env_requirements
 from api.services.run_executor import RunExecutor
+from api.services.pass_rule_report import PASS_RULE_COLUMNS, pass_rule_cells, pass_rule_info, pass_rule_lines
 from api.services.run_label import run_compared_as
 from api.services.run_timing import load_timing_context, timing_for_run
 from api.services.pytest_runner import PytestRunExecutor
@@ -1710,10 +1711,10 @@ def export_run_csv(run_id: str, db: Session = Depends(get_session)):
         "overridden_by", "override_at", "duration_seconds",
         "source_row_count", "target_row_count",
         "value_mismatch_count", "missing_in_target_count", "missing_in_source_count",
-        "executed_at", "job_seq",
+        "executed_at", "job_seq", *PASS_RULE_COLUMNS,
     ])
-    # job_seq lines this file up with the grouped differences export's job_seq. It is
-    # the last column so files read by column position (atom report --format csv)
+    # job_seq lines this file up with the grouped differences export's job_seq. New
+    # columns go last so files read by column position (atom report --format csv)
     # keep every earlier column where it was.
     for seq, r in enumerate(sorted(run.results, key=lambda result: result.id or 0), start=1):
         writer.writerow([
@@ -1725,6 +1726,7 @@ def export_run_csv(run_id: str, db: Session = Depends(get_session)):
             r.missing_in_source_count or 0,
             r.executed_at,
             seq,
+            *pass_rule_cells(pass_rule_info(r)).values(),
         ])
     buf.seek(0)
     filename = f"run_{run_id[:8]}_results.csv"
@@ -1786,13 +1788,19 @@ def _render_markdown_summary(run) -> str:
         "| Job | Status | Duration |",
         "|-----|--------|----------|",
     ]
+    # A heading ends the table, so details follow after the last job's row.
+    details: list[str] = []
     for result in run.results:
         emoji = _STATUS_EMOJI.get(result.effective_status, result.effective_status)
         lines.append(f"| {result.query_name} | {emoji} {result.effective_status} | {result.duration_seconds:.1f}s |")
+        rule_lines = pass_rule_lines(result)
+        if rule_lines:
+            details.extend(["", f"### Pass rules for {result.query_name}", ""])
+            details.extend(f"- {_markdown_cell(line)}" for line in rule_lines)
         summary = getattr(result, "mismatch_summary", None)
         pairs = summary.get("file_pairs") if isinstance(summary, dict) else None
         if isinstance(pairs, list) and pairs:
-            lines.extend([
+            details.extend([
                 "",
                 f"### File pairs for {result.query_name}",
                 "",
@@ -1804,7 +1812,7 @@ def _render_markdown_summary(run) -> str:
                     continue
                 status = str(pair.get("status") or "UNKNOWN")
                 pair_emoji = _STATUS_EMOJI.get(status, status)
-                lines.append(
+                details.append(
                     "| "
                     f"{_markdown_cell(_markdown_pair_key(pair))} | "
                     f"{pair_emoji} {_markdown_cell(status)} | "
@@ -1812,6 +1820,7 @@ def _render_markdown_summary(run) -> str:
                     f"{_markdown_cell(_markdown_file_list(pair.get('target_files')))} | "
                     f"{_markdown_pair_mismatches(pair)} |"
                 )
+    lines.extend(details)
     lines.append("")
     lines.append(f"[View full run in Atom](/#/runs/{run.run_id})")
     return "\n".join(lines)

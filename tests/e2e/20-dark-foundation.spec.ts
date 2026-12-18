@@ -180,7 +180,7 @@ test.describe('20 dark foundation', () => {
     await authedPage.locator('[data-testid="home-view"]').waitFor();
     expect(errors, 'boot').toEqual([]);
 
-    const tabs = ['config', 'adapters', 'aws', 'contracts', 'jobs', 'monitor',
+    const tabs = ['config', 'adapters', 'aws', 'contracts', 'pass-rules', 'jobs', 'monitor',
                   'history', 'reports', 'scheduler-reports', 'differences',
                   'compare', 'logs', 'help'];
     for (const tab of tabs) {

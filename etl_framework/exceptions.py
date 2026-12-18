@@ -110,6 +110,20 @@ class CompareRowLimitExceeded(RuntimeError):
         )
 
 
+class CompareMemoryExceeded(RuntimeError):
+    """A comparison needs more memory than it may use, even with data on disk."""
+
+    def __init__(self, megabytes: int, fixed: bool) -> None:
+        change = (
+            "Raise or clear the job's DuckDB Memory Limit" if fixed
+            else "Give the Atom server more memory, or set ATOM_COMPARE_MEMORY higher"
+        )
+        super().__init__(
+            f"The comparison needs more than the {megabytes} MB it may use. {change}, "
+            "or compare fewer columns."
+        )
+
+
 class RepositoryError(ETLFrameworkError):
     def __init__(self, backend: str, operation: str, original_error: Exception) -> None:
         self.backend = backend

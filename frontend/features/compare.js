@@ -30,6 +30,7 @@
     saveJobName: '',
     saveJobDescription: '',
     saveJobTags: '',
+    saveJobPassRules: [],
     saveJobError: '',
     saveJobSaving: false,
     // The compare job (job_type 'compare') currently loaded for editing via
@@ -183,6 +184,7 @@
     sqlStrategy: 'in_memory',
     sqlStreamBatchSize: 100000,
     sqlDuckdbMemoryLimit: '',
+    sqlAutoStreamRows: 1000000,
     sqlPushdownBuckets: 16384,
 
     mfAdvancedOpen: false,
@@ -731,6 +733,7 @@
         this.sqlStrategy = adv.reconciliation_strategy || 'in_memory';
         this.sqlStreamBatchSize = adv.stream_batch_size ?? 100000;
         this.sqlDuckdbMemoryLimit = adv.duckdb_memory_limit || '';
+        this.sqlAutoStreamRows = adv.auto_stream_rows ?? 1000000;
         this.sqlPushdownBuckets = adv.pushdown_buckets ?? 16384;
       }
     },
@@ -766,6 +769,7 @@
         adv.reconciliation_strategy = this.sqlStrategy || 'in_memory';
         adv.stream_batch_size = Number(this.sqlStreamBatchSize) || 100000;
         adv.duckdb_memory_limit = (this.sqlDuckdbMemoryLimit || '').trim();
+        adv.auto_stream_rows = [null, undefined, ''].includes(this.sqlAutoStreamRows) ? 1000000 : Number(this.sqlAutoStreamRows);
         adv.pushdown_buckets = Number(this.sqlPushdownBuckets) || 16384;
       }
       return adv;
@@ -863,6 +867,8 @@
       this.saveJobName = editing ? editing.name : '';
       this.saveJobDescription = editing ? (editing.description || '') : '';
       this.saveJobTags = editing ? (editing.tags || []).join(', ') : '';
+      this.saveJobPassRules = editing ? [...(editing.pass_rules || [])] : [];
+      this.loadPassRules();
       this.saveJobError = '';
       this.saveJobModalOpen = true;
     },
@@ -970,6 +976,7 @@
           name,
           description: this.saveJobDescription || '',
           tags: (this.saveJobTags || '').split(',').map(s => s.trim()).filter(Boolean),
+          pass_rules: this.saveJobPassRules,
         };
         if (isUpdate) {
           await api('PUT', `/api/jobs/${encodeURIComponent(this.editingCompareJob.name)}`, body);

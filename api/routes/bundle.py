@@ -12,6 +12,7 @@ from etl_framework.repository.repository import (
     FileServerProfileRepository,
     JobRepository,
     JobSelectionRepository,
+    PassRuleRepository,
 )
 from etl_framework.repository.sequence_repository import ExecutionSequenceRepository
 
@@ -39,6 +40,7 @@ def list_bundle_items(db: Session = Depends(get_session)):
     items: list[BundleListItem] = []
     items += [BundleListItem(type="file_servers", name=p.name) for p in FileServerProfileRepository(db).list()]
     items += [BundleListItem(type="configs", name=c.name) for c in ConfigRepository(db).list()]
+    items += [BundleListItem(type="pass_rules", name=r.name) for r in PassRuleRepository(db).list()]
     items += [BundleListItem(type="jobs", name=j.name) for j in JobRepository(db).list()]
     items += [BundleListItem(type="sequences", name=s.name) for s in ExecutionSequenceRepository(db).list()]
     items += [BundleListItem(type="selections", name=s.name) for s in JobSelectionRepository(db).list()]

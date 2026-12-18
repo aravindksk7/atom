@@ -14,7 +14,7 @@ from etl_framework.repository.models import (
     SavedConfig, SavedJob, TestRun, TestResult, MismatchDetail,
     ApiToken, NotificationHook, NotificationDelivery, ScheduledRun, JobLineageEdge, AuditEvent,
     RunStep, JobSelection, JobSelectionVersion, AppSettings, TERMINAL_STATUSES,
-    SchedulerTelemetryEvent, CustomVariable,
+    SchedulerTelemetryEvent, CustomVariable, PassRule,
     RunBatch, FileServerProfile,
 )
 
@@ -206,6 +206,47 @@ class CustomVariableRepository:
         if var is None:
             return False
         self._db.delete(var)
+        self._db.commit()
+        return True
+
+
+class PassRuleRepository:
+    def __init__(self, db: Session) -> None:
+        self._db = db
+
+    def create(self, name: str, definition: dict, description: str = "", enabled: bool = True) -> PassRule:
+        rule = PassRule(name=name, description=description, enabled=enabled, definition=definition)
+        self._db.add(rule)
+        self._db.commit()
+        self._db.refresh(rule)
+        return rule
+
+    def get(self, rule_id: int) -> PassRule | None:
+        return self._db.get(PassRule, rule_id)
+
+    def get_by_name(self, name: str) -> PassRule | None:
+        return self._db.query(PassRule).filter(PassRule.name == name).first()
+
+    def list(self) -> list[PassRule]:
+        return self._db.query(PassRule).order_by(PassRule.name).all()
+
+    def update(self, rule_id: int, **kwargs) -> PassRule | None:
+        rule = self.get(rule_id)
+        if rule is None:
+            return None
+        for field in ("description", "enabled", "definition"):
+            if field in kwargs:
+                setattr(rule, field, kwargs[field])
+        rule.updated_at = datetime.now(timezone.utc)
+        self._db.commit()
+        self._db.refresh(rule)
+        return rule
+
+    def delete(self, rule_id: int) -> bool:
+        rule = self.get(rule_id)
+        if rule is None:
+            return False
+        self._db.delete(rule)
         self._db.commit()
         return True
 

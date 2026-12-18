@@ -1,7 +1,6 @@
 import { test, expect } from './fixtures';
 import type { Download, Page } from '@playwright/test';
-import { createConfig, deleteConfig, authedContext } from './api-helpers';
-import { inflateRawSync } from 'node:zlib';
+import { createConfig, deleteConfig, authedContext, readZipEntry } from './api-helpers';
 
 const liveBackends = process.env.E2E_LIVE_BACKENDS === '1';
 
@@ -25,27 +24,6 @@ const liveBackends = process.env.E2E_LIVE_BACKENDS === '1';
  * something on the machine is locking Playwright's artifact directory inside
  * the repo — rerun with artifacts elsewhere: `--output C:/tmp/pw-artifacts`.
  */
-
-/** Read one file out of a zip (stored or deflated), without a zip library. */
-function readZipEntry(zip: Buffer, name: string): string {
-  const target = Buffer.from(name, 'utf-8');
-  for (let i = 0; i + 30 < zip.length; i++) {
-    if (zip.readUInt32LE(i) !== 0x04034b50) continue;      // local file header
-    const method = zip.readUInt16LE(i + 8);
-    const compressedSize = zip.readUInt32LE(i + 18);
-    const nameLength = zip.readUInt16LE(i + 26);
-    const extraLength = zip.readUInt16LE(i + 28);
-    const nameStart = i + 30;
-    if (!zip.subarray(nameStart, nameStart + nameLength).equals(target)) continue;
-    const dataStart = nameStart + nameLength + extraLength;
-    const data = zip.subarray(dataStart, dataStart + compressedSize);
-    return (method === 0 ? data : inflateRawSync(data)).toString('utf-8');
-  }
-  throw new Error(
-    `zip entry not found: ${name} (bytes=${zip.length}, ` +
-    `head=${zip.subarray(0, 8).toString('hex')}, ` +
-    `text=${JSON.stringify(zip.subarray(0, 200).toString('utf-8'))})`);
-}
 
 /** The workbook the browser actually downloaded.
  *

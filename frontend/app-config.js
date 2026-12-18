@@ -35,6 +35,7 @@
       { id: 'settings', label: 'Settings' },
       { id: 'deps', label: 'Dependencies' },
       { id: 'rules', label: 'DQ Rules' },
+      { id: 'pass-rules', label: 'Pass Rules' },
       { id: 'tags', label: 'Tags' },
       { id: 'conditions', label: 'Conditions' },
     ],

@@ -7,6 +7,7 @@ import logging
 import math
 import re
 import shutil
+import sys
 import uuid
 import zipfile
 from dataclasses import dataclass
@@ -33,6 +34,7 @@ from api.services.export_progress import ExportHeartbeat, ExportProgress
 from api.services.file_source import read_tabular
 from api.services.frame_engine import FrameEngine
 from api.services.run_executor import RunExecutor
+from api.services.pass_rule_report import PASS_RULE_COLUMNS, pass_rule_cells, pass_rule_info
 from api.services.run_label import report_name_base_for, short_run_id
 from api.services.variable_resolution import substitute_in_job
 from etl_framework.reconciliation.compare_utils import (
@@ -50,7 +52,11 @@ from etl_framework.reconciliation.file_mapping import (
 )
 from etl_framework.reconciliation.matchers import apply_profile
 from etl_framework.reconciliation.normalizer import TypeNormalizer
+from etl_framework.reconciliation.pass_rules import (
+    RULE_VIOLATION, ActiveRules, current_pass_rules, merge_summaries, rules_from_summary, use_pass_rules,
+)
 from etl_framework.reconciliation.profile import ComparisonProfile
+from etl_framework.reconciliation.rule_backend import RuleBackend
 from etl_framework.repository.database import SessionLocal
 from etl_framework.repository.models import (
     DifferenceExportJob,
@@ -222,9 +228,11 @@ GROUPED_FIELDS = [
     "row_type",
     *SUMMARY_COUNT_FIELDS,
     *[field for field in DIFFERENCE_FIELDS if field != "test_name"],
+    # Last, so files read by column position keep every earlier column.
+    *PASS_RULE_COLUMNS,
 ]
-SUMMARY_FIELDS = ["job_seq", "job_name", "job_status", *SUMMARY_COUNT_FIELDS, "file"]
-_VALUE_MISMATCH_TYPES = frozenset({"value_diff", "stat_diff"})
+SUMMARY_FIELDS = ["job_seq", "job_name", "job_status", *SUMMARY_COUNT_FIELDS, "file", *PASS_RULE_COLUMNS]
+_VALUE_MISMATCH_TYPES = frozenset({"value_diff", "stat_diff", RULE_VIOLATION})
 _MEMBER_NAME_MAX = 80
 
 
@@ -236,6 +244,7 @@ class JobInfo:
     status: str
     source_rows: int | None
     target_rows: int | None
+    pass_rules: dict[str, Any] | None = None
 
 
 # Worst first: a job that ran more than once in a run shows its worst outcome.
@@ -261,6 +270,7 @@ def jobs_for_run(run: Any) -> list[JobInfo]:
             status=str(getattr(result, "effective_status", None) or result.status or ""),
             source_rows=result.source_row_count,
             target_rows=result.target_row_count,
+            pass_rules=pass_rule_info(result),
         )
         seen = jobs.get(info.name)
         if seen is not None:
@@ -270,6 +280,7 @@ def jobs_for_run(run: Any) -> list[JobInfo]:
                 status=worst,
                 source_rows=_add_rows(seen.source_rows, info.source_rows),
                 target_rows=_add_rows(seen.target_rows, info.target_rows),
+                pass_rules=merge_summaries([seen.pass_rules, info.pass_rules]),
             )
         jobs[info.name] = info
     return list(jobs.values())
@@ -284,6 +295,7 @@ class _JobBucket:
     value_mismatches: int = 0
     missing_in_target: int = 0
     missing_in_source: int = 0
+    rule_violations: int = 0
 
     def count(self, mismatch_type: str | None) -> None:
         if mismatch_type in JOB_NOTE_TYPES:
@@ -291,13 +303,18 @@ class _JobBucket:
         self.differences += 1
         if mismatch_type in _VALUE_MISMATCH_TYPES:
             self.value_mismatches += 1
+            self.rule_violations += mismatch_type == RULE_VIOLATION
         elif mismatch_type == "missing_in_target":
             self.missing_in_target += 1
         elif mismatch_type == "missing_in_source":
             self.missing_in_source += 1
 
     def summary(self, seq: int) -> dict[str, Any]:
+        cells = pass_rule_cells(self.info.pass_rules)
+        if self.info.pass_rules is not None:
+            cells["rule_violations"] = self.rule_violations
         return {
+            **cells,
             "job_seq": seq,
             "job_name": self.info.name,
             "job_status": self.info.status,
@@ -1188,6 +1205,21 @@ def _rebuild_job(
         return
     # The same values the run itself used, so the rebuild reads the same data.
     job = substitute_in_job(executor._job_to_definition(saved), snapshot.get("variables") or {})
+    # The rules as the run applied them; they may have changed since.
+    rules = rules_from_summary(result.mismatch_summary if result is not None else None)
+    with use_pass_rules(rules):
+        _rebuild_job_rows(db, job, result, executor, settings, snapshot, writer)
+
+
+def _rebuild_job_rows(
+    db: Session,
+    job: JobDefinition,
+    result: TestResult | None,
+    executor: RunExecutor,
+    settings: RunSettings,
+    snapshot: dict[str, Any],
+    writer: DifferenceWriter,
+) -> None:
     if job.job_type == "compare":
         if not _write_compare_job(db, job, writer, settings=settings):
             _write_stored_rows_for_unrebuilt_job(db, result, writer)
@@ -1384,6 +1416,11 @@ def _write_tabular_differences(
     df_source = df_source[common_columns]
     df_target = df_target[common_columns]
 
+    rules = current_pass_rules()
+    if rules:
+        _write_rule_differences(df_source, df_target, key_columns, rules, options, test_name, writer)
+        return
+
     merged = pd.merge(
         df_source,
         df_target,
@@ -1439,6 +1476,37 @@ def _write_tabular_differences(
                 "delta": delta,
                 "relative_delta": relative_delta,
             })
+
+
+def _write_rule_differences(
+    df_source: pd.DataFrame,
+    df_target: pd.DataFrame,
+    key_columns: list[str],
+    rules: ActiveRules,
+    options: Any,
+    test_name: str,
+    writer: DifferenceWriter,
+) -> None:
+    """The differences a run with pass rules reported, without its row limit."""
+    result = RuleBackend(
+        list(key_columns), rules, null_safe_keys=True,
+        float_tolerance=float(getattr(options, "float_tolerance", 1e-9) or 1e-9),
+        null_equals_null=bool(getattr(options, "null_equals_null", True)),
+        mismatch_row_limit=sys.maxsize,
+        column_tolerances=getattr(options, "column_tolerances", None) or {},
+        datetime_tolerance_seconds=float(getattr(options, "datetime_tolerance_seconds", 0.0) or 0.0),
+    ).compare_with_counts(df_source, df_target)
+    for mismatch in result.mismatches:
+        writer.write({
+            "test_name": test_name,
+            "key_values": mismatch.key_values,
+            "column_name": mismatch.column_name,
+            "source_value": mismatch.source_value,
+            "target_value": mismatch.target_value,
+            "mismatch_type": mismatch.mismatch_type,
+            "delta": mismatch.delta,
+            "relative_delta": mismatch.relative_delta,
+        })
 
 
 def _preprocess(

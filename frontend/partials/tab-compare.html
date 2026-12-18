@@ -1024,6 +1024,7 @@
                           <select x-model="(fileDiffFilter[r.query_name] ??= {type:'',col:'',search:''}).type" aria-label="filedifffilter r query name type col search type">
                             <option value="">All types</option>
                             <option value="value_diff">Value diff</option>
+                            <option value="rule_violation">Rule violation</option>
                             <option value="missing_in_target">Missing →</option>
                             <option value="missing_in_source">Missing ←</option>
                           </select>
@@ -1206,13 +1207,18 @@
               Key columns are required for this strategy.
             </p>
           </div>
+          <div x-show="sqlStrategy === 'in_memory' && sqlBackend !== 'polars'">
+            <label class="field-label" for="a11y-compare-sql-auto-stream-rows">Compare on Disk Above (rows)</label>
+            <input data-testid="compare-sql-auto-stream-rows-input" x-model.number="sqlAutoStreamRows" type="number" min="0" step="100000" class="field-input" id="a11y-compare-sql-auto-stream-rows"
+                   title="A result above this many rows, or too large for the server's memory, is compared on disk with the same result. Needs key columns. 0 = always in memory." />
+          </div>
           <div x-show="sqlStrategy !== 'in_memory'">
             <label class="field-label" for="a11y-compare-sql-stream-batch">Stream Batch Rows</label>
             <input data-testid="compare-sql-stream-batch-size-input" x-model.number="sqlStreamBatchSize" type="number" min="1000" max="5000000" step="1000" class="field-input" id="a11y-compare-sql-stream-batch" />
           </div>
           <div x-show="sqlStrategy !== 'in_memory'">
             <label class="field-label" for="a11y-compare-sql-duckdb-memory">DuckDB Memory Limit</label>
-            <input data-testid="compare-sql-duckdb-memory-limit-input" x-model.trim="sqlDuckdbMemoryLimit" placeholder="auto (~27% of RAM)" class="field-input font-mono" id="a11y-compare-sql-duckdb-memory" />
+            <input data-testid="compare-sql-duckdb-memory-limit-input" x-model.trim="sqlDuckdbMemoryLimit" placeholder="auto (shared by running jobs)" class="field-input font-mono" id="a11y-compare-sql-duckdb-memory" />
           </div>
           <div x-show="sqlStrategy === 'pushdown' || sqlStrategy === 'auto'">
             <label class="field-label" for="a11y-compare-sql-pushdown-buckets">Pushdown Buckets</label>
@@ -1369,6 +1375,7 @@
                         <select x-model="(sqlDiffFilter[r.query_name] ??= {type:'',col:'',search:''}).type" aria-label="sqldifffilter r query name type col search type">
                           <option value="">All types</option>
                           <option value="value_diff">Value diff</option>
+                          <option value="rule_violation">Rule violation</option>
                           <option value="missing_in_target">Missing →</option>
                           <option value="missing_in_source">Missing ←</option>
                         </select>
@@ -2240,6 +2247,25 @@
           <label class="field-label" for="compare-save-job-tags">Tags (comma separated)</label>
           <input id="compare-save-job-tags" data-testid="compare-save-job-tags"
                  x-model="saveJobTags" class="field-input" placeholder="nightly, sales" />
+        </div>
+        <div>
+          <div class="field-label">Pass rules</div>
+          <div class="space-y-2" data-testid="compare-save-job-pass-rules">
+            <p class="text-xs text-slate-500">Tick the rules this job applies. If several rules fit a difference, the one ticked first gets the credit in the results.</p>
+            <p x-show="passRulesLoaded && !passRuleChoices(saveJobPassRules).length" class="text-sm text-slate-500">No pass rules yet. Add them under Setup, Pass Rules.</p>
+            <template x-for="rule in passRuleChoices(saveJobPassRules)" :key="rule.id">
+              <label class="flex items-start gap-2 text-sm">
+                <input type="checkbox" class="mt-1" :checked="(saveJobPassRules || []).includes(rule.name)"
+                       @change="saveJobPassRules = withPassRule(saveJobPassRules, rule.name, $event.target.checked)"
+                       :data-testid="'compare-save-job-pass-rule-' + rule.name" />
+                <span>
+                  <span class="font-medium" x-text="rule.name"></span>
+                  <span x-show="!rule.enabled" class="badge" :class="rule.gone ? 'badge-rose' : 'badge-gray'" x-text="rule.gone ? 'Missing' : 'Off'"></span>
+                  <span class="block text-xs text-slate-500" x-text="rule.summary"></span>
+                </span>
+              </label>
+            </template>
+          </div>
         </div>
         <div x-show="saveJobError" data-testid="compare-save-job-error"
              class="text-sm text-rose-600" x-text="saveJobError"></div>

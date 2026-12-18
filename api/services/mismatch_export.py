@@ -6,7 +6,9 @@ from typing import Any
 
 from fastapi.responses import StreamingResponse
 
+from api.services.pass_rule_report import pass_rule_cells, pass_rule_info
 from api.services.run_report import RunReportSnapshot
+from etl_framework.reconciliation.pass_rules import RULE_VIOLATION
 from etl_framework.utils.serialization import csv_safe
 
 MISMATCH_FIELDS = [
@@ -60,6 +62,7 @@ def mismatch_xlsx_response(
     fills = {
         "value_diff": PatternFill("solid", fgColor="FEF3C7"),
         "value_mismatch": PatternFill("solid", fgColor="FEF3C7"),
+        RULE_VIOLATION: PatternFill("solid", fgColor="FED7AA"),
         "missing_in_target": PatternFill("solid", fgColor="FEE2E2"),
         "missing_in_source": PatternFill("solid", fgColor="EDE9FE"),
     }
@@ -88,6 +91,7 @@ def mismatch_xlsx_response(
         ws.column_dimensions[col].width = width
 
     _append_summary_sheet(wb, run_id, snapshot, header_fill, header_font)
+    _append_pass_rules_sheet(wb, snapshot, header_fill, header_font)
 
     buf = io.BytesIO()
     wb.save(buf)
@@ -119,6 +123,8 @@ def _append_summary_sheet(wb: Any, run_id: str, snapshot: RunReportSnapshot, hea
         "Value Mismatches",
         "Missing in Target",
         "Missing in Source",
+        "Passed by Rules",
+        "Rule Violations",
     ])
     for cell in ws[ws.max_row]:
         cell.fill = header_fill
@@ -133,8 +139,39 @@ def _append_summary_sheet(wb: Any, run_id: str, snapshot: RunReportSnapshot, hea
             result.value_mismatch_count,
             result.missing_in_target_count,
             result.missing_in_source_count,
+            *list(pass_rule_cells(pass_rule_info(result)).values())[:2],
         ])
     ws.column_dimensions["A"].width = 36
     ws.column_dimensions["B"].width = 16
 
 
+def _append_pass_rules_sheet(wb: Any, snapshot: RunReportSnapshot, header_fill: Any, header_font: Any) -> None:
+    """One row per rule and job; left out when no job used rules."""
+    rows: list[list[Any]] = []
+    for result in snapshot.results:
+        info = pass_rule_info(result) or {}
+        for rule in info.get("rules") or []:
+            rows.append([
+                result.query_name, rule.get("name"), "On", rule.get("description"),
+                int(rule.get("passed_values") or 0), int(rule.get("passed_missing_in_target") or 0),
+                int(rule.get("passed_missing_in_source") or 0),
+                ", ".join(f"{column}: {count}" for column, count in (rule.get("by_column") or {}).items()),
+            ])
+        rows += [[result.query_name, name, "Off", "Turned off, not applied"] for name in info.get("disabled") or []]
+        rows += [[result.query_name, "", "Warning", warning] for warning in info.get("warnings") or []]
+    if not rows:
+        return
+    ws = wb.create_sheet("Pass Rules")
+    ws.append(["Test Name", "Rule", "State", "What Passes", "Values Passed", "Missing in Target Passed",
+               "Missing in Source Passed", "Values by Column"])
+    for cell in ws[1]:
+        cell.fill = header_fill
+        cell.font = header_font
+    for row in rows:
+        ws.append(row)
+        for cell in ws[ws.max_row]:
+            if isinstance(cell.value, str):
+                cell.data_type = "s"  # user text that starts with "=" is not a formula
+    ws.freeze_panes = "A2"
+    for col, width in [("A", 36), ("B", 30), ("C", 10), ("D", 60), ("E", 16), ("F", 26), ("G", 26), ("H", 40)]:
+        ws.column_dimensions[col].width = width

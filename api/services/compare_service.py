@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Sequence
 
+import duckdb
 import pandas as pd
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
@@ -262,6 +263,12 @@ def _compare_mismatch_row_limit(adv: "AdvancedCompareOptions | None") -> int:
     return getattr(adv, "mismatch_row_limit", _DEFAULT_COMPARE_MISMATCH_ROW_LIMIT)
 
 
+def _align_frames(df_a: pd.DataFrame, df_b: pd.DataFrame, key_columns: list[str]) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Oracle's SQLAlchemy dialect lower-cases all-uppercase result names."""
+    df_a = _align_column_case(df_a, key_columns + list(df_b.columns))
+    return df_a, _align_column_case(df_b, key_columns + list(df_a.columns))
+
+
 def _build_engine(
     engine_a,
     engine_b,
@@ -319,6 +326,7 @@ def _build_engine(
         pushdown_buckets=adv.pushdown_buckets,
         stream_batch_size=adv.stream_batch_size,
         duckdb_memory_limit=adv.duckdb_memory_limit or None,
+        auto_stream_rows=adv.auto_stream_rows,
     )
 
 
@@ -892,7 +900,10 @@ class CompareService:
         """Run both queries against their configs and reconcile; returns ONE result."""
         if req.advanced.reconciliation_strategy != "in_memory":
             return self._compare_sql_large(req)
-        df_a, df_b = self._load_sql_frames(req)
+        result, frames = self._compare_sql_if_large(req)
+        if result is not None:
+            return result
+        df_a, df_b = frames or self._load_sql_frames(req)
 
         recon_req = ReconFileCompareRequest(
             file_a_path="__sql__",
@@ -904,6 +915,41 @@ class CompareService:
             advanced=req.advanced,
         )
         return self._tabular_file_result(recon_req, df_a, df_b)
+
+    def _compare_sql_if_large(
+        self, req: SQLCompareRequest,
+    ) -> "tuple[ReconciliationResult | None, tuple[pd.DataFrame, pd.DataFrame] | None]":
+        """Read both results; compare on disk when one turns out large.
+
+        Returns the comparison or, for small results, the two loaded frames.
+        Both are None when the switch does not apply: without key columns the
+        rows must be loaded to find the keys."""
+        adv = req.advanced
+        if not (req.key_columns and adv.auto_stream_rows and adv.comparison_backend == "pandas" and adv.sample_frac is None):
+            return None, None
+        keys = list(req.key_columns)
+        engine_a, engine_b = self._sql_engines(req)
+        try:
+            reconciler = _build_engine(
+                engine_a, engine_b, key_columns=keys, exclude_columns=req.exclude_columns or [],
+                mismatch_row_limit=_compare_mismatch_row_limit(adv), adv=adv,
+            )
+            with reconciler.read_ahead(engine_a, req.query_a, None) as side_a, \
+                    reconciler.read_ahead(engine_b, req.query_b, None) as side_b:
+                reason = side_a.why_large() or side_b.why_large()
+                if reason is None:
+                    return None, _align_frames(side_a.frame(), side_b.frame(), keys)
+                name = req.label_a or "sql_comparison"
+                try:
+                    return reconciler.reconcile_on_disk(
+                        side_a, side_b, req.query_a, name, None, reason, match_case=True,
+                    ), None
+                except duckdb.Error as exc:
+                    logger.warning("SQL comparison '%s': comparing on disk failed (%s); using memory.", name, exc)
+                    return None, None
+        finally:
+            engine_a.dispose()
+            engine_b.dispose()
 
     def _compare_sql_large(self, req: SQLCompareRequest) -> "ReconciliationResult":
         """SQL compare without loading either result into pandas.
@@ -971,10 +1017,7 @@ class CompareService:
             engine_a.dispose()
             engine_b.dispose()
 
-        # Oracle's SQLAlchemy dialect lower-cases all-uppercase result names.
-        df_a = _align_column_case(df_a, key_cols + list(df_b.columns))
-        df_b = _align_column_case(df_b, key_cols + list(df_a.columns))
-        return df_a, df_b
+        return _align_frames(df_a, df_b, key_cols)
 
     def run_sql_comparison(self, req: SQLCompareRequest, run_id: str) -> None:
         """Execute two SQL queries against their respective DB configs and diff the results."""

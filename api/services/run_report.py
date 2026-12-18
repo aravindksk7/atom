@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
+from api.services.pass_rule_report import pass_rule_info
+from etl_framework.reconciliation.pass_rules import RULE_VIOLATION
 from etl_framework.repository.models import TERMINAL_STATUSES
 
 
@@ -140,15 +142,17 @@ class ReportResult:
             "missing_in_target": 0,
             "missing_in_source": 0,
         }
-        summary_counts = self._summary_counts("by_type")
-        if summary_counts:
-            counts.update(summary_counts)
-            return counts
-        counts.update({
+        counts.update(self._summary_counts("by_type") or {
             "value_diff": self.value_mismatch_count or 0,
             "missing_in_target": self.missing_in_target_count or 0,
             "missing_in_source": self.missing_in_source_count or 0,
         })
+        # A value that is equal on both sides but breaks a pass rule is counted as
+        # a value difference; list it under its own type, as its row is.
+        violations = int((pass_rule_info(self) or {}).get("violations") or 0)
+        if violations and RULE_VIOLATION not in counts:
+            counts["value_diff"] = max(0, counts["value_diff"] - violations)
+            counts[RULE_VIOLATION] = violations
         return counts
 
 

@@ -200,10 +200,10 @@
         this._diffTypeChartInstance = new Chart(typeCanvas, {
           type: 'doughnut',
           data: {
-            labels: ['Value diff', 'Missing →', 'Missing ←'],
+            labels: ['Value diff', 'Missing →', 'Missing ←', 'Rule violation'],
             datasets: [{
-              data: [totals.value_diff || 0, totals.missing_in_target || 0, totals.missing_in_source || 0],
-              backgroundColor: ['#fbbf24', '#38bdf8', '#a78bfa'],
+              data: [totals.value_diff || 0, totals.missing_in_target || 0, totals.missing_in_source || 0, totals.rule_violation || 0],
+              backgroundColor: ['#fbbf24', '#38bdf8', '#a78bfa', '#fb923c'],
             }],
           },
           options: { responsive: true, plugins: { legend: { position: 'bottom', labels: { color: '#94a3b8' } } } },

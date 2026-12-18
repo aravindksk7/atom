@@ -328,6 +328,36 @@
                         x-text="'Copied ' + (r.mismatch_summary.copied ?? 0) + ' · Skipped ' + (r.mismatch_summary.skipped ?? 0) + ' · ' + (r.mismatch_summary.bytes ?? 0) + ' bytes → ' + r.mismatch_summary.destination_root + (r.mismatch_summary.failed_file ? ' · Failed on ' + r.mismatch_summary.failed_file : '') + (r.mismatch_summary.files_truncated ? ' (first 100 files listed)' : '')"></td>
                   </tr>
                 </template>
+                <!-- A large in-memory job that finished on disk by itself -->
+                <template x-if="r.mismatch_summary?.execution?.automatic">
+                  <tr>
+                    <td colspan="9" class="px-4 py-2 text-xs text-slate-600" :data-testid="'run-result-execution-' + r.query_name"
+                        x-text="'Compared on disk to save memory: ' + r.mismatch_summary.execution.reason + '.'"></td>
+                  </tr>
+                </template>
+                <!-- Pass rules: what was expected and counted as pass -->
+                <template x-if="r.mismatch_summary?.pass_rules">
+                  <tr>
+                    <td colspan="9" class="px-4 py-2 text-xs text-slate-600" :data-testid="'run-result-pass-rules-' + r.query_name">
+                      <details :open="!!(r.mismatch_summary.pass_rules.violations || r.mismatch_summary.pass_rules.warnings?.length)">
+                        <summary class="cursor-pointer text-indigo-600" x-text="passRuleHeadline(r.mismatch_summary.pass_rules)"></summary>
+                        <div class="mt-2 space-y-2">
+                          <template x-for="rule in (r.mismatch_summary.pass_rules.rules || [])" :key="rule.name">
+                            <div class="border border-slate-200 rounded p-2" :data-testid="'run-result-pass-rule-' + rule.name">
+                              <div><span class="font-semibold" x-text="rule.name"></span>: <span x-text="passRulePassed(rule) + ' passed'"></span> · <span x-text="rule.description"></span></div>
+                              <template x-for="(sample, sidx) in (rule.samples || [])" :key="sidx"><div class="font-mono" x-text="passRuleSampleText(sample)"></div></template>
+                              <div x-show="passRulePassed(rule) > (rule.samples || []).length" class="text-muted" x-text="'First ' + (rule.samples || []).length + ' shown.'"></div>
+                            </div>
+                          </template>
+                          <div x-show="r.mismatch_summary.pass_rules.violations" class="text-rose-600"
+                               x-text="r.mismatch_summary.pass_rules.violations + ' value(s) are equal on both sides but break a rule, so they count as differences.'"></div>
+                          <template x-for="name in (r.mismatch_summary.pass_rules.disabled || [])" :key="name"><div x-text="name + ': off, not applied'"></div></template>
+                          <template x-for="warning in (r.mismatch_summary.pass_rules.warnings || [])" :key="warning"><div class="text-amber-600" x-text="warning"></div></template>
+                        </div>
+                      </details>
+                    </td>
+                  </tr>
+                </template>
                 <!-- File pairs, applied profile and INFO differences (multi-file results) -->
                 <template x-if="r.mismatch_summary?.file_pairs?.length">
                   <tr>
@@ -344,6 +374,7 @@
                                 <span class="font-mono" x-text="(pair.source_files || []).join(', ') + ' → ' + (pair.target_files || []).join(', ')"></span>
                               </div>
                               <div x-text="`rows ${pair.source_row_count ?? 0} / ${pair.target_row_count ?? 0} · only in source ${pair.missing_in_target_count ?? 0} · only in target ${pair.missing_in_source_count ?? 0} · value differences ${pair.value_mismatch_count ?? 0}`"></div>
+                              <div x-show="pair.rule_passed_count" class="text-slate-500" x-text="`${pair.rule_passed_count} expected difference(s) passed by rules`"></div>
                               <div x-show="pair.error" class="text-red-600" x-text="pair.error"></div>
                               <div x-show="filePairProfileLine(pair)" class="text-slate-500">
                                 Matchers applied: <span class="font-mono" x-text="filePairProfileLine(pair)"></span>
