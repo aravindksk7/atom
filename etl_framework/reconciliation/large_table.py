@@ -42,7 +42,7 @@ from etl_framework.reconciliation.backends.duckdb_backend import (
 from etl_framework.reconciliation.compare_memory import (
     MB, SMALLEST_UNIT, processors_available, reserve, run_with_memory, set_limits, spill_root, total_memory,
 )
-from etl_framework.reconciliation.compare_utils import build_mismatch_summary
+from etl_framework.reconciliation.compare_utils import build_mismatch_summary, lookup_key
 from etl_framework.reconciliation.models import MismatchRecord, ReconciliationResult
 from etl_framework.reconciliation.rule_backend import RuleBackend, _for_duckdb, engine_options
 from etl_framework.reconciliation.rule_formula import NUMBER, type_category
@@ -68,6 +68,9 @@ MAX_SERVER_SIDE_BUCKETS = 5000
 # Rows that may differ are compared on their own while they are at most one in
 # this many; with more of them, joining the whole tables is as quick.
 NARROW_ROW_SHARE = 5
+# Every blank key on one side pairs with every blank key on the other. Above this
+# many pairs they are reported as missing instead of filling the disk.
+MAX_BLANK_KEY_PAIRS = 10_000_000
 _CANDIDATES = {SRC_REL: "atom_src_candidates", TGT_REL: "atom_tgt_candidates"}
 
 
@@ -122,8 +125,7 @@ class LargeTableReconciler:
     paths cannot drift on keys, exclusions, tolerances or schema policy.
 
     ``sides`` continues an in-memory comparison that turned out large. The
-    result then follows the in-memory rules: blank keys pair with each other,
-    text never equals a number, column names match exactly (unless
+    result then follows the in-memory rules: text never equals a number, column names match exactly (unless
     ``match_case``) and ``max_compare_rows`` applies."""
 
     def __init__(
@@ -685,12 +687,12 @@ class LargeTableReconciler:
         types = {row[0]: row[1] for row in con.execute(f"DESCRIBE {SRC_REL}").fetchall()}
         types = {c: types.get(self._names[c], "") for c in common}
         kinds = {c: duckdb_type_kind(types[c]) for c in common}
-        options = engine_options(self._e)
+        options = {**engine_options(self._e), "null_safe_keys": self._blank_keys_pair(con)}
         if self._sides:
             whole = {c for c in common if "INT" in types[c].upper() and types[c] not in HUGE_INTEGERS}
             kinds = {c: "integer" if c in whole else k for c, k in kinds.items()}
             backend = RuleBackend(
-                list(self._e._key_columns), self._e._pass_rules, null_safe_keys=True,
+                list(self._e._key_columns), self._e._pass_rules,
                 exact_types=not self._e._pass_rules, segment_columns=self._e._segment_columns, **options,
             )
         elif self._e._pass_rules:
@@ -700,6 +702,25 @@ class LargeTableReconciler:
         else:
             backend = DuckDBBackend(key_columns=list(self._e._key_columns), **options)
         return backend, kinds
+
+    def _blank_keys_pair(self, con) -> bool:
+        keys = [self._col(k) for k in self._e._key_columns]
+        blank = " OR ".join(f"{k} IS NULL" for k in keys)
+        groups = [
+            f"(SELECT {', '.join(keys)}, COUNT(*) AS __n FROM {rel} WHERE {blank} GROUP BY ALL)"
+            for rel in (SRC_REL, TGT_REL)
+        ]
+        same = " AND ".join(f"s.{k} IS NOT DISTINCT FROM t.{k}" for k in keys)
+        pairs = con.execute(
+            f"SELECT COALESCE(SUM(s.__n * t.__n), 0) FROM {groups[0]} AS s JOIN {groups[1]} AS t ON {same}"
+        ).fetchone()[0]
+        if pairs <= MAX_BLANK_KEY_PAIRS:
+            return True
+        logger.warning(
+            "Rows with a blank key form %d pairs, too many to compare; they are reported as missing on both "
+            "sides. Choose key columns that identify a row.", pairs,
+        )
+        return False
 
     def _candidates(self, con, backend, common: list[str]) -> tuple[str, str, int] | None:
         """Tables with only the rows that can differ, and how many row pairs
@@ -745,7 +766,7 @@ class LargeTableReconciler:
         def same_key(left: str, right: str, op: str = "IS NOT DISTINCT FROM") -> str:
             return " AND ".join(f"{left}.{self._col(k)} {op} {right}.{self._col(k)}" for k in keys)
 
-        pairs_on = same_key("s", "t", "IS NOT DISTINCT FROM" if getattr(backend, "_null_safe_keys", False) else "=")
+        pairs_on = same_key("s", "t", "IS NOT DISTINCT FROM" if backend._null_safe_keys else "=")
         key_values = ", ".join(f"COALESCE(s.{self._col(k)}, t.{self._col(k)}) AS {self._col(k)}" for k in keys)
         hashes = f"{SRC_REL}_hashes AS s FULL OUTER JOIN {TGT_REL}_hashes AS t ON {pairs_on}"
         con.execute(
@@ -830,25 +851,26 @@ class LargeTableReconciler:
             mismatches = [m for m in mismatches if m.segment_values is None]
             if not seg_cols or not mismatches:
                 return
+            # As objects: next to a blank, whole numbers would become floats.
             wanted = pd.DataFrame(
-                [tuple(m.key_values.get(k) for k in keys) for m in mismatches],
-                columns=[self._names[k] for k in keys],
+                [lookup_key(m.key_values.get(k) for k in keys) for m in mismatches],
+                columns=[self._names[k] for k in keys], dtype=object,
             ).drop_duplicates()
             con.register("atom_seg_keys", wanted)
             try:
                 lookup: dict[tuple, dict] = {}
                 select = ", ".join(f"r.{self._col(c)}" for c in keys + seg_cols)
-                join = " AND ".join(f"r.{self._col(k)} = w.{self._col(k)}" for k in keys)
+                join = " AND ".join(f"r.{self._col(k)} IS NOT DISTINCT FROM w.{self._col(k)}" for k in keys)
                 for rel in (TGT_REL, SRC_REL):  # source wins: written last
                     rows = DuckDBBackend._rows(
                         con, f"SELECT {select} FROM {rel} r JOIN atom_seg_keys w ON {join}",
                     )
                     for row in rows:
-                        lookup[tuple(row[:len(keys)])] = dict(zip(seg_cols, row[len(keys):]))
+                        lookup[lookup_key(row[:len(keys)])] = dict(zip(seg_cols, row[len(keys):]))
             finally:
                 con.unregister("atom_seg_keys")
             for m in mismatches:
-                values = lookup.get(tuple(m.key_values.get(k) for k in keys))
+                values = lookup.get(lookup_key(m.key_values.get(k) for k in keys))
                 if values is not None:
                     m.segment_values = values
         except Exception:  # pragma: no cover - drill-down enrichment must not fail a run

@@ -156,7 +156,7 @@ def try_rule(definition: PassRuleDefinition, source: dict[str, str | None], targ
         data = {_TRY_KEY: ["1"], **{c: [row.get(c)] for c in columns}}
         return pd.DataFrame(data, dtype=object).iloc[: 1 if present else 0]
 
-    result = RuleBackend(keys, rules, null_safe_keys=True).compare_with_counts(
+    result = RuleBackend(keys, rules).compare_with_counts(
         frame(source, definition.scope != "missing_in_source"),
         frame(target, definition.scope != "missing_in_target"),
     )

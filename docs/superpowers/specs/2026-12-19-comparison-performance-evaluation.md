@@ -107,6 +107,15 @@ Queries with such columns are now wrapped so that Oracle converts them to UTC (`
 This costs one extra parse per Oracle query. Results change for existing jobs: values show in UTC, hidden differences
 appear, and false ones disappear. A data quality rule on such a column now checks the UTC time.
 
+## Blank keys, now the same everywhere
+
+pandas pairs rows with a blank key with each other. Polars and the on-disk strategies did not, so such rows were reported
+as missing on both sides. Pushdown did either, depending on whether another row in the same bucket differed. Now all pair
+them. With 1,000,000 rows x 30 columns and three kinds of keys this cost nothing measurable, at 1 GB and at 8 GB.
+
+Many blank keys multiply: 100,000 on each side make 10 billion pairs. Above 10 million pairs, a comparison on disk keeps
+reporting the rows as missing and logs a warning.
+
 ## Next, in order
 
 1. **Fetch SQL Server and PostgreSQL through a columnar driver too**, if their fetch time matters. Oracle is done, see below.

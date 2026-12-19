@@ -14,7 +14,7 @@ import pandas as pd
 from etl_framework.exceptions import CompareRowLimitExceeded, SchemaValidationError
 from etl_framework.reconciliation.backends.base import ComparisonBackend
 from etl_framework.reconciliation.backends.pandas_backend import PandasBackend
-from etl_framework.reconciliation.compare_utils import normalize_string_columns
+from etl_framework.reconciliation.compare_utils import lookup_key, normalize_string_columns
 from etl_framework.reconciliation.chunker import build_hash_query, hashes_match, load_in_chunks
 from etl_framework.reconciliation.large_table import STRATEGIES, LargeTableReconciler
 from etl_framework.reconciliation.models import MismatchRecord, ReconciliationResult
@@ -696,7 +696,7 @@ class ReconciliationEngine:
                 lut = {}
                 n_keys = len(self._key_columns)
                 for row in df[self._key_columns + cols].itertuples(index=False, name=None):
-                    lut[row[:n_keys]] = dict(zip(cols, row[n_keys:]))
+                    lut[lookup_key(row[:n_keys])] = dict(zip(cols, row[n_keys:]))
                 return lut
 
             src_lut = build_lookup(df_source)
@@ -704,7 +704,7 @@ class ReconciliationEngine:
             for m in mismatches:
                 if m.segment_values is not None:  # a key rule: the backend set them
                     continue
-                key = tuple(m.key_values.get(k) for k in self._key_columns)
+                key = lookup_key(m.key_values.get(k) for k in self._key_columns)
                 vals = src_lut.get(key) or tgt_lut.get(key)
                 if vals is not None:
                     m.segment_values = {c: vals.get(c) for c in seg_cols if c in vals}

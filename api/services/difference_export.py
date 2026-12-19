@@ -1640,7 +1640,7 @@ def _write_rule_differences(
 ) -> None:
     """The differences a run with pass rules reported, without its row limit."""
     result = RuleBackend(
-        list(key_columns), rules, null_safe_keys=True,
+        list(key_columns), rules,
         float_tolerance=float(getattr(options, "float_tolerance", 1e-9) or 1e-9),
         null_equals_null=bool(getattr(options, "null_equals_null", True)),
         mismatch_row_limit=sys.maxsize,

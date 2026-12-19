@@ -350,7 +350,7 @@ def test_rule_backend_materializes_diff_table_for_multi_column_and_samples():
         real_con.register("_src", src.assign(__atom_in_src__=True))
         real_con.register("_tgt", tgt.assign(__atom_in_tgt__=True))
         spy = _SqlSpyConnection(real_con)
-        backend = RuleBackend(["id"], rules, null_safe_keys=True, mismatch_row_limit=100)
+        backend = RuleBackend(["id"], rules, mismatch_row_limit=100)
         result = backend.compare_relations(
             spy,
             "_src",

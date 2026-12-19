@@ -230,3 +230,8 @@ def build_mismatch_summary(
             "missing_in_source": int(missing_in_source_count or 0),
         },
     }
+
+
+def lookup_key(values) -> tuple:
+    """Key values for a dict: blanks become None, because NaN never equals NaN."""
+    return tuple(None if value is None or value is pd.NA or value != value else value for value in values)
