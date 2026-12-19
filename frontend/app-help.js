@@ -10,7 +10,7 @@
     },
     comparisonBackend: {
       title: 'Comparison Backend: pandas or Polars',
-      content: 'Used only when Large-table Strategy is In-memory. Both load every row of both sides into RAM, so pick by table size and shape.\n\nPandas (default): best for small and medium results, up to a few million rows, and for anything relying on per-column text options such as case-insensitive or whitespace-normalised columns.\n\nPolars: same answers, but its join and column checks are faster and leaner on wide tables (50+ columns) and on string-heavy data. It still starts from a pandas read of the query, so it does not lower the peak memory of loading, and without pass rules it stays in memory. Jobs with pass rules always run in DuckDB and can automatically switch to disk above Compare on Disk Above even when Polars is selected.\n\nRule of thumb: rows x columns x about 50 bytes x 3 (source, target, merge) must fit comfortably in free memory. If it does not, keep the backend as it is and change Large-table Strategy instead.',
+      content: 'Used only when Large-table Strategy is In-memory and the job has no pass rules. Pass rules always compare in DuckDB.\n\nIn short: keep pandas. Try Polars when comparing large files or results that fit in memory, every key is filled in, and the server has memory to spare.\n\nHow much faster: Polars compares about 2-4 times faster. For 1,000,000 rows x 10 columns that was 0.4-0.6 s with pandas and 0.15 s with Polars; for 300,000 rows x 100 columns 0.6-0.8 s and 0.2-0.3 s; for 10,000 rows there is nothing to gain. These are times on a 24-core machine; expect a smaller gain on a server with few cores.\n\nReading the data is the same for both and usually takes far longer than comparing, so a slow job rarely gets much faster with Polars. Look at the query and the Large-table Strategy first.\n\nMemory: both hold every row of both sides. Polars usually needs more on top of that when there are text columns, 1.2 to 3.5 times as much as pandas in our tests.\n\nWhere Polars behaves differently:\n- Rows with a blank key never match. They are reported as missing on both sides; pandas pairs them.\n- A column that mixes text and numbers, or has whole numbers beyond 64 bits, stops the comparison with an error.\n- A date is never equal to the same date written as text.\n- It always stays in memory. With pandas and key columns, a query result above Compare on Disk Above (rows) is compared on disk.\n\nCase-insensitive and whitespace options, tolerances and exclusions work with both.\n\nToo large for memory: choose another Large-table Strategy instead of another backend. Rule of thumb: rows x columns x about 50 bytes x 3 (source, target, merge) must fit comfortably in free memory.',
     },
     reconStrategy: {
       title: 'Large-table Strategy',
@@ -49,6 +49,18 @@
   const COPY_STATES = new WeakMap();
 
   global.ETL_HELP_METHODS = {
+    /** One line under a Backend select. ``strategy`` only where large results can go to disk. */
+    backendHint(backend, strategy) {
+      if (strategy && strategy !== 'in_memory') return 'Not used: this strategy compares with DuckDB.';
+      if (backend === 'polars') {
+        return 'Compares about 2-4 times faster, which shows on large data; reading the data takes as long as before. '
+          + 'Usually needs more memory, and rows with a blank key never match. '
+          + (strategy ? 'Always compares in memory, whatever the size. Choose pandas to let large results move to disk.' : '');
+      }
+      return 'Safest choice, and fast enough for most comparisons. '
+        + (strategy ? 'With key columns and no sampling, large results are compared on disk with DuckDB.' : '');
+    },
+
     showHelp(topic) {
       const entry = HELP_TOPICS[topic];
       if (!entry) return;

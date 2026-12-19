@@ -259,6 +259,32 @@ test.describe('61 large-table reconciliation strategy', () => {
     await expect(content).toContainText('Polars');
     await expect(content).toContainText('In-memory');
     await expect(content).toContainText('pass rules');
+    await expect(content).toContainText('blank key');
+    await expect(content).toContainText('Reading the data');
+  });
+
+  test('a hint under Comparison Backend follows the choice', async ({ authedPage }) => {
+    await openLaunch(authedPage);
+    const hint = authedPage.locator('[data-testid="launch-comparison-backend-hint"]');
+    await expect(hint).toContainText('Safest choice');
+    await expect(hint).toContainText('large results are compared on disk with DuckDB');
+    await authedPage.locator(BACKEND).selectOption('polars');
+    await expect(hint).toContainText('2-4 times faster');
+    await expect(hint).toContainText('blank key');
+    await authedPage.locator(SELECT).selectOption('streaming');
+    await expect(hint).toContainText('Not used');
+  });
+
+  test('every Compare backend select has a hint and a help button', async ({ authedPage }) => {
+    await authedPage.goto('/');
+    await authedPage.locator('[data-testid="nav-tab-compare"]').click();
+    for (const kind of ['bo', 'file', 'sql', 'mf']) {
+      await expect(authedPage.locator(`[data-testid="compare-${kind}-backend-note"]`)).toHaveCount(1);
+      await expect(authedPage.locator(`[data-testid="compare-${kind}-backend-help"]`)).toHaveCount(1);
+    }
+    await expect(authedPage.locator('[data-testid="matrix-backend-note"]')).toContainText('Safest choice');
+    await expect(authedPage.locator('[data-testid="matrix-backend-note"]')).not.toContainText('on disk');
+    await expect(authedPage.locator('[data-testid="matrix-backend-help"]')).toHaveCount(1);
   });
 
   test('Help Center documents the strategies and is searchable', async ({ authedPage }) => {

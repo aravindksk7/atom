@@ -20,6 +20,7 @@ const logLevelClass = APP_CONFIG.logLevelClass || ((level) => {
 });
 const HELP_METHODS = window.ETL_HELP_METHODS || {
   showHelp() {},
+  backendHint() { return ''; },
   initKeyboardShortcuts() {},
 };
 

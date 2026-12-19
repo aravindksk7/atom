@@ -2796,7 +2796,7 @@ Run settings are configured in the **Run Settings** panel in the Launch tab or p
 | `null_equals_null` | `true` | When `true`, a null in source and a null in target are treated as equal. Set to `false` to flag null-to-null pairs as mismatches. |
 | `chunk_size` | `0` | Chunk large tables by fetching `chunk_size` rows at a time. `0` fetches the entire result set in one query. Useful for very large tables to reduce peak memory. |
 | `use_hash_precheck` | `true` | Before comparing values column-by-column, hash the entire source and target rows. If the hashes match, the row is immediately marked clean. Speeds up runs with many passing rows. |
-| `comparison_backend` | `pandas` | Data comparison engine: `pandas` (default, broad compatibility) or `polars` (faster for large result sets). Both are included in the base install. |
+| `comparison_backend` | `pandas` | Data comparison engine: `pandas` (default, broad compatibility) or `polars` (compares about 2-4 times faster, usually with more memory; reading the data takes as long). Both are included in the base install. |
 | `run_profile` | `full` | `full` compares every row. `shadow` wraps the backend in `SamplingBackend`, comparing only a `shadow_sample_frac` sample — rows missing on either side are always kept regardless of sampling. Set in the Launch tab's **Run Profile** dropdown or via the API; use `shadow` for cheap, fast per-PR checks and `full` for the nightly/authoritative run. |
 | `shadow_sample_frac` | `0.02` | Fraction of rows (0-1) sampled per key when `run_profile` is `shadow`. Ignored when `run_profile` is `full`. |
 | `mismatch_row_limit` | `1000` | Maximum number of mismatch rows stored per job result. Rows beyond this limit are still counted but not stored in detail. |
@@ -3373,12 +3373,12 @@ Tabular compare modes that run row-level diffs, including BO Report, Recon File,
 
 | Option | Default | Description |
 |---|---|---|
-| `comparison_backend` | `"pandas"` | Which backend computes the row diff. `"pandas"` — vectorised Pandas merge (default, supports every normalization option). `"polars"` — Polars FULL OUTER JOIN; faster on large datasets. Both packages are installed by `requirements.txt`. |
+| `comparison_backend` | `"pandas"` | Which backend computes the row diff. `"pandas"` — vectorised Pandas merge (default). `"polars"` — Polars FULL OUTER JOIN; compares about 2-4 times faster on large data, but rows with a blank key never match and large results are not moved to disk. Both packages are installed by `requirements.txt`. |
 | `float_tolerance` | `1e-9` | Global floating-point tolerance. Two numeric values are considered equal when `abs(a - b) <= float_tolerance`. |
 | `column_tolerances` | `{}` | Per-column tolerance overrides. Supersedes `float_tolerance` for the named column. Example: `{"price": 0.01, "weight_kg": 0.001}`. |
 | `datetime_tolerance_seconds` | `0.0` | Maximum allowed difference (in seconds) between two datetime values before they are flagged as mismatched. Useful when comparing timestamps that may differ by sub-second rounding. |
-| `case_insensitive_columns` | `[]` | String columns where comparison is case-insensitive. Values are lowercased before diffing. Example: `["status", "country_code"]`. **Pandas backend only.** |
-| `whitespace_normalize_columns` | `[]` | String columns where leading/trailing whitespace is stripped and runs of internal whitespace are collapsed to a single space before comparison. **Pandas backend only.** |
+| `case_insensitive_columns` | `[]` | String columns where comparison is case-insensitive. Values are lowercased before diffing. Example: `["status", "country_code"]`. |
+| `whitespace_normalize_columns` | `[]` | String columns where leading/trailing whitespace is stripped and runs of internal whitespace are collapsed to a single space before comparison. |
 | `mismatch_row_limit` | `5000` | Maximum number of mismatch detail rows stored for the compare result. Counts still include all mismatches. |
 | `sample_frac` | `null` | When set (0.01–1.0) both source and target DataFrames are randomly sampled to this fraction before comparison. Useful for quick smoke-tests on very large datasets. |
 | `parallel_columns` | `false` | When `true`, value comparison is distributed across `parallel_workers` threads — one thread per column. Speeds up wide tables (100+ columns). |
@@ -3388,13 +3388,13 @@ Tabular compare modes that run row-level diffs, including BO Report, Recon File,
 
 | Situation | Option(s) to use | Guidance |
 |---|---|---|
-| You want the safest default compare. | `comparison_backend: "pandas"` | Use Pandas unless you have validated another backend. It is the only backend that applies `case_insensitive_columns` and `whitespace_normalize_columns` itself, and it has the broadest test coverage. |
-| Large row counts make Pandas slow. | `comparison_backend: "polars"` | Use Polars when the workload is mostly straightforward typed columns. Re-run a known sample before making it the default for a workflow. |
+| You want the safest default compare. | `comparison_backend: "pandas"` | Use Pandas unless comparing itself is slow. It pairs rows with blank keys, accepts columns of mixed types and lets large query results move to disk. |
+| Large row counts make Pandas slow. | `comparison_backend: "polars"` | Use Polars when the data fits in memory, every key is filled in and columns have one type each. Reading the data is usually the larger part and does not get faster. Re-run a known sample before making it the default for a workflow. |
 | Numeric values differ by harmless rounding. | `float_tolerance` | Set a global tolerance such as `1e-6` for general floating-point noise. Keep it as small as the business rule allows. |
 | Different numeric columns have different precision rules. | `column_tolerances` | Use per-column overrides for currency, percentages, weights, rates, or tax fields. Example: `price:0.01, tax:0.005`. |
 | Timestamps differ by rounding or extract timing. | `datetime_tolerance_seconds` | Set the allowed seconds of drift, such as `1` for sub-second rounding or `60` for minute-bucketed exports. |
-| Human-entered text differs only by casing. | `case_insensitive_columns` | Enable only for columns where `Open`, `OPEN`, and `open` mean the same business value. Pandas backend only. |
-| Vendor exports add inconsistent spaces. | `whitespace_normalize_columns` | Enable for names, descriptions, or status labels where leading/trailing or repeated internal spaces are not material. Pandas backend only. |
+| Human-entered text differs only by casing. | `case_insensitive_columns` | Enable only for columns where `Open`, `OPEN`, and `open` mean the same business value. |
+| Vendor exports add inconsistent spaces. | `whitespace_normalize_columns` | Enable for names, descriptions, or status labels where leading/trailing or repeated internal spaces are not material. |
 | A large compare produces too many stored detail rows. | `mismatch_row_limit` | Lower this to cap stored detail volume. Aggregate mismatch counts still report the full issue count. |
 | You need a quick smoke check before a full compare. | `sample_frac` | Use a fraction from `0.01` to `1.0`. Sampling is not a full reconciliation and should not be used as final evidence for high-risk releases. |
 | A table has hundreds of columns. | `parallel_columns`, `parallel_workers` | Enable parallel column comparison for wide tables. Leave it off for small or narrow compares to avoid thread overhead. |
@@ -3539,8 +3539,8 @@ All backends implement the same `ComparisonBackend` protocol: `compare(df_source
 
 | Backend | Class | When to use | Selectable |
 |---|---|---|---|
-| **Pandas** | `PandasBackend` | Default — full feature set (case-insensitive, whitespace-normalize, per-column tolerance, datetime tolerance) | Yes |
-| **Polars** | `PolarsBackend` | Large datasets with many rows; FULL OUTER JOIN via Polars | Yes |
+| **Pandas** | `PandasBackend` | Default — pairs blank keys, accepts mixed types, lets large query results move to disk | Yes |
+| **Polars** | `PolarsBackend` | Large data that fits in memory, with every key filled in; compares about 2-4 times faster | Yes |
 | **DuckDB** | `DuckDBBackend` | Internal — the comparison engine behind `TransformCase` (see *Transform Testing*). Not exposed via `comparison_backend`. | No |
 | **Sampling** | `SamplingBackend` | Wraps any backend and samples N% of rows before comparison (quick smoke-tests). Applied automatically by `sample_frac` / shadow runs. | Indirect |
 
