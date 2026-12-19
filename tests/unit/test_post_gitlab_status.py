@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -71,6 +72,14 @@ def _posix(path) -> str:
     if len(text) > 1 and text[1] == ":":
         return "/" + text[0].lower() + text[2:]
     return text
+
+
+def _write_python3(directory: Path) -> None:
+    """`python3` for the script: the interpreter of these tests. On Windows the
+    name usually belongs to a Microsoft Store placeholder that runs nothing."""
+    stub = directory / "python3"
+    stub.write_text(f'#!/usr/bin/env bash\nexec "{_posix(sys.executable)}" "$@"\n', newline="\n")
+    stub.chmod(0o755)
 
 
 def _find_bash() -> str | None:
@@ -142,6 +151,7 @@ class Result:
 def run_script(tmp_path, args, env=None, responses=(), note_body=None) -> Result:
     stub_dir = tmp_path / "stub"
     stub_dir.mkdir()
+    _write_python3(stub_dir)
     curl = stub_dir / "curl"
     curl.write_text(CURL_STUB, newline="\n")
     curl.chmod(0o755)

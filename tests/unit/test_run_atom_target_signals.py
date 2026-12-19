@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -38,6 +39,14 @@ def _posix(path) -> str:
     if len(text) > 1 and text[1] == ":":
         return "/" + text[0].lower() + text[2:]
     return text
+
+
+def _write_python3(directory: Path) -> None:
+    """`python3` for the script: the interpreter of these tests. On Windows the
+    name usually belongs to a Microsoft Store placeholder that runs nothing."""
+    stub = directory / "python3"
+    stub.write_text(f'#!/usr/bin/env bash\nexec "{_posix(sys.executable)}" "$@"\n', newline="\n")
+    stub.chmod(0o755)
 
 
 def _find_bash() -> str | None:
@@ -71,6 +80,7 @@ def run_target(tmp_path, args, gate_code=0, atom_output=None):
     """Copy run-atom-target.sh next to a fake post-gitlab-status.sh and run it."""
     work = tmp_path / "ci"
     work.mkdir()
+    _write_python3(work)
     shutil.copy(SCRIPT, work / "run-atom-target.sh")
     (work / "post-gitlab-status.sh").write_text(RECORDER, newline="\n")
     (work / "atom").write_text(ATOM_STUB, newline="\n")
@@ -147,6 +157,7 @@ exit "${STUB_GATE_CODE:-0}"
 def _run_with_argv_stub(tmp_path, extra_env=None):
     work = tmp_path / "ci"
     work.mkdir(parents=True)
+    _write_python3(work)
     shutil.copy(SCRIPT, work / "run-atom-target.sh")
     (work / "post-gitlab-status.sh").write_text(RECORDER, newline="\n")
     (work / "atom").write_text(ATOM_ARGV_STUB, newline="\n")
@@ -223,6 +234,7 @@ def repo_pair(tmp_path):
 def _run_readme_job(tmp_path, job_dir, target_type, target, tag, branch="main", extra_env=None):
     work = tmp_path / f"ci-{tag}"
     work.mkdir()
+    _write_python3(work)
     for name in ("run-atom-target.sh", "splice_readme.py"):
         shutil.copy(SCRIPT.parent / name, work / name)
     (work / "post-gitlab-status.sh").write_text(RECORDER, newline="\n")
