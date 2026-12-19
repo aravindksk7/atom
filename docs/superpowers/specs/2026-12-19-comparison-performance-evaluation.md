@@ -11,7 +11,7 @@ cut short by a usage limit and verified nothing; no conclusion here rests on it.
 
 The research found the right places but misjudged the main problem. On servers with
 little memory the wide full join does not run slowly. It fails. Joining keys and row hashes first, then comparing only rows that may differ, fixes that. The largest
-speed gain still open is fetching through Arrow, which 1.9.0 excluded.
+speed gain is fetching through Arrow, which 1.9.0 excluded. It now exists for Oracle, switched off by default.
 
 ## Verdict on each proposal
 
@@ -78,12 +78,33 @@ blanks, when a pass rule needs every row, and when column types differ between t
 An older defect in pushdown is fixed too: the rows `("a|vb", "c")` and `("a", "b|vc")` gave the same text and so the same
 hash, which could hide a real difference. `|` inside a value is now doubled.
 
+## Oracle through Arrow
+
+`ATOM_ORACLE_ARROW=1` makes batched Oracle reads use the driver's Arrow interface (`etl_framework/db/oracle_arrow.py`).
+Two tables of 200,000 rows x 41 columns, whole streaming comparison: 10.6 s before, 3.5 s with Arrow, same result.
+
+The frames equal those of `pd.read_sql` in names, types and values, checked against a live database for 48 column types
+and value ranges. The driver's own defaults would not have been safe:
+
+- A `NUMBER` without precision, or with more than 18 digits, arrives as DOUBLE and loses digits above 2^53. The query
+  therefore also asks for such values as text, and only for those that are too large.
+- `TIMESTAMP '9999-12-31'` silently becomes the year 1816 in nanoseconds. Microseconds are requested instead.
+- Requesting a decimal or integer type silently corrupts numbers that do not fit. Neither is used for such columns.
+
+One known difference: when one batch of a column holds both fractions and whole numbers above 64 bits, the values are
+doubles. The ordinary read keeps `int` and `Decimal` objects there.
+
+Any problem before the first batch falls back to the ordinary read. Reads that are not batched, such as a plain
+in-memory comparison with switching to disk turned off, do not use Arrow.
+
+## Open defect, not fixed
+
+Oracle `TIMESTAMP WITH TIME ZONE` values lose their offset, with and without Arrow: 03:00 +02:00 and 03:00 +00:00 read as
+the same time, so this difference is not reported.
+
 ## Next, in order
 
-1. **Fetch through Arrow.** Oracle, 200,000 rows x 41 columns: `pd.read_sql` 5.1–5.4 s without staging, Arrow into
-   DuckDB 1.2–1.4 s with it. In the staging test, fetching took 7.7 s of 9.0 s (SQLite stood in for the database). Start with
-   Oracle, whose driver is already installed, behind a setting. Risk: a `NUMBER` without precision arrives as DOUBLE, so
-   keys above 2^53 would collide. Such columns must be fetched as decimals or text.
+1. **Fetch SQL Server and PostgreSQL through a columnar driver too**, if their fetch time matters. Oracle is done, see below.
 2. **Make Oracle pushdown work on wide tables.** Hash groups of columns, then hash those hashes. Today the run falls back
    to streaming with a warning (`pushdown`) or an info message (`auto`).
 3. **Read both Matrix sources at once when both use a saved configuration.** 1.9.0 leaves that usual case sequential,

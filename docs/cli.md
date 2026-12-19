@@ -144,6 +144,7 @@ with pass rules share half of the memory:
 |---|---|---|
 | `ATOM_COMPARE_MEMORY` | half of the available memory | other programs on the server need memory. Example: `8GB` |
 | `ATOM_SPILL_DIR` | system temporary folder | that folder is small or kept in memory (`tmpfs`, Cloud Run). Point it at a disk volume with room for about the size of the data |
+| `ATOM_ORACLE_ARROW` | off | comparisons read large results from Oracle. `1` reads them about four times as fast with the same values. Queries it cannot read exactly, for example with an `INTERVAL` or `ROWID` column, are read as before, and the server log says why |
 
 At the first comparison the server log says what was found, for example `Comparisons share 4096 MB of the
 8192 MB this server may use, 4 processor(s)`. Several server processes (`uvicorn --workers`) share the same

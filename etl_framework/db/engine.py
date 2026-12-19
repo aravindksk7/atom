@@ -4,7 +4,7 @@ import logging
 import sys
 import urllib.parse
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from types import SimpleNamespace
 
 import pandas as pd
@@ -12,6 +12,9 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL
 
 from etl_framework.config.models import EnvironmentConfig, POSTGRES_DB_TYPES
+from etl_framework.db import oracle_arrow
+
+logger = logging.getLogger("etl_framework.db.engine")
 
 
 @contextmanager
@@ -197,6 +200,18 @@ class DBEngine:
         """
         if batch_size <= 0:
             raise ValueError(f"batch_size must be > 0, got {batch_size}")
+        if oracle_arrow.enabled() and self._engine.dialect.name == "oracle":
+            with self._engine.connect() as conn, closing(
+                oracle_arrow.iter_batches(conn, query, params, batch_size)
+            ) as batches:
+                try:
+                    first_batch = next(batches)
+                except Exception as exc:  # no row was handed out yet: read it as before
+                    logger.info("Oracle query is read without Arrow: %s", exc)
+                else:
+                    yield first_batch
+                    yield from batches
+                    return
         with self._engine.connect().execution_options(stream_results=True) as conn:
             first = True
             for batch in pd.read_sql(text(query), conn, params=params or {}, chunksize=batch_size):
