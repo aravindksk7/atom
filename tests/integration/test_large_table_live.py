@@ -356,6 +356,16 @@ def test_composite_key(caplog):
     assert expected["missing_in_target"] == 3
 
 
+def test_blank_keys_pair_in_every_strategy(caplog):
+    """Also when pushdown fetches the bucket that holds them."""
+    rows = _rows(2_000)
+    _seed_oracle(rows)
+    _seed_postgres(_mutate(rows))
+    query = FULL_QUERY.replace("SELECT id,", "SELECT CASE WHEN id = 100 THEN NULL ELSE id END id,")
+    expected, _ = _assert_parity("oracle", "postgres", query, caplog, pushdown_buckets=1)
+    assert expected["missing_in_target"] == 3
+
+
 def test_exclusions_tolerances_and_schema_diff(caplog):
     rows = _rows(2_000)
     target = _mutate(rows)

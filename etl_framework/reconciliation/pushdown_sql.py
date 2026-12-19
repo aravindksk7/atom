@@ -249,11 +249,10 @@ def canonical_text(dialect: str, column: ColumnInfo, scale: int) -> str:
     if kind in HASHED_KINDS:
         return content_hash(dialect, column)
     if kind == STRING:
-        if dialect == "postgresql":
-            return f"CAST({col} AS TEXT)"
-        if dialect == "mssql":
-            return f"CAST({col} AS NVARCHAR(MAX))"
-        return col
+        # "|" separates columns. Doubled inside a value, it cannot be taken for
+        # one: ("a|vb", "c") and ("a", "b|vc") would otherwise read the same.
+        value = {"postgresql": f"CAST({col} AS TEXT)", "mssql": f"CAST({col} AS NVARCHAR(MAX))"}.get(dialect, col)
+        return f"REPLACE({value}, '|', '||')"
     raise ValueError(f"column {column.name!r} has a type pushdown cannot render")
 
 

@@ -16,10 +16,23 @@ _UUID_PATTERN = re.compile(
 class TypeNormalizer:
     """Normalises SQL Server type edge cases before DataFrame comparison."""
 
-    def normalize(self, df: pd.DataFrame) -> pd.DataFrame:
+    def normalize(self, df: pd.DataFrame, changed: dict[str, str] | None = None) -> pd.DataFrame:
+        """``changed``, when given, receives the columns whose values no longer
+        read as the source delivered them, with what they held: ``datetime``,
+        ``decimal`` or ``uuid``."""
         df = df.copy(deep=False)
-        for col in df.columns:
-            df[col] = self._normalize_column(df[col], col)
+        columns = df.columns
+        df.columns = range(len(columns))  # by position: a name can stand for several columns
+        for position, col in enumerate(columns):
+            before = df[position]
+            after = self._normalize_column(before, col)
+            if changed is not None and after is not before:
+                if pd.api.types.is_datetime64_any_dtype(after):
+                    changed[str(col)] = "datetime"
+                else:
+                    changed[str(col)] = "decimal" if pd.api.types.is_float_dtype(after) else "uuid"
+            df[position] = after
+        df.columns = columns
         return df
 
     def _normalize_column(self, series: pd.Series, col_name: str) -> pd.Series:
@@ -33,10 +46,11 @@ class TypeNormalizer:
             logger.debug("Normalized datetime column '%s' to UTC", col_name)
             return series
 
-        first_idx = series.first_valid_index()
-        if first_idx is None:
+        # By position: a label can stand for several rows.
+        present = series.notna().to_numpy()
+        if not present.any():
             return series
-        first_val = series.loc[first_idx]
+        first_val = series.iloc[int(present.argmax())]
 
         # Decimal objects → float64
         if isinstance(first_val, Decimal):

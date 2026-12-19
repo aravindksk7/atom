@@ -602,6 +602,7 @@ class RunRepository:
             mismatch_summary=result.mismatch_summary,
             schema_diff=result.schema_diff,
             data_artifact_path=result.data_artifact_path,
+            error_message=(result.mismatch_summary or {}).get("error") if status_val == "ERROR" else None,
         )
         self._db.add(tr)
         self._db.commit()

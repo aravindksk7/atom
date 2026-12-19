@@ -8,9 +8,10 @@ from typing import Any
 import pandas as pd
 import requests
 from fastapi import HTTPException
-from sqlalchemy import create_engine, text
+from sqlalchemy import MetaData, Table, create_engine, select, text
 
 from api.services.file_source import read_tabular
+from etl_framework.db.oracle_time_zones import in_utc, named
 
 
 def extract_data_source(spec: dict[str, Any], db_session: Any | None = None) -> pd.DataFrame:
@@ -82,6 +83,26 @@ def _extract_file_source(spec: dict[str, Any]) -> pd.DataFrame:
         raise
 
 
+def _read_query(query: str, conn) -> pd.DataFrame:
+    sql, names = in_utc(conn, query)
+    return named(pd.read_sql_query(text(sql), conn), names)
+
+
+def _read_table(name: str, conn) -> pd.DataFrame:
+    if conn.dialect.name == "oracle":
+        table = Table(name, MetaData(), autoload_with=conn)
+        sql = str(select(table).compile(dialect=conn.dialect))
+        converted, names = in_utc(conn, sql)
+        if names is not None:
+            frame = named(pd.read_sql_query(text(converted), conn), names)
+            for column in table.columns:
+                if getattr(column.type, "timezone", False):
+                    # As read_sql_table does, mark the zoned columns as such.
+                    frame[column.name] = pd.to_datetime(frame[column.name], utc=True)
+            return frame
+    return pd.read_sql_table(name, conn)
+
+
 def _extract_sql_source(spec: dict[str, Any], db_session: Any | None = None) -> pd.DataFrame:
     # Already read from a saved config by CompareService. Not reachable from a
     # request: JSON cannot carry a DataFrame.
@@ -107,8 +128,8 @@ def _extract_sql_source(spec: dict[str, Any], db_session: Any | None = None) -> 
         engine = create_engine(conn_str)
         with engine.connect() as conn:
             if is_query:
-                return pd.read_sql_query(text(query_str), conn)
-            return pd.read_sql_table(query_str, conn)
+                return _read_query(query_str, conn)
+            return _read_table(query_str, conn)
 
     session = db_session or spec.get("db_session")
     if session is not None:
@@ -116,8 +137,8 @@ def _extract_sql_source(spec: dict[str, Any], db_session: Any | None = None) -> 
         if hasattr(bind, "connect"):
             with bind.connect() as conn:
                 if is_query:
-                    return pd.read_sql_query(text(query_str), conn)
-                return pd.read_sql_table(query_str, conn)
+                    return _read_query(query_str, conn)
+                return _read_table(query_str, conn)
         else:
             if is_query:
                 return pd.read_sql_query(text(query_str), bind)
@@ -127,8 +148,8 @@ def _extract_sql_source(spec: dict[str, Any], db_session: Any | None = None) -> 
     engine = create_engine("sqlite:///:memory:")
     with engine.connect() as conn:
         if is_query:
-            return pd.read_sql_query(text(query_str), conn)
-        return pd.read_sql_table(query_str, conn)
+            return _read_query(query_str, conn)
+        return _read_table(query_str, conn)
 
 
 def _extract_athena_source(spec: dict[str, Any]) -> pd.DataFrame:

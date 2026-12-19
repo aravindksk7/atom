@@ -258,6 +258,10 @@ class _StepRepoAdapter:
                 return None
 
 
+class _RulesNotChecked(Exception):
+    """The source could not be read for a job's data quality rules; the cause says why."""
+
+
 class RunExecutor:
     def __init__(
         self,
@@ -1032,10 +1036,13 @@ class RunExecutor:
             segment_columns = self._resolve_segment_columns(job)
         staged_dq_violations: list | None = None
 
-        def _eval_staged_dq(con, rel, names):
+        def _eval_staged_dq(con, rel, names, changed):
             nonlocal staged_dq_violations
-            from etl_framework.reconciliation.dq_engine import DQEngine
-            staged_dq_violations = DQEngine().evaluate_duckdb(con, rel, job.rules, engine=source_engine, names=names)
+            from etl_framework.reconciliation.dq_engine import DQEngine, staged_rows_will_do
+            # The stored rows were prepared for comparing. Rules that this
+            # affects read the source again, as _apply_dq_rules does.
+            if staged_rows_will_do(job.rules, names, changed):
+                staged_dq_violations = DQEngine().evaluate_duckdb(con, rel, job.rules, engine=source_engine, names=names)
 
         engine = ReconciliationEngine(
             source_engine=source_engine,
@@ -1099,12 +1106,15 @@ class RunExecutor:
             self._settings.reconciliation_strategy != "in_memory"
             or ((result.mismatch_summary or {}).get("execution") or {}).get("automatic")
         ):
-            violations = self._evaluate_dq_on_disk(job, source_engine)
+            try:
+                violations = self._evaluate_dq_on_disk(job, source_engine)
+            except _RulesNotChecked as exc:
+                return self._rules_not_checked(result, job, exc.__cause__)
         else:
             try:
                 loaded_df = source_engine.execute_query(job.query, job.params)
-            except Exception:
-                return result
+            except Exception as exc:
+                return self._rules_not_checked(result, job, exc)
             violations = DQEngine().evaluate(loaded_df, job.rules, engine=source_engine)
         if not violations:
             return result
@@ -1130,6 +1140,15 @@ class RunExecutor:
             mismatch_summary=self._append_extra_to_mismatch_summary(result, extra),
         )
 
+    @staticmethod
+    def _rules_not_checked(result: ReconciliationResult, job: JobDefinition, cause) -> ReconciliationResult:
+        """The comparison is kept, but a job cannot pass on rules nobody checked."""
+        message = f"The source could not be read for its data quality rules, so they were not checked: {cause}"
+        logger.error("Job '%s': %s", job.name, message, exc_info=cause)
+        return dataclasses.replace(
+            result, status=TestStatus.ERROR, mismatch_summary={**(result.mismatch_summary or {}), "error": message},
+        )
+
     def _evaluate_dq_on_disk(self, job: JobDefinition, source_engine) -> list:
         """Stage source rows into a temporary on-disk DuckDB relation and evaluate
         DQ rules without loading the full table into pandas memory."""
@@ -1145,8 +1164,8 @@ class RunExecutor:
         if iter_batches is None:
             try:
                 frame = source_engine.execute_query(job.query, job.params)
-            except Exception:
-                return []
+            except Exception as exc:
+                raise _RulesNotChecked from exc
             return DQEngine().evaluate(frame, job.rules, engine=source_engine)
 
         workdir = tempfile.mkdtemp(prefix="atom-dq-", dir=spill_root())
@@ -1184,8 +1203,8 @@ class RunExecutor:
                     finally:
                         con.unregister("atom_dq_batch")
                     written.update(str(c) for c in batch.columns)
-            except Exception:
-                return []
+            except Exception as exc:
+                raise _RulesNotChecked from exc
             if not files:
                 return []
             never = [c for c in all_cols if c not in written]
@@ -1260,7 +1279,7 @@ class RunExecutor:
             result,
             mismatches=result.mismatches + extra,
             value_mismatch_count=result.value_mismatch_count + len(extra),
-            status=_TS.FAILED,
+            status=_TS.ERROR if result.status == _TS.ERROR else _TS.FAILED,
             mismatch_summary=self._append_extra_to_mismatch_summary(result, extra),
         )
 

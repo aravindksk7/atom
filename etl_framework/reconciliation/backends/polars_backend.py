@@ -1,4 +1,6 @@
 from __future__ import annotations
+
+import inspect
 from datetime import timedelta
 
 import pandas as pd
@@ -6,11 +8,13 @@ import pandas as pd
 try:
     import polars as pl
     _POLARS_AVAILABLE = True
+    # Blank keys pair with each other, as in a pandas merge. Renamed in Polars 1.24.
+    _BLANK_KEYS_PAIR = "nulls_equal" if "nulls_equal" in inspect.signature(pl.DataFrame.join).parameters else "join_nulls"
 except (ImportError, TypeError):
     _POLARS_AVAILABLE = False
 
 from etl_framework.reconciliation.backends.base import BackendCompareResult
-from etl_framework.reconciliation.compare_utils import build_mismatch_summary, values_match
+from etl_framework.reconciliation.compare_utils import blank_keys_pair, build_mismatch_summary, values_match
 from etl_framework.reconciliation.models import MismatchRecord
 
 
@@ -47,7 +51,10 @@ class PolarsBackend:
         tgt = pl.from_pandas(df_target).with_columns(pl.lit(True).alias("__in_tgt__"))
         src, tgt = self._align_key_types(src, tgt)
 
-        joined = src.join(tgt, on=self._key_columns, how="full", coalesce=True, suffix="_tgt")
+        joined = src.join(
+            tgt, on=self._key_columns, how="full", coalesce=True, suffix="_tgt",
+            **{_BLANK_KEYS_PAIR: blank_keys_pair(self._count_blank_key_pairs(src, tgt))},
+        )
         in_src = pl.col("__in_src__").fill_null(False)
         in_tgt = pl.col("__in_tgt__").fill_null(False)
         both_sides = in_src & in_tgt
@@ -129,6 +136,14 @@ class PolarsBackend:
                 {str(col): int(matched_count) for col in value_cols},
             ),
         )
+
+    def _count_blank_key_pairs(self, src, tgt) -> int:
+        blank = pl.any_horizontal([pl.col(key).is_null() for key in self._key_columns])
+        groups = [side.filter(blank).group_by(self._key_columns).agg(pl.len().alias("__rows__")) for side in (src, tgt)]
+        if not all(group.height for group in groups):
+            return 0
+        both = groups[0].join(groups[1], on=self._key_columns, suffix="_tgt", **{_BLANK_KEYS_PAIR: True})
+        return int((both["__rows__"].cast(pl.Float64) * both["__rows___tgt"].cast(pl.Float64)).sum())
 
     def _align_key_types(self, src, tgt):
         """Give int and float join keys one type, because a Polars join refuses the

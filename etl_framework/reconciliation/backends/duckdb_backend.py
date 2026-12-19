@@ -70,6 +70,8 @@ class DuckDBBackend:
         self._column_tolerances: dict[str, float] = column_tolerances or {}
         self._datetime_tolerance = timedelta(seconds=datetime_tolerance_seconds)
         self._names: dict[str, str] = {}
+        # Blank keys pair with each other, as in a pandas merge.
+        self.null_safe_keys = True
 
     # ------------------------------------------------------------------
     # Public API
@@ -175,6 +177,14 @@ class DuckDBBackend:
     # Internals
     # ------------------------------------------------------------------
 
+    def relations_to_pair(self, con, src_rel: str, tgt_rel: str, names: dict[str, str]) -> tuple[str, str]:
+        """SQL for both sides with their keys as they are when rows are paired."""
+        return self._q(src_rel), self._q(tgt_rel)
+
+    def _pairs_on(self, source: str = "s", target: str = "t") -> str:
+        op = "IS NOT DISTINCT FROM" if self.null_safe_keys else "="
+        return " AND ".join(f"{source}.{self._col(k)} {op} {target}.{self._col(k)}" for k in self._key_columns)
+
     def _build_join_query(
         self,
         source_columns: list,
@@ -186,9 +196,7 @@ class DuckDBBackend:
     ) -> tuple[str, list[str], list[tuple[str, str, str]]]:
         s = self._q(src_rel)
         t = self._q(tgt_rel)
-        key_join = " AND ".join(
-            f"{s}.{self._col(k)} = {t}.{self._col(k)}" for k in self._key_columns
-        )
+        key_join = self._pairs_on(s, t)
         key_aliases = [f"__key_{idx}" for idx, _ in enumerate(self._key_columns)]
         key_cols = [
             f"COALESCE({s}.{self._col(k)}, {t}.{self._col(k)}) AS {self._q(alias)}"
@@ -552,13 +560,13 @@ class DuckDBBackend:
     def _iter_rows(con, sql: str, *, vectors_per_chunk: int = 4) -> Iterator[tuple]:
         """Yield rows in bounded pandas chunks without calling ``fetchall``
         (which requires pytz for TIMESTAMPTZ). Preserves >64-bit integers."""
-        result = con.execute(sql)
-        huge = [i for i, column in enumerate(result.description) if str(column[1]) in HUGE_INTEGERS]
+        columns = con.execute(f"DESCRIBE SELECT * FROM ({sql})").fetchall()
+        huge = [i for i, column in enumerate(columns) if str(column[1]) in HUGE_INTEGERS]
         if huge:
-            result.close()
-            aliases = [f"c{i}" for i in range(len(result.description))]
+            aliases = [f"c{i}" for i in range(len(columns))]
             cells = ", ".join(f"CAST({a} AS VARCHAR) AS {a}" if i in huge else a for i, a in enumerate(aliases))
-            result = con.execute(f"SELECT {cells} FROM ({sql}) AS r({', '.join(aliases)})")
+            sql = f"SELECT {cells} FROM ({sql}) AS r({', '.join(aliases)})"
+        result = con.execute(sql)
         while True:
             frame = result.fetch_df_chunk(vectors_per_chunk)
             if frame is None or frame.empty:

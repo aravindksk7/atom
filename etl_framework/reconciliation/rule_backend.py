@@ -42,7 +42,7 @@ _SAMPLE_ROWS = 1000  # rows read at once when looking for samples
 
 class RuleBackend(DuckDBBackend):
     def __init__(
-        self, key_columns: list[str], rules: ActiveRules, *, null_safe_keys: bool = False,
+        self, key_columns: list[str], rules: ActiveRules, *,
         exact_types: bool = False, memory_limit: str | None = None, segment_columns: list[str] | None = None, **options,
     ) -> None:
         super().__init__(key_columns, **options)
@@ -51,8 +51,6 @@ class RuleBackend(DuckDBBackend):
         self._exact_types = exact_types
         self._memory_limit = memory_limit
         self._segment_columns = segment_columns or []
-        # pandas pairs blank keys with each other; the large-table path does not.
-        self._null_safe_keys = null_safe_keys
 
     def compare_with_counts(self, df_source: pd.DataFrame, df_target: pd.DataFrame) -> BackendCompareResult:
         con = duckdb.connect()
@@ -80,13 +78,7 @@ class RuleBackend(DuckDBBackend):
         warnings: list[str] = summary["warnings"]
         src_types, tgt_types = self._types(con, src_rel), self._types(con, tgt_rel)
 
-        cleaned = self._key_cleaning(src_types, tgt_types, warnings)
-        replace_src, replace_tgt = dict(cleaned["source"]), dict(cleaned["target"])
-        for key in self._key_columns:
-            if key not in cleaned["source"]:
-                self._match_key_types(con, key, (src_rel, src_types, replace_src), (tgt_rel, tgt_types, replace_tgt))
-        from_src = self._side_sql(src_rel, replace_src)
-        from_tgt = self._side_sql(tgt_rel, replace_tgt)
+        cleaned, from_src, from_tgt = self._with_matching_keys(con, src_rel, tgt_rel, src_types, tgt_types, warnings)
         if cleaned["source"]:
             self._warn_new_duplicates(con, src_rel, from_src, "source", warnings)
             self._warn_new_duplicates(con, tgt_rel, from_tgt, "target", warnings)
@@ -135,6 +127,20 @@ class RuleBackend(DuckDBBackend):
             f"flagged AS (SELECT {', '.join(['*', f'{row_status} AS {_ROW_STATUS}', *statuses])} FROM converted) "
         )
         return flagged, value_columns, summary
+
+    def relations_to_pair(self, con, src_rel, tgt_rel, names) -> tuple[str, str]:
+        self._names = names
+        types = self._types(con, src_rel), self._types(con, tgt_rel)
+        return self._with_matching_keys(con, src_rel, tgt_rel, *types, [])[1:]
+
+    def _with_matching_keys(self, con, src_rel, tgt_rel, src_types, tgt_types, warnings):
+        """The cleaned key columns, and SQL for both sides with keys that can be paired."""
+        cleaned = self._key_cleaning(src_types, tgt_types, warnings)
+        replace_src, replace_tgt = dict(cleaned["source"]), dict(cleaned["target"])
+        for key in self._key_columns:
+            if key not in cleaned["source"]:
+                self._match_key_types(con, key, (src_rel, src_types, replace_src), (tgt_rel, tgt_types, replace_tgt))
+        return cleaned, self._side_sql(src_rel, replace_src), self._side_sql(tgt_rel, replace_tgt)
 
     def compare_relations(
         self, con, src_rel, tgt_rel, *, source_columns, target_columns, src_marker, tgt_marker, kinds, names=None,
@@ -223,10 +229,6 @@ class RuleBackend(DuckDBBackend):
         logical = {physical: column for column, physical in self._names.items()}
         described = con.execute(f"DESCRIBE SELECT * FROM {self._q(rel)}").fetchall()
         return {logical.get(row[0], row[0]): row[1] for row in described}
-
-    def _pairs_on(self) -> str:
-        op = "IS NOT DISTINCT FROM" if self._null_safe_keys else "="
-        return " AND ".join(f"s.{self._col(k)} {op} t.{self._col(k)}" for k in self._key_columns)
 
     def _integer_kinds(self, con, kinds, from_src, from_tgt) -> dict[str, str]:
         """In pandas a row missing in source turns whole numbers into floats, and
@@ -671,7 +673,7 @@ def _is_missing(value: Any) -> bool:
 def rule_backend_for(engine, rules: ActiveRules, *, sample_from: object | None = None):
     """The backend an in-memory ReconciliationEngine uses when rules are active."""
     backend = RuleBackend(
-        list(engine._key_columns), rules, null_safe_keys=True,
+        list(engine._key_columns), rules,
         memory_limit=engine._duckdb_memory_limit, segment_columns=engine._segment_columns, **engine_options(engine),
     )
     if isinstance(sample_from, SamplingBackend):

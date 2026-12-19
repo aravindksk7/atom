@@ -14,7 +14,7 @@ import pandas as pd
 from etl_framework.exceptions import CompareRowLimitExceeded, SchemaValidationError
 from etl_framework.reconciliation.backends.base import ComparisonBackend
 from etl_framework.reconciliation.backends.pandas_backend import PandasBackend
-from etl_framework.reconciliation.compare_utils import normalize_string_columns
+from etl_framework.reconciliation.compare_utils import lookup_key, normalize_string_columns
 from etl_framework.reconciliation.chunker import build_hash_query, hashes_match, load_in_chunks
 from etl_framework.reconciliation.large_table import STRATEGIES, LargeTableReconciler
 from etl_framework.reconciliation.models import MismatchRecord, ReconciliationResult
@@ -65,7 +65,7 @@ class ReconciliationEngine:
         spill_dir: str | None = None,
         pass_rules: ActiveRules | None = None,  # None: the rules active in this context
         auto_stream_rows: int = 0,              # in_memory only: above this, compare on disk; 0 = never
-        on_source_staged=None,                  # optional callback(con, rel, names) for streaming DQ
+        on_source_staged=None,                  # optional callback(con, rel, names, changed) for streaming DQ
     ):
         if strategy not in STRATEGIES:
             raise ValueError(f"strategy must be one of {STRATEGIES}, got {strategy!r}")
@@ -100,6 +100,8 @@ class ReconciliationEngine:
         self._pass_rules = current_pass_rules() if pass_rules is None else pass_rules
         self._auto_stream_rows = max(0, int(auto_stream_rows))
         self._on_source_staged = on_source_staged
+        # The source as delivered, for rules on its values. Kept only for a
+        # caller that has such rules, and only when it was loaded whole.
         self.last_source_frame: pd.DataFrame | None = None
         from etl_framework.reconciliation.backends.sampling_backend import SamplingBackend
 
@@ -202,16 +204,27 @@ class ReconciliationEngine:
                                 query_name, exc,
                             )
                     else:
-                        df_source = self._normalizer.normalize(source.frame())
+                        raw_source = source.frame()
+                        if self._on_source_staged is not None:
+                            self.last_source_frame = raw_source
+                        df_source = self._normalizer.normalize(raw_source)
+                        del raw_source
                         df_target = self._normalizer.normalize(target.frame())
 
             if df_source is None:
                 def _load(engine, side_query):
-                    if self._chunk_size > 0:
+                    keep = engine is self._source_engine and side_query is query and self._on_source_staged is not None
+                    if self._chunk_size > 0 and not keep:
                         return load_in_chunks(
                             engine, side_query, self._key_columns, self._chunk_size, params, self._normalizer.normalize,
                         )
-                    return self._normalizer.normalize(engine.execute_query(side_query, params))
+                    if self._chunk_size > 0:
+                        raw = load_in_chunks(engine, side_query, self._key_columns, self._chunk_size, params)
+                    else:
+                        raw = engine.execute_query(side_query, params)
+                    if keep:
+                        self.last_source_frame = raw
+                    return self._normalizer.normalize(raw)
 
                 df_source, df_target = read_pair(
                     lambda: _load(self._source_engine, query),
@@ -219,7 +232,6 @@ class ReconciliationEngine:
                     allow_parallel=can_read_in_parallel(self._source_engine, self._target_engine),
                 )
 
-            self.last_source_frame = df_source
             total_rows = len(df_source) + len(df_target)
             if self._max_compare_rows and total_rows > self._max_compare_rows:
                 raise CompareRowLimitExceeded(query_name, total_rows, self._max_compare_rows)
@@ -688,7 +700,7 @@ class ReconciliationEngine:
                 lut = {}
                 n_keys = len(self._key_columns)
                 for row in df[self._key_columns + cols].itertuples(index=False, name=None):
-                    lut[row[:n_keys]] = dict(zip(cols, row[n_keys:]))
+                    lut[lookup_key(row[:n_keys])] = dict(zip(cols, row[n_keys:]))
                 return lut
 
             src_lut = build_lookup(df_source)
@@ -696,7 +708,7 @@ class ReconciliationEngine:
             for m in mismatches:
                 if m.segment_values is not None:  # a key rule: the backend set them
                     continue
-                key = tuple(m.key_values.get(k) for k in self._key_columns)
+                key = lookup_key(m.key_values.get(k) for k in self._key_columns)
                 vals = src_lut.get(key) or tgt_lut.get(key)
                 if vals is not None:
                     m.segment_values = {c: vals.get(c) for c in seg_cols if c in vals}

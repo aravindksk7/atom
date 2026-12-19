@@ -1,11 +1,18 @@
 from __future__ import annotations
 
+import logging
 import math
 from datetime import timedelta
 from typing import Any, Iterable
 
 import numpy as np
 import pandas as pd
+
+logger = logging.getLogger("etl_framework.reconciliation.compare_utils")
+
+# Every blank key on one side pairs with every blank key on the other. Above this
+# many pairs they are reported as missing instead of filling the disk or memory.
+MAX_BLANK_KEY_PAIRS = 10_000_000
 
 
 def normalize_string_columns(
@@ -230,3 +237,19 @@ def build_mismatch_summary(
             "missing_in_source": int(missing_in_source_count or 0),
         },
     }
+
+
+def blank_keys_pair(pairs: int) -> bool:
+    """Whether rows with a blank key, which form ``pairs`` pairs, can be paired."""
+    if pairs <= MAX_BLANK_KEY_PAIRS:
+        return True
+    logger.warning(
+        "Rows with a blank key form %d pairs, too many to compare; they are reported as missing on both "
+        "sides. Choose key columns that identify a row.", pairs,
+    )
+    return False
+
+
+def lookup_key(values) -> tuple:
+    """Key values for a dict: blanks become None, because NaN never equals NaN."""
+    return tuple(None if value is None or value is pd.NA or value != value else value for value in values)
