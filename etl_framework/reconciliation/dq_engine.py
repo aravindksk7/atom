@@ -28,6 +28,39 @@ class DQViolation:
     actual_value: Any = None
 
 
+_WHITESPACE = "".join(c for c in map(chr, range(0x3001)) if c.isspace())  # what str.strip removes
+_NUMERIC_RULES = frozenset({
+    "column_mean_between", "column_sum_between", "column_std_dev_between", "column_percentile",
+    "positive_values", "negative_values", "column_value_between",
+})
+_COUNT_RULES = frozenset({"row_count_min", "row_count_max", "row_count_between", "custom_sql", "custom_sql_assert"})
+_NULL_RULES = frozenset({"not_null", "completeness_ratio"})
+# Rules that give the same answer although the column was converted.
+_STILL_RIGHT = {
+    "datetime": _NULL_RULES | {"date_range", "unique", "distinct_count_between"},
+    "decimal": _NULL_RULES | _NUMERIC_RULES,
+    "uuid": _NULL_RULES,
+    "text": _NULL_RULES,
+}
+
+
+def staged_rows_will_do(rules: list, names: dict[str, str], changed: dict[str, str]) -> bool:
+    """Whether rows stored for a comparison answer these rules as the source
+    itself would. They lack columns that are excluded or that the target does
+    not have, and hold converted dates, decimals, UUIDs and cleaned text."""
+    for rule in rules:
+        if rule.type in _COUNT_RULES:
+            continue
+        for column in (rule.column, getattr(rule, "column_b", None)):
+            if not column:
+                continue
+            if column not in names:
+                return False
+            if column in changed and rule.type not in _STILL_RIGHT[changed[column]]:
+                return False
+    return True
+
+
 class DQEngine:
     def evaluate(self, df: pd.DataFrame, rules: list, engine=None) -> list[DQViolation]:
         violations: list[DQViolation] = []
@@ -769,6 +802,11 @@ class DQEngine:
                     violations.extend(_project_eval(rule, [col, col_b]))
                 continue
 
+            # pandas reads a date as a number here; DuckDB has no such conversion.
+            if rtype in _NUMERIC_RULES and _has(col) and col_types[col].startswith(("TIMESTAMP", "DATE", "TIME")):
+                violations.extend(_project_eval(rule, [col]))
+                continue
+
             if rtype == "row_count_min":
                 actual = _row_count()
                 if rule.min_value is not None and actual < rule.min_value:
@@ -975,7 +1013,8 @@ class DQEngine:
                         ))
             elif rtype == "no_whitespace":
                 bad = int(con.execute(
-                    f"SELECT COUNT(*) FILTER (WHERE {_c(col)} IS NOT NULL AND CAST({_c(col)} AS VARCHAR) != TRIM(CAST({_c(col)} AS VARCHAR))) FROM {rel}"
+                    f"SELECT COUNT(*) FILTER (WHERE {_c(col)} IS NOT NULL AND CAST({_c(col)} AS VARCHAR) != TRIM(CAST({_c(col)} AS VARCHAR), ?)) FROM {rel}",
+                    [_WHITESPACE],
                 ).fetchone()[0])
                 if bad:
                     violations.append(DQViolation(

@@ -65,7 +65,7 @@ class ReconciliationEngine:
         spill_dir: str | None = None,
         pass_rules: ActiveRules | None = None,  # None: the rules active in this context
         auto_stream_rows: int = 0,              # in_memory only: above this, compare on disk; 0 = never
-        on_source_staged=None,                  # optional callback(con, rel, names) for streaming DQ
+        on_source_staged=None,                  # optional callback(con, rel, names, changed) for streaming DQ
     ):
         if strategy not in STRATEGIES:
             raise ValueError(f"strategy must be one of {STRATEGIES}, got {strategy!r}")
@@ -100,6 +100,8 @@ class ReconciliationEngine:
         self._pass_rules = current_pass_rules() if pass_rules is None else pass_rules
         self._auto_stream_rows = max(0, int(auto_stream_rows))
         self._on_source_staged = on_source_staged
+        # The source as delivered, for rules on its values. Kept only for a
+        # caller that has such rules, and only when it was loaded whole.
         self.last_source_frame: pd.DataFrame | None = None
         from etl_framework.reconciliation.backends.sampling_backend import SamplingBackend
 
@@ -202,7 +204,11 @@ class ReconciliationEngine:
                                 query_name, exc,
                             )
                     else:
-                        df_source = self._normalizer.normalize(source.frame())
+                        raw_source = source.frame()
+                        if self._on_source_staged is not None:
+                            self.last_source_frame = raw_source
+                        df_source = self._normalizer.normalize(raw_source)
+                        del raw_source
                         df_target = self._normalizer.normalize(target.frame())
 
             if df_source is None:
@@ -211,7 +217,10 @@ class ReconciliationEngine:
                         return load_in_chunks(
                             engine, side_query, self._key_columns, self._chunk_size, params, self._normalizer.normalize,
                         )
-                    return self._normalizer.normalize(engine.execute_query(side_query, params))
+                    raw = engine.execute_query(side_query, params)
+                    if engine is self._source_engine and side_query is query and self._on_source_staged is not None:
+                        self.last_source_frame = raw
+                    return self._normalizer.normalize(raw)
 
                 df_source, df_target = read_pair(
                     lambda: _load(self._source_engine, query),
@@ -219,7 +228,6 @@ class ReconciliationEngine:
                     allow_parallel=can_read_in_parallel(self._source_engine, self._target_engine),
                 )
 
-            self.last_source_frame = df_source
             total_rows = len(df_source) + len(df_target)
             if self._max_compare_rows and total_rows > self._max_compare_rows:
                 raise CompareRowLimitExceeded(query_name, total_rows, self._max_compare_rows)

@@ -552,13 +552,13 @@ class DuckDBBackend:
     def _iter_rows(con, sql: str, *, vectors_per_chunk: int = 4) -> Iterator[tuple]:
         """Yield rows in bounded pandas chunks without calling ``fetchall``
         (which requires pytz for TIMESTAMPTZ). Preserves >64-bit integers."""
-        result = con.execute(sql)
-        huge = [i for i, column in enumerate(result.description) if str(column[1]) in HUGE_INTEGERS]
+        columns = con.execute(f"DESCRIBE SELECT * FROM ({sql})").fetchall()
+        huge = [i for i, column in enumerate(columns) if str(column[1]) in HUGE_INTEGERS]
         if huge:
-            result.close()
-            aliases = [f"c{i}" for i in range(len(result.description))]
+            aliases = [f"c{i}" for i in range(len(columns))]
             cells = ", ".join(f"CAST({a} AS VARCHAR) AS {a}" if i in huge else a for i, a in enumerate(aliases))
-            result = con.execute(f"SELECT {cells} FROM ({sql}) AS r({', '.join(aliases)})")
+            sql = f"SELECT {cells} FROM ({sql}) AS r({', '.join(aliases)})"
+        result = con.execute(sql)
         while True:
             frame = result.fetch_df_chunk(vectors_per_chunk)
             if frame is None or frame.empty:

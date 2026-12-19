@@ -1032,10 +1032,13 @@ class RunExecutor:
             segment_columns = self._resolve_segment_columns(job)
         staged_dq_violations: list | None = None
 
-        def _eval_staged_dq(con, rel, names):
+        def _eval_staged_dq(con, rel, names, changed):
             nonlocal staged_dq_violations
-            from etl_framework.reconciliation.dq_engine import DQEngine
-            staged_dq_violations = DQEngine().evaluate_duckdb(con, rel, job.rules, engine=source_engine, names=names)
+            from etl_framework.reconciliation.dq_engine import DQEngine, staged_rows_will_do
+            # The stored rows were prepared for comparing. Rules that this
+            # affects read the source again, as _apply_dq_rules does.
+            if staged_rows_will_do(job.rules, names, changed):
+                staged_dq_violations = DQEngine().evaluate_duckdb(con, rel, job.rules, engine=source_engine, names=names)
 
         engine = ReconciliationEngine(
             source_engine=source_engine,
@@ -1185,6 +1188,8 @@ class RunExecutor:
                         con.unregister("atom_dq_batch")
                     written.update(str(c) for c in batch.columns)
             except Exception:
+                logger.warning("Job '%s': the source could not be read for its DQ rules; they were not checked.",
+                               job.name, exc_info=True)
                 return []
             if not files:
                 return []

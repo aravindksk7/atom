@@ -1455,11 +1455,12 @@ def _write_streaming_differences(
 
     strategy = getattr(options, "reconciliation_strategy", "in_memory") or "in_memory"
     auto_stream_rows = int(getattr(options, "auto_stream_rows", 0) or 0)
+    tolerance = getattr(options, "float_tolerance", None)
     reconciler = ReconciliationEngine(
         src_engine, tgt_engine,
         key_columns=list(key_columns),
         exclude_columns=list(exclude_columns or []),
-        float_tolerance=float(getattr(options, "float_tolerance", 1e-9) or 1e-9),
+        float_tolerance=1e-9 if tolerance is None else float(tolerance),  # 0 means exact
         null_equals_null=bool(getattr(options, "null_equals_null", True)),
         mismatch_row_limit=sys.maxsize,
         column_tolerances=getattr(options, "column_tolerances", None) or None,
@@ -1471,7 +1472,7 @@ def _write_streaming_differences(
         stream_batch_size=int(getattr(options, "stream_batch_size", 100_000) or 100_000),
         duckdb_memory_limit=getattr(options, "duckdb_memory_limit", None) or None,
         pass_rules=current_pass_rules(),
-        auto_stream_rows=auto_stream_rows,
+        auto_stream_rows=auto_stream_rows or (1 if force_disk else 0),
     )
 
     def _emit(mismatch) -> None:
@@ -1486,7 +1487,9 @@ def _write_streaming_differences(
             "relative_delta": mismatch.relative_delta,
         })
 
-    if force_disk or strategy != "in_memory":
+    # A run that switched to disk by itself pairs blank keys and keeps text apart
+    # from numbers, as in memory. Only ``sides`` below does the same.
+    if strategy != "in_memory":
         for mismatch in LargeTableReconciler(reconciler, match_case=match_case).stream_mismatches(
             query, test_name, params, target_query=target_query,
         ):

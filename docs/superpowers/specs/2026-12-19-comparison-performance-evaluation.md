@@ -1,0 +1,90 @@
+# Comparison performance: evaluation of the research and of 1.9.0
+
+**Date:** 2026-12-19
+**Evaluates:** the "Questioning Comparison Decisions" research, and release 1.9.0, which implements part of it.
+
+All numbers were measured on one Windows machine (24 logical processors, 46 GB) with synthetic data on DuckDB 2.0.0,
+Polars 2.1.0 and pandas 3.1.1. Timings are from one or two runs, so treat small differences as noise. Web research was
+cut short by a usage limit and verified nothing; no conclusion here rests on it.
+
+## Conclusion
+
+The research found the right places but misjudged the main problem. On servers with
+little memory the wide full join does not run slowly. It fails. Joining keys and row hashes first, then comparing only rows that may differ, fixes that. The largest
+speed gain still open is fetching through Arrow, which 1.9.0 excluded.
+
+## Verdict on each proposal
+
+| Proposal | Claimed | Found | Verdict |
+|---|---|---|---|
+| Skip record queries for columns without differences | part of 5–25x | Correct, cheap | Keep (1.9.0) |
+| One join into a table of differing rows | 5–25x | Fewer joins, but the first join is still full width and fails at 1 GB | Keep, behind the hash step |
+| One Polars `select` for all columns | 4–15x | 0.139 s to 0.096 s at 500k x 150; whole comparison 0.65 s | Harmless, small |
+| `first_valid_index` is O(1) | free | It scans the column. With repeated row labels it also left Decimals unconverted | Fixed |
+| Boolean filter gives a view of `both` | 35–45% less memory | Always a copy; dropping the second copy is right | Keep |
+| Native DuckDB tables instead of Parquet files | 40% less disk I/O | Native load slower (1.30 s against 0.80 s), 16% smaller | Do not do it for speed |
+| Parquet cannot hold HUGEINT | – | Confirmed: silently becomes DOUBLE | Keep the text workaround |
+| Move large in-memory runs to pushdown | 10–100x | Oracle fails with ORA-01489 at 100 columns of 40 characters; meaning of keys and types also changes | Do not do it |
+| Read both sources at once | 40–50% of fetch time | Sound; not measured here | Keep (1.9.0) |
+
+## Full join against hash first
+
+What a job gets, with memory shared between comparisons as in production (1,000,000 rows x 100 columns, 10 rows differ):
+
+| Job limit | Memory for all comparisons | Full join (1.9.0) | Hash first |
+|---|---|---|---|
+| 1 GB | 8 GB | `CompareMemoryExceeded` | 8.5 s |
+| none | 1 GB | `CompareMemoryExceeded` | 15.2 s |
+| none | 2 GB | `CompareMemoryExceeded` | 10.6 s |
+| none | 8 GB | 1.8 s | 1.9 s |
+
+Unless configured, comparisons share half of the server's memory, so 2 GB is a 4 GB server. At 1 and 2 GB without a job
+limit, hash first also needed the second attempt, which takes all comparison memory and makes other comparisons wait.
+
+Effect of the share of differing rows, with a fixed DuckDB limit, 30 columns with differences and no second attempt:
+
+| Memory | Rows that differ | Full join (1.9.0) | Hash first |
+|---|---|---|---|
+| 1 GB | none | out of memory | 1.97 s |
+| 1 GB | 300 | out of memory | 2.49 s |
+| 1 GB | 10% | out of memory | 6.32 s |
+| 1 GB | 30% | out of memory | out of memory |
+| 8 GB | none | 1.56 s | 1.72 s |
+| 8 GB | 300 | 3.08 s | 1.98 s |
+| 8 GB | 10% | 1.83 s | 2.60 s |
+| 8 GB | 30% | 1.82 s | 2.83 s |
+
+With plenty of memory, the hash step costs about 10% when nothing differs and 40–55% when many rows do, and saves about a
+third when few rows differ in many columns. Expect the percentages, not the seconds, to carry over to larger tables. Above
+20% differing rows the step is wasted, because the full join runs anyway.
+
+The hash only chooses which rows to compare; those rows are compared value by value with the same code. A difference
+could be missed only if two different values had the same 64-bit hash, or the row hashes built from them collided. The step is skipped when blanks do not equal
+blanks, when a pass rule needs every row, and when column types differ between the sides in a way the hash cannot follow.
+
+## Defects in 1.9.0, now fixed
+
+| Defect | Effect |
+|---|---|
+| In-memory DQ rules saw converted values | `date_range` on timestamps never reported anything; Decimal sets and UUID patterns gave false violations |
+| On-disk DQ rules saw the comparison's rows | Rules on excluded or source-only columns were skipped without a message |
+| On-disk `no_whitespace` trimmed spaces only | Tabs and newlines passed |
+| On-disk numeric rules on dates | False violation |
+| Export of an automatically switched run used other rules | Rows with blank keys exported as missing although the run paired them |
+| Export of whole numbers above 64 bits | Crashed |
+| Export ran out of memory | No second attempt with all memory, unlike the run |
+| Tolerance 0 in exports | Read as 1e-9 |
+
+An older defect in pushdown is fixed too: the rows `("a|vb", "c")` and `("a", "b|vc")` gave the same text and so the same
+hash, which could hide a real difference. `|` inside a value is now doubled.
+
+## Next, in order
+
+1. **Fetch through Arrow.** Oracle, 200,000 rows x 41 columns: `pd.read_sql` 5.1–5.4 s without staging, Arrow into
+   DuckDB 1.2–1.4 s with it. In the staging test, fetching took 7.7 s of 9.0 s (SQLite stood in for the database). Start with
+   Oracle, whose driver is already installed, behind a setting. Risk: a `NUMBER` without precision arrives as DOUBLE, so
+   keys above 2^53 would collide. Such columns must be fetched as decimals or text.
+2. **Make Oracle pushdown work on wide tables.** Hash groups of columns, then hash those hashes. Today the run falls back
+   to streaming with a warning (`pushdown`) or an info message (`auto`).
+3. **Read both Matrix sources at once when both use a saved configuration.** 1.9.0 leaves that usual case sequential,
+   because both would share one database session. Resolve the configurations first, then read.

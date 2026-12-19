@@ -20,6 +20,7 @@ DuckDB database:
 """
 from __future__ import annotations
 
+import dataclasses
 import logging
 import os
 import shutil
@@ -33,13 +34,13 @@ import duckdb
 import pandas as pd
 from sqlalchemy import text
 
-from etl_framework.exceptions import CompareRowLimitExceeded
+from etl_framework.exceptions import CompareMemoryExceeded, CompareRowLimitExceeded
 from etl_framework.reconciliation import pushdown_sql as pd_sql
 from etl_framework.reconciliation.backends.duckdb_backend import (
     HUGE_INTEGERS, DuckDBBackend, duckdb_type_kind, physical_names, register_frame,
 )
 from etl_framework.reconciliation.compare_memory import (
-    SMALLEST_UNIT, processors_available, reserve, run_with_memory, set_limits, spill_root, total_memory,
+    MB, SMALLEST_UNIT, processors_available, reserve, run_with_memory, set_limits, spill_root, total_memory,
 )
 from etl_framework.reconciliation.compare_utils import build_mismatch_summary
 from etl_framework.reconciliation.models import MismatchRecord, ReconciliationResult
@@ -64,6 +65,12 @@ TGT_MARKER = "__atom_in_tgt__"
 MAX_SERVER_SIDE_BUCKETS = 5000
 
 
+# Rows that may differ are compared on their own while they are at most one in
+# this many; with more of them, joining the whole tables is as quick.
+NARROW_ROW_SHARE = 5
+_CANDIDATES = {SRC_REL: "atom_src_candidates", TGT_REL: "atom_tgt_candidates"}
+
+
 class PushdownUnavailable(Exception):
     """Pushdown cannot run for this query; the caller streams instead."""
 
@@ -84,6 +91,8 @@ class _Side:
     # Column name -> name in the Parquet files, and the types its batches had.
     names: dict[str, str] = field(default_factory=dict)
     types: dict[str, set[str]] = field(default_factory=dict)
+    # Columns stored with other values than the database sent, and why.
+    changed: dict[str, str] = field(default_factory=dict)
 
     def stored(self, column: str) -> str:
         """SQL that reads a column back from the files. Parquet has no type for
@@ -194,8 +203,8 @@ class LargeTableReconciler:
             raise CompareRowLimitExceeded(query_name, loaded, self._e._max_compare_rows)
         schema_diff, common = self._schema(src, tgt, query_name)
         self._create_views(con, src, tgt, common)
-        if self._on_source_staged is not None:
-            self._query(con, lambda: self._on_source_staged(con, SRC_REL, self._names))
+        if self._on_source_staged is not None and not self._incremental_filter(common):
+            self._query(con, lambda: self._on_source_staged(con, SRC_REL, self._names, src.changed))
         result, src_count, tgt_count = self._query(con, lambda: (
             self._compare(con, src, tgt, common), self._count(con, SRC_REL), self._count(con, TGT_REL),
         ))
@@ -441,10 +450,12 @@ class LargeTableReconciler:
                 batch = batch.drop(columns=drop)
             if not side.columns:
                 side.columns = [str(c) for c in batch.columns]
+                text_options = self._e._case_insensitive_columns | self._e._whitespace_normalize_columns
+                side.changed.update({c: "text" for c in side.columns if c in text_options})
                 side.names = physical_names(side.columns)
             if side.files and batch.empty:
                 continue
-            batch = self._e._preprocess_frame(self._e._normalizer.normalize(batch.reset_index(drop=True)))
+            batch = self._e._preprocess_frame(self._e._normalizer.normalize(batch.reset_index(drop=True), side.changed))
             side.fetched_rows += len(batch)
             # A column without any value in this batch has no real type here;
             # writing one could turn the column of the whole table into text.
@@ -551,15 +562,31 @@ class LargeTableReconciler:
                 _, common = self._schema(src, tgt, query_name)
 
             self._create_views(con, src, tgt, common)
-            backend, kinds = self._build_backend_and_kinds(con, common)
-            with reserve(self._e._duckdb_memory_limit) as share:
-                set_limits(con, share.memory, share.threads)
-                yield from backend.stream_relation_mismatches(
-                    con, SRC_REL, TGT_REL,
-                    source_columns=common, target_columns=common,
-                    src_marker=SRC_MARKER, tgt_marker=TGT_MARKER,
-                    kinds=kinds, names=self._names,
-                )
+            # As in run_with_memory: too little memory means once more with all
+            # of it, as long as no row has been handed out yet.
+            limit, everything, started = self._e._duckdb_memory_limit, False, False
+            while True:
+                with reserve(limit, everything=everything) as share:
+                    set_limits(con, share.memory, max(1, share.threads // 2) if everything else share.threads)
+                    try:
+                        backend, kinds = self._build_backend_and_kinds(con, common)
+                        narrow = _with_fewer_threads(con, lambda: self._candidates(con, backend, common))
+                        src_rel, tgt_rel = (narrow[0], narrow[1]) if narrow else (SRC_REL, TGT_REL)
+                        for mismatch in backend.stream_relation_mismatches(
+                            con, src_rel, tgt_rel,
+                            source_columns=common, target_columns=common,
+                            src_marker=SRC_MARKER, tgt_marker=TGT_MARKER,
+                            kinds=kinds, names=self._names,
+                        ):
+                            started = True
+                            yield mismatch
+                        return
+                    except duckdb.OutOfMemoryException as exc:
+                        if started or limit or everything or share.everything:
+                            raise CompareMemoryExceeded(share.memory // MB, bool(limit)) from exc
+                        logger.warning("The export of '%s' needs more than %d MB; it runs again with all memory "
+                                       "for comparisons.", query_name, share.memory // MB)
+                everything = True
         finally:
             con.close()
             shutil.rmtree(workdir, ignore_errors=True)
@@ -674,14 +701,109 @@ class LargeTableReconciler:
             backend = DuckDBBackend(key_columns=list(self._e._key_columns), **options)
         return backend, kinds
 
+    def _candidates(self, con, backend, common: list[str]) -> tuple[str, str, int] | None:
+        """Tables with only the rows that can differ, and how many row pairs
+        the full tables form. None: compare the full tables.
+
+        Joining every column of both tables is what needs memory: at 1 GB, one
+        million rows of 100 columns do not fit. This joins the keys and two
+        hashes of each row instead. Rows with equal hashes are taken as equal
+        (DuckDB hashes each value to 64 bits, and both sides have the same
+        types); every other row is still compared value by value."""
+        e = self._e
+        keys = list(e._key_columns)
+        if e._pass_rules.needs_every_row or not e._null_equals_null:
+            return None
+        types = [
+            {row[0]: row[1].upper() for row in con.execute(f"DESCRIBE {rel}").fetchall()} for rel in (SRC_REL, TGT_REL)
+        ]
+        cells = []
+        for column in common:
+            kinds = {t.get(self._names[column], "") for t in types}
+            cell = self._col(column)
+            if len(kinds) > 1:
+                whole = {"TINYINT", "SMALLINT", "INTEGER", "BIGINT"}
+                if column in keys or not kinds <= whole | {"FLOAT", "DOUBLE"}:
+                    return None
+                # What the comparison itself converts both sides to.
+                cell = f"CAST({cell} AS {'BIGINT' if kinds <= whole else 'DOUBLE'})"
+            if column not in keys:
+                cells.append(cell)
+        if not cells:
+            return None
+
+        key_list = ", ".join(self._col(k) for k in keys)
+        rows = []
+        for rel in (SRC_REL, TGT_REL):
+            con.execute(
+                f"CREATE OR REPLACE TEMP TABLE {rel}_hashes AS SELECT {key_list}, "
+                f"hash({', '.join(cells)}) AS __h1, hash({', '.join(['1', *reversed(cells)])}) AS __h2, TRUE AS __here "
+                f"FROM {rel}"
+            )
+            rows.append(self._count(con, f"{rel}_hashes"))
+
+        def same_key(left: str, right: str, op: str = "IS NOT DISTINCT FROM") -> str:
+            return " AND ".join(f"{left}.{self._col(k)} {op} {right}.{self._col(k)}" for k in keys)
+
+        pairs_on = same_key("s", "t", "IS NOT DISTINCT FROM" if getattr(backend, "_null_safe_keys", False) else "=")
+        key_values = ", ".join(f"COALESCE(s.{self._col(k)}, t.{self._col(k)}) AS {self._col(k)}" for k in keys)
+        hashes = f"{SRC_REL}_hashes AS s FULL OUTER JOIN {TGT_REL}_hashes AS t ON {pairs_on}"
+        con.execute(
+            f"CREATE OR REPLACE TEMP TABLE atom_candidate_keys AS SELECT {key_values}, "
+            f"s.__here AS __in_source, t.__here AS __in_target FROM {hashes} "
+            "WHERE s.__h1 IS DISTINCT FROM t.__h1 OR s.__h2 IS DISTINCT FROM t.__h2"
+        )
+        found = self._count(con, "atom_candidate_keys")
+        narrow = found * NARROW_ROW_SHARE <= max(rows)
+        if narrow:
+            # Every row is in one pair unless keys repeat.
+            pairs = con.execute(
+                f"SELECT COUNT(*) FROM {SRC_REL}_hashes AS s JOIN {TGT_REL}_hashes AS t ON {pairs_on}"
+            ).fetchone()[0]
+            for rel, table in _CANDIDATES.items():
+                con.execute(
+                    f"CREATE OR REPLACE TEMP TABLE {table} AS SELECT * FROM {rel} AS r WHERE EXISTS "
+                    f"(SELECT 1 FROM atom_candidate_keys AS k WHERE {same_key('r', 'k')})"
+                )
+            # A row lost here would be a difference nobody reports.
+            for table, present in ((_CANDIDATES[SRC_REL], "__in_source"), (_CANDIDATES[TGT_REL], "__in_target")):
+                distinct = con.execute(
+                    f"SELECT COUNT(*) FROM (SELECT DISTINCT {key_list} FROM {table})"
+                ).fetchone()[0]
+                wanted = con.execute(
+                    f"SELECT COUNT(*) FROM (SELECT DISTINCT {key_list} FROM atom_candidate_keys "
+                    f"WHERE {present})"
+                ).fetchone()[0]
+                if distinct < wanted:
+                    logger.warning("Only %d of %d rows that may differ were found; comparing all rows.", distinct, wanted)
+                    narrow = False
+        for table in (f"{SRC_REL}_hashes", f"{TGT_REL}_hashes", "atom_candidate_keys"):
+            con.execute(f"DROP TABLE {table}")
+        if not narrow:
+            return None
+        logger.info("%d row(s) may differ; only those are compared column by column.", found)
+        return _CANDIDATES[SRC_REL], _CANDIDATES[TGT_REL], int(pairs)
+
     def _compare(self, con, src: _Side, tgt: _Side, common: list[str]):
         self._warn_duplicates(con)
         backend, kinds = self._build_backend_and_kinds(con, common)
+        narrow = _with_fewer_threads(con, lambda: self._candidates(con, backend, common))
+        src_rel, tgt_rel = (narrow[0], narrow[1]) if narrow else (SRC_REL, TGT_REL)
         result = backend.compare_relations(
-            con, SRC_REL, TGT_REL,
+            con, src_rel, tgt_rel,
             source_columns=common, target_columns=common,
             src_marker=SRC_MARKER, tgt_marker=TGT_MARKER, kinds=kinds, names=self._names,
         )
+        if narrow:
+            old = result.mismatch_summary or {}
+            summary = build_mismatch_summary(
+                result.missing_in_target_count, result.missing_in_source_count, result.value_mismatch_count,
+                {c: n for c, n in (old.get("by_column") or {}).items() if c != "<row>"},
+                {str(c): narrow[2] for c in common if c not in self._e._key_columns},
+            )
+            if "pass_rules" in old:
+                summary["pass_rules"] = old["pass_rules"]
+            result = dataclasses.replace(result, matched_count=narrow[2], mismatch_summary=summary)
         if not self._e._pass_rules:
             (result.mismatch_summary or {}).pop("pass_rules", None)
         if self._e._segment_columns and result.mismatches:
@@ -800,6 +922,19 @@ def _execute(engine, sql: str, params: dict | None) -> pd.DataFrame:
     if params is not None:
         return engine.execute_query(sql, params)
     return engine.execute_query(sql)
+
+
+def _with_fewer_threads(con, work):
+    """``work()``, again with half the threads each time memory runs out. Every
+    thread that reads a wide table holds a block of all its columns."""
+    while True:
+        try:
+            return work()
+        except duckdb.OutOfMemoryException:
+            threads = int(con.execute("SELECT current_setting('threads')").fetchone()[0])
+            if threads <= 1:
+                raise
+            con.execute(f"SET threads = {threads // 2}")
 
 
 def _iter_batches(engine, sql: str, params: dict | None, batch_size: int):
