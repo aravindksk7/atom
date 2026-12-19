@@ -7,7 +7,6 @@ raises ``NotPossible`` before its first batch, and the caller reads it as before
 from __future__ import annotations
 
 import os
-import re
 from collections.abc import Iterator
 from contextlib import closing
 from decimal import Decimal
@@ -15,10 +14,11 @@ from decimal import Decimal
 import pandas as pd
 from sqlalchemy import text
 
+from etl_framework.db.oracle_time_zones import is_query
+
 SETTING = "ATOM_ORACLE_ARROW"
 # From here on a double no longer holds every whole number.
 _EXACT_IN_DOUBLE = 2 ** 53
-_QUERY = re.compile(r"(?:\s|\(|--[^\n]*(?:\n|$)|/\*.*?\*/)*(?:SELECT|WITH)\b", re.IGNORECASE | re.DOTALL)
 
 
 class NotPossible(Exception):
@@ -33,7 +33,7 @@ def iter_batches(conn, query: str, params: dict | None, batch_size: int) -> Iter
     """``query`` on a SQLAlchemy connection, in frames of ``batch_size`` rows."""
     import pyarrow as pa
 
-    if not _QUERY.match(query):
+    if not is_query(query):
         raise NotPossible("it is not a SELECT")  # parsing can already run other statements
     raw = conn.connection.driver_connection
     sql, binds = _compile(conn, query, params)

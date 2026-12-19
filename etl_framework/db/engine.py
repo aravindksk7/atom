@@ -13,6 +13,7 @@ from sqlalchemy.engine import URL
 
 from etl_framework.config.models import EnvironmentConfig, POSTGRES_DB_TYPES
 from etl_framework.db import oracle_arrow
+from etl_framework.db.oracle_time_zones import in_utc
 
 logger = logging.getLogger("etl_framework.db.engine")
 
@@ -184,7 +185,7 @@ class DBEngine:
 
     def execute_query(self, query: str, params: dict | None = None) -> pd.DataFrame:
         with self._engine.connect() as conn:
-            return pd.read_sql(text(query), conn, params=params or {})
+            return pd.read_sql(text(in_utc(conn, query)), conn, params=params or {})
 
     def iter_query_batches(
         self, query: str, params: dict | None = None, *, batch_size: int,
@@ -202,7 +203,7 @@ class DBEngine:
             raise ValueError(f"batch_size must be > 0, got {batch_size}")
         if oracle_arrow.enabled() and self._engine.dialect.name == "oracle":
             with self._engine.connect() as conn, closing(
-                oracle_arrow.iter_batches(conn, query, params, batch_size)
+                oracle_arrow.iter_batches(conn, in_utc(conn, query), params, batch_size)
             ) as batches:
                 try:
                     first_batch = next(batches)
@@ -214,7 +215,7 @@ class DBEngine:
                     return
         with self._engine.connect().execution_options(stream_results=True) as conn:
             first = True
-            for batch in pd.read_sql(text(query), conn, params=params or {}, chunksize=batch_size):
+            for batch in pd.read_sql(text(in_utc(conn, query)), conn, params=params or {}, chunksize=batch_size):
                 # An empty result yields one empty, column-bearing frame so
                 # callers keep the schema; later empty batches are skipped.
                 if first or not batch.empty:

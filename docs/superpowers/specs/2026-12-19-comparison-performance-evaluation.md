@@ -97,10 +97,15 @@ doubles. The ordinary read keeps `int` and `Decimal` objects there.
 Any problem before the first batch falls back to the ordinary read. Reads that are not batched, such as a plain
 in-memory comparison with switching to disk turned off, do not use Arrow.
 
-## Open defect, not fixed
+## Oracle time zones, now fixed
 
-Oracle `TIMESTAMP WITH TIME ZONE` values lose their offset, with and without Arrow: 03:00 +02:00 and 03:00 +00:00 read as
-the same time, so this difference is not reported.
+The driver drops the offset of `TIMESTAMP WITH TIME ZONE`, so 03:00 +02:00 and 03:00 +00:00 were read as the same time.
+Real differences were missed, and the same instant written with another offset was reported as a difference. Named zones
+such as `Europe/Paris` failed with DPY-3022, and `WITH LOCAL TIME ZONE` values came in the database's own zone.
+
+Queries with such columns are now wrapped so that Oracle converts them to UTC (`etl_framework/db/oracle_time_zones.py`).
+This costs one extra parse per Oracle query. Results change for existing jobs: values show in UTC, hidden differences
+appear, and false ones disappear. A data quality rule on such a column now checks the UTC time.
 
 ## Next, in order
 
