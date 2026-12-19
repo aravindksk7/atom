@@ -1,4 +1,6 @@
 from __future__ import annotations
+
+import inspect
 from datetime import timedelta
 
 import pandas as pd
@@ -6,6 +8,10 @@ import pandas as pd
 try:
     import polars as pl
     _POLARS_AVAILABLE = True
+    # Blank keys pair with each other, as in a pandas merge. Renamed in Polars 1.24.
+    _BLANK_KEYS_PAIR = {
+        "nulls_equal" if "nulls_equal" in inspect.signature(pl.DataFrame.join).parameters else "join_nulls": True,
+    }
 except (ImportError, TypeError):
     _POLARS_AVAILABLE = False
 
@@ -47,7 +53,9 @@ class PolarsBackend:
         tgt = pl.from_pandas(df_target).with_columns(pl.lit(True).alias("__in_tgt__"))
         src, tgt = self._align_key_types(src, tgt)
 
-        joined = src.join(tgt, on=self._key_columns, how="full", coalesce=True, suffix="_tgt")
+        joined = src.join(
+            tgt, on=self._key_columns, how="full", coalesce=True, suffix="_tgt", **_BLANK_KEYS_PAIR,
+        )
         in_src = pl.col("__in_src__").fill_null(False)
         in_tgt = pl.col("__in_tgt__").fill_null(False)
         both_sides = in_src & in_tgt

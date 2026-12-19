@@ -3373,7 +3373,7 @@ Tabular compare modes that run row-level diffs, including BO Report, Recon File,
 
 | Option | Default | Description |
 |---|---|---|
-| `comparison_backend` | `"pandas"` | Which backend computes the row diff. `"pandas"` — vectorised Pandas merge (default). `"polars"` — Polars FULL OUTER JOIN; compares about 2-4 times faster on large data, but rows with a blank key never match and large results are not moved to disk. Both packages are installed by `requirements.txt`. |
+| `comparison_backend` | `"pandas"` | Which backend computes the row diff. `"pandas"` — vectorised Pandas merge (default). `"polars"` — Polars FULL OUTER JOIN; compares about 2-4 times faster on large data, but large results are not moved to disk. Both packages are installed by `requirements.txt`. |
 | `float_tolerance` | `1e-9` | Global floating-point tolerance. Two numeric values are considered equal when `abs(a - b) <= float_tolerance`. |
 | `column_tolerances` | `{}` | Per-column tolerance overrides. Supersedes `float_tolerance` for the named column. Example: `{"price": 0.01, "weight_kg": 0.001}`. |
 | `datetime_tolerance_seconds` | `0.0` | Maximum allowed difference (in seconds) between two datetime values before they are flagged as mismatched. Useful when comparing timestamps that may differ by sub-second rounding. |
@@ -3388,8 +3388,8 @@ Tabular compare modes that run row-level diffs, including BO Report, Recon File,
 
 | Situation | Option(s) to use | Guidance |
 |---|---|---|
-| You want the safest default compare. | `comparison_backend: "pandas"` | Use Pandas unless comparing itself is slow. It pairs rows with blank keys, accepts columns of mixed types and lets large query results move to disk. |
-| Large row counts make Pandas slow. | `comparison_backend: "polars"` | Use Polars when the data fits in memory, every key is filled in and columns have one type each. Reading the data is usually the larger part and does not get faster. Re-run a known sample before making it the default for a workflow. |
+| You want the safest default compare. | `comparison_backend: "pandas"` | Use Pandas unless comparing itself is slow. It accepts columns of mixed types and lets large query results move to disk. |
+| Large row counts make Pandas slow. | `comparison_backend: "polars"` | Use Polars when the data fits in memory and columns have one type each. Reading the data is usually the larger part and does not get faster. Re-run a known sample before making it the default for a workflow. |
 | Numeric values differ by harmless rounding. | `float_tolerance` | Set a global tolerance such as `1e-6` for general floating-point noise. Keep it as small as the business rule allows. |
 | Different numeric columns have different precision rules. | `column_tolerances` | Use per-column overrides for currency, percentages, weights, rates, or tax fields. Example: `price:0.01, tax:0.005`. |
 | Timestamps differ by rounding or extract timing. | `datetime_tolerance_seconds` | Set the allowed seconds of drift, such as `1` for sub-second rounding or `60` for minute-bucketed exports. |
@@ -3539,8 +3539,8 @@ All backends implement the same `ComparisonBackend` protocol: `compare(df_source
 
 | Backend | Class | When to use | Selectable |
 |---|---|---|---|
-| **Pandas** | `PandasBackend` | Default — pairs blank keys, accepts mixed types, lets large query results move to disk | Yes |
-| **Polars** | `PolarsBackend` | Large data that fits in memory, with every key filled in; compares about 2-4 times faster | Yes |
+| **Pandas** | `PandasBackend` | Default — accepts mixed types, lets large query results move to disk | Yes |
+| **Polars** | `PolarsBackend` | Large data that fits in memory; compares about 2-4 times faster | Yes |
 | **DuckDB** | `DuckDBBackend` | Internal — the comparison engine behind `TransformCase` (see *Transform Testing*). Not exposed via `comparison_backend`. | No |
 | **Sampling** | `SamplingBackend` | Wraps any backend and samples N% of rows before comparison (quick smoke-tests). Applied automatically by `sample_frac` / shadow runs. | Indirect |
 

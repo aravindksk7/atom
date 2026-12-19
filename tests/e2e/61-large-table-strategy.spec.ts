@@ -259,7 +259,7 @@ test.describe('61 large-table reconciliation strategy', () => {
     await expect(content).toContainText('Polars');
     await expect(content).toContainText('In-memory');
     await expect(content).toContainText('pass rules');
-    await expect(content).toContainText('blank key');
+    await expect(content).toContainText('mixes text and numbers');
     await expect(content).toContainText('Reading the data');
   });
 
@@ -270,7 +270,7 @@ test.describe('61 large-table reconciliation strategy', () => {
     await expect(hint).toContainText('large results are compared on disk with DuckDB');
     await authedPage.locator(BACKEND).selectOption('polars');
     await expect(hint).toContainText('2-4 times faster');
-    await expect(hint).toContainText('blank key');
+    await expect(hint).toContainText('one type of value');
     await authedPage.locator(SELECT).selectOption('streaming');
     await expect(hint).toContainText('Not used');
   });

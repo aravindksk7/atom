@@ -245,3 +245,29 @@ def test_polars_backend_counts_all_columns_in_one_select(monkeypatch):
     result = _backend().compare_with_counts(src, tgt)
     assert result.value_mismatch_count == 0
     assert calls == 1
+
+
+@pytest.mark.parametrize("keys", [
+    {"id": ["a", None]},
+    {"id": [1, None]},
+    {"id": ["a", "a"], "part": [1.0, None]},
+    {"id": [pd.Timestamp("2024-01-01"), None]},
+])
+def test_rows_with_a_blank_key_pair_as_in_pandas(keys):
+    from etl_framework.reconciliation.backends import PandasBackend
+
+    source = pd.DataFrame({**keys, "value": [1, 2]})
+    target = pd.DataFrame({**keys, "value": [1, 3]})
+    ours, pandas = (
+        backend(key_columns=list(keys)).compare_with_counts(source, target) for backend in (PolarsBackend, PandasBackend)
+    )
+    for result in (ours, pandas):
+        assert (result.matched_count, result.missing_in_target_count, result.missing_in_source_count,
+                result.value_mismatch_count) == (2, 0, 0, 1)
+    assert (ours.mismatches[0].source_value, ours.mismatches[0].target_value) == (2, 3)
+
+
+def test_a_blank_key_on_one_side_only_is_still_missing():
+    source = pd.DataFrame({"id": ["a", None], "value": [1, 2]})
+    result = _backend().compare_with_counts(source, source.iloc[:1])
+    assert (result.matched_count, result.missing_in_target_count, result.missing_in_source_count) == (1, 1, 0)
