@@ -87,6 +87,20 @@ def test_columns_of_one_name(read):
     assert list(frame.columns) == ["a", "a"] and frame.iloc[0].tolist() == [1, INSTANT]
 
 
+@pytest.mark.parametrize("expression", [
+    """TO_CHAR(DATE '2024-07-02', 'YYYY-MM-DD"T"HH24')""",
+    "CASE WHEN 1 = 1 THEN 'a' " + " ".join(f"WHEN 1 = {i} THEN 'other value {i}'" for i in range(2, 9)) + " END",
+    "1+1",
+    "12345678901234567890 + 0",
+])
+def test_expressions_without_an_alias(read, expression):
+    """They get the same name and value as without a zoned column next to them."""
+    alone = read(f"SELECT {expression} FROM dual")
+    frame = read(f"SELECT {expression}, {THREE_AT_PLUS_TWO} v FROM dual")
+    assert list(frame.columns) == [*alone.columns, "v"]
+    assert frame.iloc[0].tolist() == [alone.iloc[0, 0], INSTANT]
+
+
 @pytest.fixture(scope="module")
 def tables(oracle, postgres):
     """Ids 1 and 2 are the same instants everywhere, written with other offsets

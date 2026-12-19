@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import re
 
+import pandas as pd
 from sqlalchemy import text
 
 logger = logging.getLogger("etl_framework.db.oracle_time_zones")
@@ -22,27 +23,36 @@ def is_query(sql: str) -> bool:
     return _QUERY.match(sql) is not None
 
 
-def in_utc(conn, query: str) -> str:
+def in_utc(conn, query: str) -> tuple[str, list[str] | None]:
     """``query`` with its zoned timestamps converted to UTC, on a SQLAlchemy
-    connection. Unchanged for other databases and for queries without any."""
+    connection, and the column names for ``named``. Unchanged and without names
+    for other databases and for queries without zoned timestamps."""
     if conn.dialect.name != "oracle" or not is_query(query):
-        return query
+        return query, None
     try:
         with conn.connection.driver_connection.cursor() as cursor:
             cursor.parse(str(text(query).compile(dialect=conn.dialect)))
             described = cursor.description or []
     except Exception as exc:  # running the query reports what is wrong with it
         logger.debug("The columns of an Oracle query could not be read: %s", exc)
-        return query
+        return query, None
     if not any(d[1].name in _ZONED for d in described):
-        return query
+        return query, None
     cells = []
     for number, column in enumerate(described):
         cell = f"atom_c{number}"
         if column[1].name in _ZONED:
             cell = f"SYS_EXTRACT_UTC(CAST({cell} AS TIMESTAMP(9) WITH TIME ZONE))"
-        name = column[0].replace(":", r"\:")  # not a parameter
-        cells.append(f'{cell} AS "{name}"')
-    # Names by position, because a query may return one name twice.
+        cells.append(f"{cell} AS atom_c{number}")
+    # Names by position, because a query may return one name twice, or an
+    # expression whose text is its name and not allowed as an alias.
     names = ", ".join(f"atom_c{number}" for number in range(len(described)))
-    return f"WITH atom_zoned ({names}) AS (\n{query}\n) SELECT {', '.join(cells)} FROM atom_zoned"
+    converted = f"WITH atom_zoned ({names}) AS (\n{query}\n) SELECT {', '.join(cells)} FROM atom_zoned"
+    return converted, [conn.dialect.normalize_name(column[0]) for column in described]
+
+
+def named(frame: pd.DataFrame, names: list[str] | None) -> pd.DataFrame:
+    """``frame``, read with the query of ``in_utc``, with the names it gave."""
+    if names is not None:
+        frame.columns = names
+    return frame

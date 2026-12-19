@@ -62,7 +62,6 @@ class DuckDBBackend:
         mismatch_row_limit: int = 1000,
         column_tolerances: dict[str, float] | None = None,
         datetime_tolerance_seconds: float = 0.0,
-        null_safe_keys: bool = True,
     ) -> None:
         self._key_columns = key_columns
         self._float_tolerance = float_tolerance
@@ -72,7 +71,7 @@ class DuckDBBackend:
         self._datetime_tolerance = timedelta(seconds=datetime_tolerance_seconds)
         self._names: dict[str, str] = {}
         # Blank keys pair with each other, as in a pandas merge.
-        self._null_safe_keys = null_safe_keys
+        self.null_safe_keys = True
 
     # ------------------------------------------------------------------
     # Public API
@@ -178,8 +177,12 @@ class DuckDBBackend:
     # Internals
     # ------------------------------------------------------------------
 
+    def relations_to_pair(self, con, src_rel: str, tgt_rel: str, names: dict[str, str]) -> tuple[str, str]:
+        """SQL for both sides with their keys as they are when rows are paired."""
+        return self._q(src_rel), self._q(tgt_rel)
+
     def _pairs_on(self, source: str = "s", target: str = "t") -> str:
-        op = "IS NOT DISTINCT FROM" if self._null_safe_keys else "="
+        op = "IS NOT DISTINCT FROM" if self.null_safe_keys else "="
         return " AND ".join(f"{source}.{self._col(k)} {op} {target}.{self._col(k)}" for k in self._key_columns)
 
     def _build_join_query(

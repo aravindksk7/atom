@@ -755,7 +755,8 @@ class DQEngine:
             if not present:
                 return self.evaluate(pd.DataFrame(), [rule], engine=engine)
             select_sql = ", ".join(f"{_c(c)} AS {_q(c)}" for c in present)
-            narrow_df = con.execute(f"SELECT {select_sql} FROM {rel}").df()
+            # A DATE is a date object in the source's own frame, not a timestamp.
+            narrow_df = con.execute(f"SELECT {select_sql} FROM {rel}").df(date_as_object=True)
             return self.evaluate(narrow_df, [rule], engine=engine)
 
         def _null_str(col_name: str) -> str:

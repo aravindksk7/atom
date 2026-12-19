@@ -70,6 +70,7 @@ blanks, when a pass rule needs every row, and when column types differ between t
 | On-disk DQ rules saw the comparison's rows | Rules on excluded or source-only columns were skipped without a message |
 | On-disk `no_whitespace` trimmed spaces only | Tabs and newlines passed |
 | On-disk numeric rules on dates | False violation |
+| Source could not be read again for DQ rules | Job passed with its rules unchecked; it now ends as ERROR and keeps the comparison |
 | Export of an automatically switched run used other rules | Rows with blank keys exported as missing although the run paired them |
 | Export of whole numbers above 64 bits | Crashed |
 | Export ran out of memory | No second attempt with all memory, unlike the run |
@@ -113,8 +114,8 @@ pandas pairs rows with a blank key with each other. Polars and the on-disk strat
 as missing on both sides. Pushdown did either, depending on whether another row in the same bucket differed. Now all pair
 them. With 1,000,000 rows x 30 columns and three kinds of keys this cost nothing measurable, at 1 GB and at 8 GB.
 
-Many blank keys multiply: 100,000 on each side make 10 billion pairs. Above 10 million pairs, a comparison on disk keeps
-reporting the rows as missing and logs a warning.
+Many blank keys multiply: 100,000 on each side make 10 billion pairs. Above 10 million pairs, Polars and comparisons on
+disk keep reporting the rows as missing and log a warning. pandas has no such limit.
 
 ## Next, in order
 

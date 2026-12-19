@@ -2,6 +2,7 @@
 large run must still answer exactly as the in-memory ones do."""
 from __future__ import annotations
 
+import datetime
 import json
 from decimal import Decimal
 from types import SimpleNamespace
@@ -24,6 +25,7 @@ from etl_framework.reconciliation.engine import ReconciliationEngine
 from etl_framework.reconciliation.normalizer import TypeNormalizer
 from etl_framework.reconciliation.pass_rules import ActiveRule, ActiveRules, PassRuleDefinition
 from etl_framework.repository.database import Base
+from etl_framework.runner.state import TestStatus
 
 
 class Database:
@@ -181,7 +183,69 @@ DQ_CASES = {
                         DQRule(type="match_regex", column="x", pattern="[0-9a-f-]{36}$"), {}),
     "mean of dates": (pd.DataFrame({"id": IDS, "x": pd.to_datetime(["2020-01-01"] * 3)}),
                       DQRule(type="column_mean_between", column="x", min_value=0), {}),
+    **{f"{rule.type} of plain dates": (pd.DataFrame({"id": IDS, "x": [datetime.date(2020, 1, 1), None, datetime.date(2020, 1, 2)]}), rule, {})
+       for rule in (DQRule(type="positive_values", column="x"), DQRule(type="negative_values", column="x"),
+                    DQRule(type="column_value_between", column="x", min_value=0, max_value=1),
+                    DQRule(type="column_type_check", column="x", expected_type="numeric"))},
 }
+
+
+def run_job(source, target, rule, *, chunk_size=0, exclude_columns=(), pass_condition=None, saved=None, **settings):
+    job = JobDefinition(name="j", query="SELECT 1", key_columns=["id"], rules=[rule],
+                        exclude_columns=list(exclude_columns), pass_condition=pass_condition)
+    bind = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(bind)
+    with Session(bind) as db:
+        executor = RunExecutor(
+            db=db, run_id="r", source_env="a", target_env="b", job_sequence=[], config_snapshot={},
+            run_settings=RunSettings(use_live_connections=True, **settings),
+        )
+        result = executor._run_reconciliation_job(
+            job, source, target, query=job.query, params=None, chunk_size=chunk_size, use_hash_precheck=False,
+        )
+        if saved is not None:
+            row = executor._run_repo.add_test_result("r", result)
+            saved.update(status=row.status, error_message=row.error_message)
+    return result
+
+
+class ReadableOnce(Database):
+    """The connection is lost after the comparison has read its rows."""
+
+    def __init__(self, frame):
+        super().__init__(frame)
+        self.reads = 0
+
+    def _read(self):
+        self.reads += 1
+        if self.reads > 1:
+            raise RuntimeError("connection lost")
+
+    def execute_query(self, query, params=None):
+        self._read()
+        return super().execute_query(query, params)
+
+    def iter_query_batches(self, query, params=None, *, batch_size):
+        self._read()
+        yield from super().iter_query_batches(query, params, batch_size=batch_size)
+
+
+@pytest.mark.parametrize("condition", [None, {"min_row_count": 100}], ids=["", "with a failed pass condition"])
+def test_rules_that_could_not_be_checked_are_an_error(condition):
+    """The rule needs a column that the comparison left out, so it reads again."""
+    frame, saved = pd.DataFrame({"id": IDS, "x": [None, "b", "c"]}), {}
+    result = run_job(ReadableOnce(frame), Database(frame), DQRule(type="not_null", column="x"), exclude_columns=["x"],
+                     pass_condition=condition, saved=saved, reconciliation_strategy="streaming")
+    assert (result.status, result.matched_count) == (TestStatus.ERROR, 3)
+    assert saved["status"] == "ERROR" and "connection lost" in saved["error_message"]
+
+
+def test_rules_after_a_read_in_chunks_do_not_read_again():
+    frame = pd.DataFrame({"id": IDS, "x": [None, "b\t", "c"]})
+    source = ReadableOnce(frame)
+    result = run_job(source, Database(frame), DQRule(type="no_whitespace", column="x"), chunk_size=2, auto_stream_rows=0)
+    assert source.reads == 1
+    assert [m.mismatch_type for m in result.mismatches] == ["dq_violation"]
 
 
 @pytest.mark.parametrize("settings", [
@@ -192,17 +256,7 @@ def test_dq_rules_see_the_source_as_delivered(case, settings):
     source, rule, options = DQ_CASES[case]
     target = source[["id"]] if case == "column only in source" else source
     expected = [v.message for v in DQEngine().evaluate(source, [rule])]  # on the rows as delivered
-    job = JobDefinition(name="j", query="SELECT 1", key_columns=["id"], rules=[rule], exclude_columns=options.get("exclude", []))
-    bind = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    Base.metadata.create_all(bind)
-    with Session(bind) as db:
-        executor = RunExecutor(
-            db=db, run_id="r", source_env="a", target_env="b", job_sequence=[], config_snapshot={},
-            run_settings=RunSettings(use_live_connections=True, **settings),
-        )
-        result = executor._run_reconciliation_job(
-            job, Database(source), Database(target), query=job.query, params=None, chunk_size=0, use_hash_precheck=False,
-        )
+    result = run_job(Database(source), Database(target), rule, exclude_columns=options.get("exclude", []), **settings)
     found = [m for m in result.mismatches if m.mismatch_type == "dq_violation"]
     assert [m.source_value for m in found] == [str(v.actual_value) for v in DQEngine().evaluate(source, [rule])], expected
 
@@ -249,6 +303,20 @@ def test_decimals_are_converted_when_row_labels_repeat():
     frame.index = [0, 0]
     assert TypeNormalizer().normalize(frame)["a"].tolist() == [1.5, 2.5]
     assert TypeNormalizer().normalize(frame)["a"].dtype == "float64"
+
+
+@pytest.mark.parametrize("strategy", ["in_memory", "streaming"])
+def test_a_repeated_column_can_start_with_a_blank(strategy):
+    frame = pd.DataFrame([[1, 2, None, 4]], columns=["id", "v", "x", "x"])
+    result = run(frame, frame, strategy=strategy, exclude_columns=["x"])
+    assert (result.matched_count, result.value_mismatch_count) == (1, 0)
+
+
+def test_repeated_columns_are_each_converted():
+    frame = pd.DataFrame([[None, Decimal("1.5")], [Decimal("2.5"), None]], columns=["x", "x"])
+    out = TypeNormalizer().normalize(frame)
+    assert list(out.columns) == ["x", "x"] and [str(t) for t in out.dtypes] == ["float64", "float64"]
+    assert list(frame.columns) == ["x", "x"] and frame.iloc[0, 1] == Decimal("1.5")
 
 
 def test_pushdown_row_text_differs_when_values_contain_the_separator():

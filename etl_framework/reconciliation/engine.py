@@ -213,12 +213,16 @@ class ReconciliationEngine:
 
             if df_source is None:
                 def _load(engine, side_query):
-                    if self._chunk_size > 0:
+                    keep = engine is self._source_engine and side_query is query and self._on_source_staged is not None
+                    if self._chunk_size > 0 and not keep:
                         return load_in_chunks(
                             engine, side_query, self._key_columns, self._chunk_size, params, self._normalizer.normalize,
                         )
-                    raw = engine.execute_query(side_query, params)
-                    if engine is self._source_engine and side_query is query and self._on_source_staged is not None:
+                    if self._chunk_size > 0:
+                        raw = load_in_chunks(engine, side_query, self._key_columns, self._chunk_size, params)
+                    else:
+                        raw = engine.execute_query(side_query, params)
+                    if keep:
                         self.last_source_frame = raw
                     return self._normalizer.normalize(raw)
 

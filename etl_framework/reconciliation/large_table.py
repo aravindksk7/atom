@@ -42,7 +42,7 @@ from etl_framework.reconciliation.backends.duckdb_backend import (
 from etl_framework.reconciliation.compare_memory import (
     MB, SMALLEST_UNIT, processors_available, reserve, run_with_memory, set_limits, spill_root, total_memory,
 )
-from etl_framework.reconciliation.compare_utils import build_mismatch_summary, lookup_key
+from etl_framework.reconciliation.compare_utils import blank_keys_pair, build_mismatch_summary, lookup_key
 from etl_framework.reconciliation.models import MismatchRecord, ReconciliationResult
 from etl_framework.reconciliation.rule_backend import RuleBackend, _for_duckdb, engine_options
 from etl_framework.reconciliation.rule_formula import NUMBER, type_category
@@ -68,9 +68,6 @@ MAX_SERVER_SIDE_BUCKETS = 5000
 # Rows that may differ are compared on their own while they are at most one in
 # this many; with more of them, joining the whole tables is as quick.
 NARROW_ROW_SHARE = 5
-# Every blank key on one side pairs with every blank key on the other. Above this
-# many pairs they are reported as missing instead of filling the disk.
-MAX_BLANK_KEY_PAIRS = 10_000_000
 _CANDIDATES = {SRC_REL: "atom_src_candidates", TGT_REL: "atom_tgt_candidates"}
 
 
@@ -687,7 +684,7 @@ class LargeTableReconciler:
         types = {row[0]: row[1] for row in con.execute(f"DESCRIBE {SRC_REL}").fetchall()}
         types = {c: types.get(self._names[c], "") for c in common}
         kinds = {c: duckdb_type_kind(types[c]) for c in common}
-        options = {**engine_options(self._e), "null_safe_keys": self._blank_keys_pair(con)}
+        options = engine_options(self._e)
         if self._sides:
             whole = {c for c in common if "INT" in types[c].upper() and types[c] not in HUGE_INTEGERS}
             kinds = {c: "integer" if c in whole else k for c, k in kinds.items()}
@@ -701,26 +698,21 @@ class LargeTableReconciler:
             )
         else:
             backend = DuckDBBackend(key_columns=list(self._e._key_columns), **options)
+        backend.null_safe_keys = self._blank_keys_pair(con, backend)
         return backend, kinds
 
-    def _blank_keys_pair(self, con) -> bool:
+    def _blank_keys_pair(self, con, backend) -> bool:
         keys = [self._col(k) for k in self._e._key_columns]
         blank = " OR ".join(f"{k} IS NULL" for k in keys)
         groups = [
             f"(SELECT {', '.join(keys)}, COUNT(*) AS __n FROM {rel} WHERE {blank} GROUP BY ALL)"
-            for rel in (SRC_REL, TGT_REL)
+            for rel in backend.relations_to_pair(con, SRC_REL, TGT_REL, self._names)
         ]
         same = " AND ".join(f"s.{k} IS NOT DISTINCT FROM t.{k}" for k in keys)
         pairs = con.execute(
             f"SELECT COALESCE(SUM(s.__n * t.__n), 0) FROM {groups[0]} AS s JOIN {groups[1]} AS t ON {same}"
         ).fetchone()[0]
-        if pairs <= MAX_BLANK_KEY_PAIRS:
-            return True
-        logger.warning(
-            "Rows with a blank key form %d pairs, too many to compare; they are reported as missing on both "
-            "sides. Choose key columns that identify a row.", pairs,
-        )
-        return False
+        return blank_keys_pair(int(pairs))
 
     def _candidates(self, con, backend, common: list[str]) -> tuple[str, str, int] | None:
         """Tables with only the rows that can differ, and how many row pairs
@@ -766,7 +758,7 @@ class LargeTableReconciler:
         def same_key(left: str, right: str, op: str = "IS NOT DISTINCT FROM") -> str:
             return " AND ".join(f"{left}.{self._col(k)} {op} {right}.{self._col(k)}" for k in keys)
 
-        pairs_on = same_key("s", "t", "IS NOT DISTINCT FROM" if backend._null_safe_keys else "=")
+        pairs_on = same_key("s", "t", "IS NOT DISTINCT FROM" if backend.null_safe_keys else "=")
         key_values = ", ".join(f"COALESCE(s.{self._col(k)}, t.{self._col(k)}) AS {self._col(k)}" for k in keys)
         hashes = f"{SRC_REL}_hashes AS s FULL OUTER JOIN {TGT_REL}_hashes AS t ON {pairs_on}"
         con.execute(

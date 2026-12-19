@@ -13,7 +13,7 @@ from sqlalchemy.engine import URL
 
 from etl_framework.config.models import EnvironmentConfig, POSTGRES_DB_TYPES
 from etl_framework.db import oracle_arrow
-from etl_framework.db.oracle_time_zones import in_utc
+from etl_framework.db.oracle_time_zones import in_utc, named
 
 logger = logging.getLogger("etl_framework.db.engine")
 
@@ -185,7 +185,8 @@ class DBEngine:
 
     def execute_query(self, query: str, params: dict | None = None) -> pd.DataFrame:
         with self._engine.connect() as conn:
-            return pd.read_sql(text(in_utc(conn, query)), conn, params=params or {})
+            sql, names = in_utc(conn, query)
+            return named(pd.read_sql(text(sql), conn, params=params or {}), names)
 
     def iter_query_batches(
         self, query: str, params: dict | None = None, *, batch_size: int,
@@ -202,24 +203,26 @@ class DBEngine:
         if batch_size <= 0:
             raise ValueError(f"batch_size must be > 0, got {batch_size}")
         if oracle_arrow.enabled() and self._engine.dialect.name == "oracle":
-            with self._engine.connect() as conn, closing(
-                oracle_arrow.iter_batches(conn, in_utc(conn, query), params, batch_size)
-            ) as batches:
-                try:
-                    first_batch = next(batches)
-                except Exception as exc:  # no row was handed out yet: read it as before
-                    logger.info("Oracle query is read without Arrow: %s", exc)
-                else:
-                    yield first_batch
-                    yield from batches
-                    return
+            with self._engine.connect() as conn:
+                sql, names = in_utc(conn, query)
+                with closing(oracle_arrow.iter_batches(conn, sql, params, batch_size)) as batches:
+                    try:
+                        first_batch = next(batches)
+                    except Exception as exc:  # no row was handed out yet: read it as before
+                        logger.info("Oracle query is read without Arrow: %s", exc)
+                    else:
+                        yield named(first_batch, names)
+                        for batch in batches:
+                            yield named(batch, names)
+                        return
         with self._engine.connect().execution_options(stream_results=True) as conn:
             first = True
-            for batch in pd.read_sql(text(in_utc(conn, query)), conn, params=params or {}, chunksize=batch_size):
+            sql, names = in_utc(conn, query)
+            for batch in pd.read_sql(text(sql), conn, params=params or {}, chunksize=batch_size):
                 # An empty result yields one empty, column-bearing frame so
                 # callers keep the schema; later empty batches are skipped.
                 if first or not batch.empty:
-                    yield batch
+                    yield named(batch, names)
                 first = False
 
     def dispose(self) -> None:

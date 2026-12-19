@@ -21,15 +21,18 @@ class TypeNormalizer:
         read as the source delivered them, with what they held: ``datetime``,
         ``decimal`` or ``uuid``."""
         df = df.copy(deep=False)
-        for col in df.columns:
-            before = df[col]
+        columns = df.columns
+        df.columns = range(len(columns))  # by position: a name can stand for several columns
+        for position, col in enumerate(columns):
+            before = df[position]
             after = self._normalize_column(before, col)
             if changed is not None and after is not before:
                 if pd.api.types.is_datetime64_any_dtype(after):
                     changed[str(col)] = "datetime"
                 else:
                     changed[str(col)] = "decimal" if pd.api.types.is_float_dtype(after) else "uuid"
-            df[col] = after
+            df[position] = after
+        df.columns = columns
         return df
 
     def _normalize_column(self, series: pd.Series, col_name: str) -> pd.Series:

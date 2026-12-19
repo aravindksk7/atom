@@ -78,13 +78,7 @@ class RuleBackend(DuckDBBackend):
         warnings: list[str] = summary["warnings"]
         src_types, tgt_types = self._types(con, src_rel), self._types(con, tgt_rel)
 
-        cleaned = self._key_cleaning(src_types, tgt_types, warnings)
-        replace_src, replace_tgt = dict(cleaned["source"]), dict(cleaned["target"])
-        for key in self._key_columns:
-            if key not in cleaned["source"]:
-                self._match_key_types(con, key, (src_rel, src_types, replace_src), (tgt_rel, tgt_types, replace_tgt))
-        from_src = self._side_sql(src_rel, replace_src)
-        from_tgt = self._side_sql(tgt_rel, replace_tgt)
+        cleaned, from_src, from_tgt = self._with_matching_keys(con, src_rel, tgt_rel, src_types, tgt_types, warnings)
         if cleaned["source"]:
             self._warn_new_duplicates(con, src_rel, from_src, "source", warnings)
             self._warn_new_duplicates(con, tgt_rel, from_tgt, "target", warnings)
@@ -133,6 +127,20 @@ class RuleBackend(DuckDBBackend):
             f"flagged AS (SELECT {', '.join(['*', f'{row_status} AS {_ROW_STATUS}', *statuses])} FROM converted) "
         )
         return flagged, value_columns, summary
+
+    def relations_to_pair(self, con, src_rel, tgt_rel, names) -> tuple[str, str]:
+        self._names = names
+        types = self._types(con, src_rel), self._types(con, tgt_rel)
+        return self._with_matching_keys(con, src_rel, tgt_rel, *types, [])[1:]
+
+    def _with_matching_keys(self, con, src_rel, tgt_rel, src_types, tgt_types, warnings):
+        """The cleaned key columns, and SQL for both sides with keys that can be paired."""
+        cleaned = self._key_cleaning(src_types, tgt_types, warnings)
+        replace_src, replace_tgt = dict(cleaned["source"]), dict(cleaned["target"])
+        for key in self._key_columns:
+            if key not in cleaned["source"]:
+                self._match_key_types(con, key, (src_rel, src_types, replace_src), (tgt_rel, tgt_types, replace_tgt))
+        return cleaned, self._side_sql(src_rel, replace_src), self._side_sql(tgt_rel, replace_tgt)
 
     def compare_relations(
         self, con, src_rel, tgt_rel, *, source_columns, target_columns, src_marker, tgt_marker, kinds, names=None,
